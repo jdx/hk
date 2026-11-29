@@ -27,9 +27,10 @@ printf '%s\n' "$@" > "$HK_TEST_HADOLINT_ARGS"
 SH
     chmod +x fakebin/hadolint
 
-    mkdir -p sub dockerfiles Dockerfiles.d containerfiles
+    # `lower/` keeps `dockerfile` apart from `Dockerfile` on case-insensitive filesystems.
+    mkdir -p sub lower dockerfiles Dockerfiles.d containerfiles
     for f in Dockerfile Dockerfile-prod Dockerfile.dev app.Dockerfile x.dockerfile \
-        dockerfile Containerfile containerfile.dev sub/api.Containerfile \
+        lower/dockerfile Containerfile containerfile.dev sub/api.Containerfile \
         dockerfiles/run.sh Dockerfiles.d/notes.txt containerfiles/x.py \
         Dockerfile.dockerignore README.md; do
         echo "FROM debian:12" > "$f"
@@ -46,7 +47,7 @@ Dockerfile-prod
 Dockerfile.dev
 app.Dockerfile
 containerfile.dev
-dockerfile
+lower/dockerfile
 sub/api.Containerfile
 x.dockerfile"
 }
