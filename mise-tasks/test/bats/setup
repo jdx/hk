@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE tools = { java = "21.0.12" }
+#MISE tools = { java = "21.0.12", dotnet = "10.0.404" }
 
 set -euo pipefail
 
