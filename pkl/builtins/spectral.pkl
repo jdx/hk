@@ -156,6 +156,16 @@ spectral = new Config.Step {
         1,
       )
     ["check file with a space in its path"] =
-      (testMaker) { filename = "api docs/my openapi.yaml" }.checkFail(missingVersion, 1)
+      (testMaker) { filename = "api docs/my openapi.yaml" }.checkDiagnostics(
+        missingVersion,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "api docs/my openapi.yaml"
+          line = 2
+          column = 6
+          severity = "error"
+          rule = "oas3-schema"
+        }),
+      )
   }
 }
