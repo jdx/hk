@@ -1,0 +1,7 @@
+#!/usr/bin/env -S mise tool-stub
+
+# A .NET tool: installing it and running it both need the .NET SDK, which
+# mise-tasks/test/bats/setup installs and test/builtins_tests.bats exposes
+# through DOTNET_ROOT.
+version = "1.0.1"
+tool = "dotnet:roslynator.dotnet.cli"

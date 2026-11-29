@@ -1,0 +1,123 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = ".NET"
+  description = "Analyze and fix C# with Roslynator"
+  project_indicators {
+    new { glob = "*.csproj" }
+    new { glob = "*.sln" }
+    new { glob = "*.slnx" }
+  }
+  mise_tools = List("dotnet", "dotnet:roslynator.dotnet.cli")
+}
+// Requires the .NET SDK and the Roslynator CLI (`dotnet tool install -g roslynator.dotnet.cli`).
+// The CLI ships no analyzers of its own: it runs the analyzers a project references, so add the
+// Roslynator.Analyzers (and optionally Roslynator.Formatting.Analyzers) NuGet package to it.
+//
+// Like dotnet_format, this uses roslynator's project/solution discovery in the working
+// directory. Set `dir` for a nested solution or standalone project; use separate steps for
+// independent directories. Ambiguous roots fail rather than silently selecting a project.
+// hk rebases {{files}} when dir is set.
+//
+// roslynator does not restore, and without a restore it loads no package analyzers and
+// reports nothing, so each command runs `dotnet restore` first. Restoring evaluates the
+// project's MSBuild files: trusted code only.
+//
+// Findings are MSBuild-style `path(line,col): severity ID: message` lines, which no
+// diagnostic_format reads; roslynator writes SARIF only to a file (`--output`).
+roslynator = new Config.Step {
+  glob = List("**/*.cs")
+  // Restore can touch shared project state beyond the selected source files.
+  // Do not batch or allow concurrent steps while this command is running.
+  exclusive = true
+  // The commands chain with `&&` and quote files for a POSIX shell, so run them in one
+  // everywhere, as cmd.exe would otherwise run them on Windows.
+  shell = "sh -o errexit -c"
+  // Roslynator CLI 1.0.1 targets .NET 8. Let it run on a newer runtime when only a newer
+  // SDK is installed; with .NET 8 present, it still runs on 8.
+  env {
+    ["DOTNET_ROLL_FORWARD"] = "Major"
+  }
+  // `--include` takes globs, so analysis and fixes stay within the changed files.
+  check = new Config.CommandSpec {
+    command = "dotnet restore --verbosity quiet && roslynator analyze --include {{files}}"
+    // Analysis preserves source, but the restore writes obj/.
+    effect = "write"
+  }
+  fix = new Config.CommandSpec {
+    command = "dotnet restore --verbosity quiet && roslynator fix --include {{files}}"
+    effect = "write"
+  }
+  tests {
+    local const csproj =
+      """
+      <Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup>
+          <TargetFramework>net10.0</TargetFramework>
+        </PropertyGroup>
+        <ItemGroup>
+          <PackageReference Include="Roslynator.Analyzers" Version="4.15.0" PrivateAssets="all" />
+        </ItemGroup>
+      </Project>
+
+      """
+    local const testMaker = new helpers.TestMaker {
+      filename = "Test.cs"
+      files = List("Test.cs")
+      extra_files { ["App.csproj"] = csproj }
+    }
+    local const good =
+      """
+      namespace App;
+
+      public static class Test
+      {
+          public static bool IsEmpty(string s) => s.Length == 0;
+      }
+
+      """
+    // RCS1156: Use string.Length instead of comparison with empty string
+    local const bad =
+      """
+      namespace App;
+
+      public static class Test
+      {
+          public static bool IsEmpty(string s)
+          {
+              return s == "";
+          }
+      }
+
+      """
+    local const fixedBad =
+      """
+      namespace App;
+
+      public static class Test
+      {
+          public static bool IsEmpty(string s)
+          {
+              return s?.Length == 0;
+          }
+      }
+
+      """
+    ["check good file"] = testMaker.checkPass(good)
+    // roslynator exits 1 when it reports diagnostics
+    ["check bad file"] = testMaker.checkFail(bad, 1)
+    ["fix bad file"] = testMaker.fixPass(bad, fixedBad)
+    // Only the files hk passes are analyzed, not the whole project
+    ["check ignores other files in the project"] =
+      (testMaker) {
+        extra_files { ["Other.cs"] = bad.replaceFirst("class Test", "class Other") }
+      }.checkPass(good)
+    ["check file with a space in its path"] =
+      (testMaker) {
+        filename = "my src/Bad File.cs"
+        files = List("my src/Bad File.cs")
+      }.checkFail(bad, 1)
+  }
+}
