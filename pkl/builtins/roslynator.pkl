@@ -35,6 +35,11 @@ roslynator = new Config.Step {
   // The commands chain with `&&` and quote files for a POSIX shell, so run them in one
   // everywhere, as cmd.exe would otherwise run them on Windows.
   shell = "sh -o errexit -c"
+  // Roslynator CLI 1.0.1 targets .NET 8. Let it run on a newer runtime when only a newer
+  // SDK is installed; with .NET 8 present, it still runs on 8.
+  env {
+    ["DOTNET_ROLL_FORWARD"] = "Major"
+  }
   // `--include` takes globs, so analysis and fixes stay within the changed files.
   check = new Config.CommandSpec {
     command = "dotnet restore --verbosity quiet && roslynator analyze --include {{files}}"
