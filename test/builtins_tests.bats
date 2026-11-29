@@ -33,7 +33,11 @@ PKL
     # `dotnet:` stub's lazy install needs `dotnet` on PATH. mise drops its own
     # installs directory from PATH when it runs a tool stub, so link `dotnet`
     # from a directory outside it.
-    export DOTNET_ROOT="$(mise where dotnet@10)"
+    DOTNET_ROOT="$(cd -P "$(mise where dotnet@10)" && pwd)"
+    if [ ! -x "$DOTNET_ROOT/dotnet" ]; then
+        fail "no .NET SDK at '$DOTNET_ROOT'; run mise-tasks/test/bats/setup first"
+    fi
+    export DOTNET_ROOT
     mkdir -p "$BATS_TEST_TMPDIR/dotnet-bin"
     ln -sf "$DOTNET_ROOT/dotnet" "$BATS_TEST_TMPDIR/dotnet-bin/dotnet"
     # Prepend so stub-pinned tools take precedence over any ambient tools
