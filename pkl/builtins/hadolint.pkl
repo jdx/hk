@@ -14,17 +14,9 @@ import "./test/helpers.pkl"
 hadolint = new Config.Step {
   // Docker accepts `Dockerfile`, `Dockerfile.<name>` and `<name>.Dockerfile`;
   // Podman and Buildah also read `Containerfile`. Either case is common.
-  glob =
-    List(
-      "**/Dockerfile*",
-      "**/dockerfile*",
-      "**/*.Dockerfile",
-      "**/*.dockerfile",
-      "**/Containerfile*",
-      "**/containerfile*",
-      "**/*.Containerfile",
-      "**/*.containerfile",
-    )
+  // A regex, not globs: a glob's trailing `*` also matches across `/`, which
+  // would select every file under a `dockerfiles/` directory.
+  glob = Regex(#"(^|/)([Dd]ockerfile|[Cc]ontainerfile)[^/]*$|\.([Dd]ockerfile|[Cc]ontainerfile)$"#)
   // Per-Dockerfile ignore files such as `Dockerfile.dockerignore` are not Dockerfiles.
   exclude = "**/*.dockerignore"
   check = new Config.CommandSpec {
