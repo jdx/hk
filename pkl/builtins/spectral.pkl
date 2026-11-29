@@ -1,0 +1,171 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "Other Languages"
+  // vacuum lints OpenAPI faster; Spectral also lints AsyncAPI and Arazzo and runs custom
+  // JavaScript rule functions.
+  description = "OpenAPI, AsyncAPI and Arazzo linter with custom rulesets"
+  project_indicators {
+    new { file = ".spectral.yaml" }
+    new { file = ".spectral.yml" }
+    new { file = ".spectral.json" }
+    new { file = ".spectral.js" }
+  }
+  mise_tools = List("spectral")
+}
+spectral = new Config.Step {
+  // vacuum's OpenAPI and Swagger patterns, plus AsyncAPI and Arazzo
+  glob =
+    List(
+      "**/*openapi*.yaml",
+      "**/*openapi*.yml",
+      "**/*openapi*.json",
+      "**/*swagger*.yaml",
+      "**/*swagger*.yml",
+      "**/*swagger*.json",
+      "**/*asyncapi*.yaml",
+      "**/*asyncapi*.yml",
+      "**/*asyncapi*.json",
+      "**/*arazzo*.yaml",
+      "**/*arazzo*.yml",
+      "**/*arazzo*.json",
+    )
+  // Spectral only reports, so there is no fix.
+  //
+  // Spectral refuses to run without a ruleset. It finds `.spectral.yaml`, `.yml`, `.json` or
+  // `.js` (with or without the leading dot) in the working directory; when there is none, the
+  // step passes a ruleset that extends Spectral's OpenAPI, AsyncAPI and Arazzo rulesets.
+  //
+  // Spectral fails only on error-severity findings unless `--fail-severity` says otherwise. Its
+  // `text` output (`path:line:col severity rule "message"`) is rewritten into the gcc shape
+  // (`path:line:col: severity: message [rule]`), with `information` and `hint` as `note`. Node's
+  // deprecation warnings are silenced so they don't end up in the output. The script needs a
+  // POSIX shell, so the step is skipped on Windows.
+  check = new Config.CommandSpec {
+    command = new Config.Script {
+      windows = ""
+      other =
+        #"""
+        set -- {{ files }}
+        ruleset=
+        for r in .spectral.yaml .spectral.yml .spectral.json .spectral.js spectral.yaml spectral.yml spectral.json spectral.js; do
+        if [ -f "$r" ]; then ruleset=$r; break; fi
+        done
+        tmp=$(mktemp -d) || exit 2
+        trap 'rm -rf "$tmp"' EXIT
+        if [ -z "$ruleset" ]; then
+        echo 'extends: ["spectral:oas", "spectral:asyncapi", "spectral:arazzo"]' > "$tmp/ruleset.yaml"
+        set -- --ruleset "$tmp/ruleset.yaml" "$@"
+        fi
+        status=0
+        NODE_NO_WARNINGS=1 spectral lint --format text "$@" > "$tmp/out" 2>&1 || status=$?
+        sed -E \
+        -e 's/^(.+:[0-9]+:[0-9]+) (error|warning) ([^ ]+) "(.*)"$/\1: \2: \4 [\3]/' \
+        -e 's/^(.+:[0-9]+:[0-9]+) (information|hint) ([^ ]+) "(.*)"$/\1: note: \4 [\3]/' \
+        "$tmp/out"
+        exit $status
+        """#
+    }
+    effect = "read"
+  }
+  diagnostic_format = "gcc"
+  tests {
+    local const testMaker = new helpers.TestMaker { filename = "openapi.yaml" }
+    // Only warnings, which Spectral does not fail on
+    local const good =
+      """
+      openapi: 3.0.3
+      info:
+        title: Example
+        version: "1.0"
+      paths: {}
+
+      """
+    // `info.version` is required by the OpenAPI schema
+    local const missingVersion =
+      """
+      openapi: 3.0.3
+      info:
+        title: Example
+      paths: {}
+
+      """
+    ["check good file"] = testMaker.checkPass(good)
+    ["check bad file"] = testMaker.checkFail(missingVersion, 1)
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        missingVersion,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "openapi.yaml"
+          line = 2
+          column = 6
+          severity = "error"
+          rule = "oas3-schema"
+          message = "\"info\" property must have required property \"version\""
+        }),
+      )
+    // A project ruleset replaces the default one
+    ["check project ruleset turns a warning into an error"] =
+      (testMaker) {
+        extra_files {
+          [".spectral.yaml"] = "extends: [\"spectral:oas\"]\nrules:\n  info-contact: error\n"
+        }
+      }.checkFail(good, 1)
+    ["check project ruleset turns a rule off"] =
+      (testMaker) {
+        extra_files {
+          [".spectral.yml"] = "extends: [\"spectral:oas\"]\nrules:\n  oas3-schema: off\n"
+        }
+      }.checkPass(missingVersion)
+    ["check asyncapi 2 file"] =
+      (testMaker) { filename = "asyncapi.yaml" }.checkPass(
+        """
+        asyncapi: 2.6.0
+        info:
+          title: Example
+          version: "1.0"
+        channels: {}
+
+        """,
+      )
+    ["check bad asyncapi 2 file"] =
+      (testMaker) { filename = "asyncapi.yaml" }.checkFail(
+        """
+        asyncapi: 2.6.0
+        info:
+          title: Example
+        channels: {}
+
+        """,
+        1,
+      )
+    ["check bad arazzo file"] =
+      (testMaker) { filename = "arazzo.yaml" }.checkFail(
+        """
+        arazzo: 1.0.0
+        info:
+          title: Example
+          version: "1.0"
+        sourceDescriptions: []
+        workflows: []
+
+        """,
+        1,
+      )
+    ["check file with a space in its path"] =
+      (testMaker) { filename = "api docs/my openapi.yaml" }.checkDiagnostics(
+        missingVersion,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "api docs/my openapi.yaml"
+          line = 2
+          column = 6
+          severity = "error"
+          rule = "oas3-schema"
+        }),
+      )
+  }
+}
