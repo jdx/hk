@@ -29,20 +29,21 @@ PKL
 
     # The Bats task preinstalls runtimes before parallel test execution starts.
     export JAVA_HOME="$(mise where java@21)"
-    # .NET tools such as csharpier find the runtime through DOTNET_ROOT, and a
-    # `dotnet:` stub's lazy install needs `dotnet` on PATH. mise drops its own
-    # installs directory from PATH when it runs a tool stub, so link `dotnet`
-    # from a directory outside it.
+    # .NET tools such as csharpier find the runtime through DOTNET_ROOT, and the
+    # stub's lazy install needs `dotnet` on PATH. mise drops its installs
+    # directory from PATH when it runs a tool stub, so use the real directory
+    # behind `mise where`'s link (mise's dotnet-root), not the link itself. Not
+    # `mise x dotnet@10 -- printenv DOTNET_ROOT`: _common_setup moves
+    # XDG_DATA_HOME, so mise would name an empty dotnet-root under it, and the
+    # tests would silently use the runner's own dotnet.
     DOTNET_ROOT="$(cd -P "$(mise where dotnet@10)" && pwd)"
     if [ ! -x "$DOTNET_ROOT/dotnet" ]; then
         fail "no .NET SDK at '$DOTNET_ROOT'; run mise-tasks/test/bats/setup first"
     fi
     export DOTNET_ROOT
-    mkdir -p "$BATS_TEST_TMPDIR/dotnet-bin"
-    ln -sf "$DOTNET_ROOT/dotnet" "$BATS_TEST_TMPDIR/dotnet-bin/dotnet"
     # Prepend so stub-pinned tools take precedence over any ambient tools
     # preinstalled on the runner (e.g. ubuntu-latest ships a global tsc).
-    PATH="$PROJECT_ROOT/test/builtin_tool_fake_bins:$PROJECT_ROOT/test/builtin_tool_stubs:$JAVA_HOME/bin:$BATS_TEST_TMPDIR/dotnet-bin:$PATH"
+    PATH="$PROJECT_ROOT/test/builtin_tool_fake_bins:$PROJECT_ROOT/test/builtin_tool_stubs:$JAVA_HOME/bin:$DOTNET_ROOT:$PATH"
     run hk test
     assert_success
     _record_test_timings builtins-all
