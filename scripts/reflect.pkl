@@ -22,6 +22,8 @@ output {
         defaultValue = if (p.name == "output") null else renderer.renderValue(p.defaultValue)
         annotations = p.annotations
       }
+      // A builtin's `glob` may be a `Regex`, which JSON can't render.
+      [Regex] = (r) -> r.pattern
       [reflect.StringLiteralType] = (s) -> s.value
       [reflect.NullableType] = (t) -> "\(outer[t.member.getClass()].apply(t.member))?"
       [reflect.DeclaredType] = (d) ->

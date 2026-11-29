@@ -140,6 +140,7 @@ def main():
                 timeout=30,
             )
             if result.returncode != 0:
+                print(f"{filepath}: {result.stderr}", file=sys.stderr)
                 continue
             raw_json = result.stdout
         except Exception:
