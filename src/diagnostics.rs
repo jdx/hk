@@ -440,8 +440,16 @@ fn parse_gcc(
         RuleStyle::Brackets => r"(?:\s+\[([^\]]+)\](?:\s+\[\d+\])?)?$",
         RuleStyle::Parentheses => r"(?:\s+\(([\w./:-]+)\))?$",
     };
+    // cppcheck's `--template={severity}` also prints `style`, `performance`, `portability` and
+    // `information`. They are read as severities only for cppcheck: from another tool,
+    // `path:1: style: message` is a rule-prefixed finding whose rule stays in the message.
+    let levels = if tool == "cppcheck" {
+        "error|warning|note|help|style|performance|portability|information"
+    } else {
+        "error|warning|note|help"
+    };
     let with_column = regex::Regex::new(&format!(
-        r"^(.*?):(\d+):(\d+):\s*(?:(error|warning|note|help|style|performance|portability|information):\s*)?(.*?){rule_pattern}"
+        r"^(.*?):(\d+):(\d+):\s*(?:({levels}):\s*)?(.*?){rule_pattern}"
     ))
     .expect("valid GCC diagnostic regex");
     // Without a column the finding is easy to confuse with source text that clang-format
@@ -449,7 +457,7 @@ fn parse_gcc(
     // which also keeps indented sub-locations continuation lines), must not be a URL
     // (`http://x:80: y`), and must not start a comment (`//note:12: text`).
     let without_column = regex::Regex::new(&format!(
-        r"^(\S+?):(\d+):\s+(?:(error|warning|note|help|style|performance|portability|information):\s*)?([^\s:].*?){rule_pattern}"
+        r"^(\S+?):(\d+):\s+(?:({levels}):\s*)?([^\s:].*?){rule_pattern}"
     ))
     .expect("valid column-less diagnostic regex");
     // docutils (rstcheck) prints `path:line: (LEVEL/n) message` without quoting the path. The
@@ -956,7 +964,7 @@ mod tests {
     #[test]
     fn gcc_reads_cppcheck_severities() {
         let output = "style.c:2:9: style: Variable 'y' is assigned a value that is never used. [unreadVariable]\nbad.c:4:4: error: Array 'a[2]' accessed at index 2, which is out of bounds. [arrayIndexOutOfBounds]\nslow.cpp:3:18: performance: Function parameter 's' should be passed by const reference. [passedByValue]\n";
-        let parsed = gcc(output);
+        let parsed = parse(DiagnosticFormat::Gcc, "cppcheck", "cppcheck", output);
         assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
         assert_eq!(parsed.diagnostics.len(), 3);
         assert_eq!(at(&parsed.diagnostics[0]), ("style.c", 2, 9));
@@ -972,6 +980,14 @@ mod tests {
         assert_eq!(parsed.diagnostics[1].severity, Severity::Error);
         assert_eq!(parsed.diagnostics[2].severity, Severity::Note);
         assert_eq!(parsed.diagnostics[2].rule.as_deref(), Some("passedByValue"));
+    }
+
+    #[test]
+    fn gcc_keeps_cppcheck_words_in_other_tools_messages() {
+        let parsed = gcc("a.bzl:1: style: bad\n");
+        assert_eq!(parsed.diagnostics.len(), 1);
+        assert_eq!(parsed.diagnostics[0].severity, Severity::Error);
+        assert_eq!(parsed.diagnostics[0].message, "style: bad");
     }
 
     #[test]

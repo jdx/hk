@@ -37,6 +37,9 @@ cppcheck = new Config.Step {
   // `path:line:column: severity: message [id]`, from the --template above. cppcheck's
   // `style`, `performance` and `portability` severities become notes.
   diagnostic_format = "gcc"
+  // The gcc parser reads cppcheck's extra severity words only for the `cppcheck` tool, so name
+  // it here; a renamed step would otherwise default to its own name.
+  diagnostic_tool = "cppcheck"
   tests {
     local const testMaker = new helpers.TestMaker { filename = "test.c" }
     local const outOfBounds = "int main(void) {\n  int a[2];\n  a[2] = 0;\n  return a[0];\n}\n"
@@ -58,6 +61,19 @@ cppcheck = new Config.Step {
           message = "accessed at index 2, which is out of bounds"
         }),
       )
+    ["check file with spaces in its path"] =
+      testMaker
+        .withFilename("my dir/bad file.c")
+        .checkDiagnostics(
+          outOfBounds,
+          1,
+          List(new Config.StepTestDiagnostic {
+            path = "my dir/bad file.c"
+            line = 3
+            column = 4
+            rule = "arrayIndexOutOfBounds"
+          }),
+        )
     ["check style finding fails"] = testMaker.checkFail(unreadVariable, 1)
     ["check style finding reports diagnostics"] =
       testMaker.checkDiagnostics(
