@@ -1,0 +1,94 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "C/C++"
+  description = "C/C++ static analyzer"
+  homepage = "https://cppcheck.sourceforge.io/"
+  mise_tools = List("conda:cppcheck")
+}
+cppcheck = new Config.Step {
+  glob =
+    List("**/*.c", "**/*.h", "**/*.cpp", "**/*.hpp", "**/*.cc", "**/*.hh", "**/*.cxx", "**/*.hxx")
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "cppcheck",
+          // Exit 1 when anything is reported; cppcheck exits 0 on findings by default
+          "--error-exitcode=1",
+          // Print only findings, not the `Checking file...` progress lines
+          "--quiet",
+          // `error` findings are always on; these add the other classes that point at real
+          // problems. `information` (missing includes, check-level notes) and `unusedFunction`
+          // (wrong when only some files are checked) are left off.
+          "--enable=warning,style,performance,portability",
+          // Honor `// cppcheck-suppress id` comments in the source
+          "--inline-suppr",
+          // Standard library headers are not on cppcheck's include path; it does not need them
+          "--suppress=missingIncludeSystem",
+          "--template={file}:{line}:{column}: {severity}: {message} [{id}]",
+          "{{files}}",
+        )
+    }
+    effect = "read"
+  }
+  // `path:line:column: severity: message [id]`, from the --template above. cppcheck's
+  // `style`, `performance` and `portability` severities become notes.
+  diagnostic_format = "gcc"
+  tests {
+    local const testMaker = new helpers.TestMaker { filename = "test.c" }
+    local const outOfBounds = "int main(void) {\n  int a[2];\n  a[2] = 0;\n  return a[0];\n}\n"
+    local const unreadVariable = "void f(int x) {\n  int y = x;\n}\n"
+    local const clean =
+      "#include <stdio.h>\n\nint main(void) {\n  printf(\"hi\\n\");\n  return 0;\n}\n"
+    ["check good file"] = testMaker.checkPass(clean)
+    ["check bad file"] = testMaker.checkFail(outOfBounds, 1)
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        outOfBounds,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "test.c"
+          line = 3
+          column = 4
+          severity = "error"
+          rule = "arrayIndexOutOfBounds"
+          message = "accessed at index 2, which is out of bounds"
+        }),
+      )
+    ["check style finding fails"] = testMaker.checkFail(unreadVariable, 1)
+    ["check style finding reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        unreadVariable,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "test.c"
+          line = 2
+          column = 9
+          severity = "note"
+          rule = "unreadVariable"
+          message = "Variable 'y' is assigned a value that is never used."
+        }),
+      )
+    ["check inline suppression"] =
+      testMaker.checkPass(
+        "void f(int x) {\n  // cppcheck-suppress unreadVariable\n  int y = x;\n}\n",
+      )
+    ["check C++ file"] =
+      (
+        testMaker
+          .withFilename("test.cpp")
+          .checkDiagnostics(
+            "#include <string>\n\nint size(std::string s) {\n  return s.size();\n}\n",
+            1,
+            List(new Config.StepTestDiagnostic {
+              path = "test.cpp"
+              line = 3
+              rule = "passedByValue"
+            }),
+          )
+      )
+  }
+}

@@ -248,7 +248,11 @@ fn normalize(path: &str) -> String {
 fn severity(value: &str) -> Severity {
     match value.to_ascii_lowercase().as_str() {
         "warning" | "warn" | "1" => Severity::Warning,
-        "note" | "info" | "3" => Severity::Note,
+        // cppcheck's `style`, `performance`, `portability` and `information` findings are
+        // advice, not defects, so they rank below its `error` and `warning`.
+        "note" | "info" | "information" | "style" | "performance" | "portability" | "3" => {
+            Severity::Note
+        }
         "help" | "4" => Severity::Help,
         _ => Severity::Error,
     }
@@ -437,7 +441,7 @@ fn parse_gcc(
         RuleStyle::Parentheses => r"(?:\s+\(([\w./:-]+)\))?$",
     };
     let with_column = regex::Regex::new(&format!(
-        r"^(.*?):(\d+):(\d+):\s*(?:(error|warning|note|help):\s*)?(.*?){rule_pattern}"
+        r"^(.*?):(\d+):(\d+):\s*(?:(error|warning|note|help|style|performance|portability|information):\s*)?(.*?){rule_pattern}"
     ))
     .expect("valid GCC diagnostic regex");
     // Without a column the finding is easy to confuse with source text that clang-format
@@ -445,7 +449,7 @@ fn parse_gcc(
     // which also keeps indented sub-locations continuation lines), must not be a URL
     // (`http://x:80: y`), and must not start a comment (`//note:12: text`).
     let without_column = regex::Regex::new(&format!(
-        r"^(\S+?):(\d+):\s+(?:(error|warning|note|help):\s*)?([^\s:].*?){rule_pattern}"
+        r"^(\S+?):(\d+):\s+(?:(error|warning|note|help|style|performance|portability|information):\s*)?([^\s:].*?){rule_pattern}"
     ))
     .expect("valid column-less diagnostic regex");
     // docutils (rstcheck) prints `path:line: (LEVEL/n) message` without quoting the path. The
@@ -947,6 +951,27 @@ mod tests {
             parsed.diagnostics[1].rule.as_deref(),
             Some("EmptyFunctionBlock")
         );
+    }
+
+    #[test]
+    fn gcc_reads_cppcheck_severities() {
+        let output = "style.c:2:9: style: Variable 'y' is assigned a value that is never used. [unreadVariable]\nbad.c:4:4: error: Array 'a[2]' accessed at index 2, which is out of bounds. [arrayIndexOutOfBounds]\nslow.cpp:3:18: performance: Function parameter 's' should be passed by const reference. [passedByValue]\n";
+        let parsed = gcc(output);
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        assert_eq!(parsed.diagnostics.len(), 3);
+        assert_eq!(at(&parsed.diagnostics[0]), ("style.c", 2, 9));
+        assert_eq!(parsed.diagnostics[0].severity, Severity::Note);
+        assert_eq!(
+            parsed.diagnostics[0].message,
+            "Variable 'y' is assigned a value that is never used."
+        );
+        assert_eq!(
+            parsed.diagnostics[0].rule.as_deref(),
+            Some("unreadVariable")
+        );
+        assert_eq!(parsed.diagnostics[1].severity, Severity::Error);
+        assert_eq!(parsed.diagnostics[2].severity, Severity::Note);
+        assert_eq!(parsed.diagnostics[2].rule.as_deref(), Some("passedByValue"));
     }
 
     #[test]
