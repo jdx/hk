@@ -3,7 +3,7 @@ import "../Config.pkl"
 import "./test/helpers.pkl"
 
 @Builtins.meta {
-  category = "Other Languages"
+  category = "C/C++"
   description = "C++ style checker"
   project_indicators {
     new { file = "CPPLINT.cfg" }

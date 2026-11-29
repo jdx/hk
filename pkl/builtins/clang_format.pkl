@@ -3,7 +3,7 @@ import "../Config.pkl"
 import "./test/helpers.pkl"
 
 @Builtins.meta {
-  category = "Other Languages"
+  category = "C/C++"
   description = "C/C++ formatter"
   project_indicators {
     new { file = ".clang-format" }
