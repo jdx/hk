@@ -56,13 +56,21 @@ class meta extends Annotation {
 
 
 def validate_effect_coverage():
+    # Plain `--format json` can't render a `Regex` (a builtin's `glob` may be
+    # one), so render `all` with a converter. Only the command effects are read.
     result = subprocess.run(
-        ["pkl", "eval", "pkl/Builtins.pkl", "--format", "json"],
+        [
+            "pkl",
+            "eval",
+            "pkl/Builtins.pkl",
+            "-x",
+            "new JsonRenderer { converters { [Regex] = (r) -> r.pattern } }.renderValue(all)",
+        ],
         capture_output=True,
         text=True,
         check=True,
     )
-    builtins = json.loads(result.stdout)["all"]
+    builtins = json.loads(result.stdout)
     missing = []
     for name, step in builtins.items():
         if not isinstance(step, dict):
@@ -132,6 +140,7 @@ def main():
                 timeout=30,
             )
             if result.returncode != 0:
+                print(f"{filepath}: {result.stderr}", file=sys.stderr)
                 continue
             raw_json = result.stdout
         except Exception:

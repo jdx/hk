@@ -7,11 +7,20 @@ import "./test/helpers.pkl"
   description = "Dockerfile linter"
   project_indicators {
     new { file = "Dockerfile" }
+    new { file = "Containerfile" }
   }
   mise_tools = List("hadolint")
 }
 hadolint = new Config.Step {
-  glob = "**/Dockerfile*"
+  // Docker accepts `Dockerfile`, `Dockerfile.<name>` and `<name>.Dockerfile`;
+  // Podman and Buildah also read `Containerfile`. Either case is common.
+  // A regex, not globs: a glob's trailing `*` also matches across `/`, which
+  // would select every file under a `dockerfiles/` directory. Either path
+  // separator is accepted so Windows paths match too.
+  glob =
+    Regex(#"(^|[/\\])([Dd]ockerfile|[Cc]ontainerfile)[^/\\]*$|\.([Dd]ockerfile|[Cc]ontainerfile)$"#)
+  // Per-Dockerfile ignore files such as `Dockerfile.dockerignore` are not Dockerfiles.
+  exclude = "**/*.dockerignore"
   check = new Config.CommandSpec {
     command = new Config.Command { argv = List("hadolint", "{{files}}") }
     effect = "read"
@@ -20,5 +29,9 @@ hadolint = new Config.Step {
     local const testMaker = new helpers.TestMaker { filename = "Dockerfile" }
     ["check bad file"] = testMaker.checkFail("FROM debian\n", 1)
     ["check good file"] = testMaker.checkPass("FROM debian:jessie\n")
+    ["check bad Containerfile"] =
+      (new helpers.TestMaker { filename = "Containerfile" }).checkFail("FROM debian\n", 1)
+    ["check bad app.dockerfile"] =
+      (new helpers.TestMaker { filename = "app.dockerfile" }).checkFail("FROM debian\n", 1)
   }
 }
