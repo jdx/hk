@@ -1,0 +1,4 @@
+#!/usr/bin/env -S mise tool-stub
+
+version = "6.17.1"
+tool = "aqua:stoplightio/spectral"
