@@ -1,0 +1,68 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "Other Languages"
+  description = "Snakemake workflow linter (snakemake --lint)"
+  project_indicators {
+    new { file = "Snakefile" }
+    new { file = "workflow/Snakefile" }
+  }
+  mise_tools = List("pipx:snakemake")
+}
+snakemake = new Config.Step {
+  glob = List("**/Snakefile", "**/*.smk")
+  // `snakemake --lint` checks a whole workflow: the Snakefile and every file it includes.
+  // A rules file such as `workflow/rules/a.smk` is linted through the nearest Snakefile above
+  // it, so the step runs once per workflow. Files with no Snakefile above them are skipped.
+  //
+  // snakemake runs from the project root, where relative `configfile:` paths of the standard
+  // layout (`workflow/Snakefile` with `config/config.yaml`) resolve. Like any snakemake run,
+  // the lint creates a `.snakemake` directory there.
+  workspace_indicator = "Snakefile"
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv = List("snakemake", "--lint", "--snakefile", "{{workspace_indicator}}")
+    }
+    effect = "read"
+  }
+  tests {
+    local const testMaker = new helpers.TestMaker { filename = "Snakefile" }
+    local const good =
+      """
+      rule a:
+          output:
+              "a.txt",
+          log:
+              "logs/a.log",
+          conda:
+              "envs/a.yaml"
+          shell:
+              "touch {output} 2> {log}"
+
+      """
+    // No log directive, and no conda environment or container
+    local const noLog =
+      """
+      rule a:
+          output:
+              "a.txt",
+          shell:
+              "touch {output}"
+
+      """
+    ["check good file"] = testMaker.checkPass(good)
+    ["check bad file"] = testMaker.checkFail(noLog, 1)
+    ["check included rules file"] =
+      (testMaker) {
+        filename = "workflow/rules/a.smk"
+        extra_files { ["workflow/Snakefile"] = "include: \"rules/a.smk\"\n" }
+      }.checkFail(noLog, 1)
+    ["check good included rules file"] =
+      (testMaker) {
+        filename = "workflow/rules/a.smk"
+        extra_files { ["workflow/Snakefile"] = "include: \"rules/a.smk\"\n" }
+      }.checkPass(good)
+  }
+}
