@@ -33,22 +33,20 @@ csharpier = new Config.Step {
     effect = "read"
   }
   // `--no-stdin`: CSharpier 1.4 crashes formatting stdin with a `--stdin-path` that has
-  // no directory part, so it reads each file itself and prints the result.
+  // no directory part, so it reads each file itself and prints the result. For a file it
+  // skips (generated, or in .csharpierignore or .gitignore) it prints nothing, which
+  // format-diff treats as a failure, so the wrapper prints such a file unchanged. The
+  // wrapper needs a POSIX shell; on Windows `check_diff` is empty and hk uses `check`.
   check_diff = new Config.CommandSpec {
-    command = new Config.Command {
-      argv =
-        List(
-          "hk",
-          "util",
-          "format-diff",
-          "--no-stdin",
-          "{{files}}",
-          "--",
-          "csharpier",
-          "format",
-          "--write-stdout",
-          "{}",
-        )
+    command = new Config.Script {
+      windows = ""
+      other =
+        #"""
+        hk util format-diff --no-stdin {{files}} -- sh -c 'out=$(mktemp) || exit
+        csharpier format --write-stdout "$1" >"$out"; s=$?
+        if [ "$s" -eq 0 ] && [ ! -s "$out" ]; then cat "$1"; else cat "$out"; fi
+        rm -f "$out"; exit "$s"' sh {}
+        """#
     }
     effect = "read"
   }
@@ -79,6 +77,21 @@ csharpier = new Config.Step {
 
     local const nested = new helpers.TestMaker { filename = "src/My Dir/Test.cs" }
     ["diff file in nested dir with spaces"] = nested.diffPass(bad, good)
+
+    // CSharpier skips generated files (`*.g.cs`) and those in .csharpierignore, printing
+    // nothing for them; the patch for the other files must still apply.
+    local const withSkipped = new helpers.TestMaker {
+      filename = "Test.cs"
+      files = List("Test.cs", "Gen.g.cs", "Ignored.cs")
+      extra_files {
+        ["Gen.g.cs"] = bad
+        ["Ignored.cs"] = bad
+        [".csharpierignore"] = "Ignored.cs\n"
+      }
+    }
+    ["diff with skipped files"] = (withSkipped.diffPass(bad, good)) {
+      expect { files { ["Gen.g.cs"] = bad; ["Ignored.cs"] = bad } }
+    }
 
     local const configured = new helpers.TestMaker {
       filename = "Test.cs"
