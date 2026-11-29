@@ -32,6 +32,9 @@ roslynator = new Config.Step {
   // Restore can touch shared project state beyond the selected source files.
   // Do not batch or allow concurrent steps while this command is running.
   exclusive = true
+  // The commands chain with `&&` and quote files for a POSIX shell, so run them in one
+  // everywhere, as cmd.exe would otherwise run them on Windows.
+  shell = "sh -o errexit -c"
   // `--include` takes globs, so analysis and fixes stay within the changed files.
   check = new Config.CommandSpec {
     command = "dotnet restore --verbosity quiet && roslynator analyze --include {{files}}"
