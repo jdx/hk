@@ -29,9 +29,14 @@ PKL
 
     # The Bats task preinstalls runtimes before parallel test execution starts.
     export JAVA_HOME="$(mise where java@21)"
+    # .NET tools such as csharpier find the runtime through DOTNET_ROOT, and the
+    # stub's lazy install needs `dotnet` on PATH. Ask mise for the directory it
+    # exports rather than `mise where`: mise drops its installs directory from
+    # PATH when it runs a tool stub, so `dotnet` there would not be found.
+    export DOTNET_ROOT="$(mise x dotnet@10 -- printenv DOTNET_ROOT)"
     # Prepend so stub-pinned tools take precedence over any ambient tools
     # preinstalled on the runner (e.g. ubuntu-latest ships a global tsc).
-    PATH="$PROJECT_ROOT/test/builtin_tool_fake_bins:$PROJECT_ROOT/test/builtin_tool_stubs:$JAVA_HOME/bin:$PATH"
+    PATH="$PROJECT_ROOT/test/builtin_tool_fake_bins:$PROJECT_ROOT/test/builtin_tool_stubs:$JAVA_HOME/bin:$DOTNET_ROOT:$PATH"
     run hk test
     assert_success
     _record_test_timings builtins-all

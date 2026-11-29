@@ -1,0 +1,106 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+// Targets the CSharpier 1.x CLI (`csharpier check` / `csharpier format`). The 0.x
+// `dotnet csharpier --check` syntax is not supported.
+@Builtins.meta {
+  category = ".NET"
+  description = "Opinionated C# and MSBuild formatter"
+  project_indicators {
+    new { file = ".csharpierrc" }
+    new { file = ".csharpierrc.json" }
+    new { file = ".csharpierrc.yaml" }
+    new { file = ".csharpierignore" }
+    new { file = ".config/dotnet-tools.json"; contains = "csharpier" }
+  }
+  // CSharpier is a .NET tool: installing and running it needs the .NET SDK.
+  mise_tools = List("dotnet", "dotnet:csharpier")
+}
+// Unlike dotnet_format, CSharpier formats the files it is given without restoring or
+// building a project, so it runs per file and needs no solution. It reads
+// .csharpierrc/.editorconfig and skips files in .csharpierignore and .gitignore.
+//
+// The glob covers C# sources and scripts and the MSBuild files CSharpier formats. Override
+// `glob` to add other XML it supports (`*.xml`, `*.config`, `*.slnx`, `*.xaml`) or to drop
+// the MSBuild files if another formatter owns them.
+csharpier = new Config.Step {
+  glob = List("**/*.cs", "**/*.csx", "**/*.csproj", "**/*.props", "**/*.targets")
+  // `csharpier check` shows an excerpt of the expected and actual code rather than a
+  // patch, so it is the check, and `check_diff` builds the patch from `--write-stdout`.
+  check = new Config.CommandSpec {
+    command = new Config.Command { argv = List("csharpier", "check", "{{files}}") }
+    effect = "read"
+  }
+  // `--no-stdin`: CSharpier 1.4 crashes formatting stdin with a `--stdin-path` that has
+  // no directory part, so it reads each file itself and prints the result.
+  check_diff = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "hk",
+          "util",
+          "format-diff",
+          "--no-stdin",
+          "{{files}}",
+          "--",
+          "csharpier",
+          "format",
+          "--write-stdout",
+          "{}",
+        )
+    }
+    effect = "read"
+  }
+  fix = new Config.CommandSpec {
+    command = new Config.Command { argv = List("csharpier", "format", "{{files}}") }
+    effect = "write"
+  }
+  tests {
+    local const cs = new helpers.TestMaker { filename = "Test.cs" }
+    local const bad = "class A{void M(){var x=1;}}\n"
+    local const good =
+      """
+      class A
+      {
+          void M()
+          {
+              var x = 1;
+          }
+      }
+
+      """
+    ["check bad file"] = cs.checkFail(bad, 1)
+    ["check good file"] = cs.checkPass(good)
+    ["check syntax error"] = cs.checkFail("class {\n", 1)
+    ["fix bad file"] = cs.fixPass(bad, good)
+    ["fix good file"] = cs.fixPass(good, good)
+    ["diff bad file"] = cs.diffPass(bad, good)
+
+    local const nested = new helpers.TestMaker { filename = "src/My Dir/Test.cs" }
+    ["diff file in nested dir with spaces"] = nested.diffPass(bad, good)
+
+    local const configured = new helpers.TestMaker {
+      filename = "Test.cs"
+      extra_files { [".csharpierrc.json"] = #"{ "indentSize": 2 }"# + "\n" }
+    }
+    ["fix honors .csharpierrc.json"] =
+      configured.fixPass(bad, "class A\n{\n  void M()\n  {\n    var x = 1;\n  }\n}\n")
+
+    local const csproj = new helpers.TestMaker { filename = "App.csproj" }
+    local const badProj =
+      #"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"#
+        + "\n"
+    local const goodProj =
+      """
+      <Project Sdk="Microsoft.NET.Sdk">
+        <PropertyGroup>
+          <TargetFramework>net10.0</TargetFramework>
+        </PropertyGroup>
+      </Project>
+
+      """
+    ["check bad csproj"] = csproj.checkFail(badProj, 1)
+    ["diff bad csproj"] = csproj.diffPass(badProj, goodProj)
+  }
+}
