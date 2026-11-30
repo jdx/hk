@@ -3,6 +3,7 @@
 # A .NET tool: installing it and running it both need the .NET SDK, which
 # mise-tasks/test/bats/setup installs and test/builtins_tests.bats exposes
 # through DOTNET_ROOT.
-# Keep this on .NET 10 until the Bats SDK is upgraded; 1.4.2 requires .NET 11.
-version = "1.4.1"
+# 1.4.x ships a .NET 11 launcher, so the Bats setup installs the .NET 11 SDK
+# beside .NET 10 (which roslynator still needs) in the same dotnet-root.
+version = "1.4.2"
 tool = "dotnet:csharpier"
