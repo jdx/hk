@@ -32,11 +32,14 @@ PKL
     # .NET tools such as csharpier find the runtime through DOTNET_ROOT, and the
     # stub's lazy install needs `dotnet` on PATH. mise drops its installs
     # directory from PATH when it runs a tool stub, so use the real directory
-    # behind `mise where`'s link (mise's dotnet-root), not the link itself. Not
-    # `mise x dotnet@10 -- printenv DOTNET_ROOT`: _common_setup moves
-    # XDG_DATA_HOME, so mise would name an empty dotnet-root under it, and the
-    # tests would silently use the runner's own dotnet.
-    DOTNET_ROOT="$(cd -P "$(mise where dotnet@10)" && pwd)"
+    # behind the install's link (mise's dotnet-root), not the link itself.
+    # Follow the link directly rather than asking mise: _common_setup moves
+    # XDG_DATA_HOME, so mise looks for its dotnet-root under the moved
+    # directory. `mise x dotnet@10 -- printenv DOTNET_ROOT` would name that
+    # empty dotnet-root and silently use the runner's own dotnet, and since
+    # mise 2026.11.15 `mise where dotnet@10` reports the SDK as not installed,
+    # because its link no longer points at the dotnet-root mise expects.
+    DOTNET_ROOT="$(cd -P "$MISE_INSTALLS_DIR/dotnet/10" 2>/dev/null && pwd)" || true
     if [ ! -x "$DOTNET_ROOT/dotnet" ]; then
         fail "no .NET SDK at '$DOTNET_ROOT'; run mise-tasks/test/bats/setup first"
     fi
