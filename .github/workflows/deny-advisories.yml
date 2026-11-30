@@ -15,6 +15,9 @@ concurrency:
 
 permissions: {}
 
+env:
+  MISE_LOCKED: "1"
+
 jobs:
   advisories:
     if: ${{ github.repository == 'jdx/hk' }}
@@ -28,16 +31,19 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      # Install the cargo-deny in mise.lock, the version the PR check in
+      # cargo-deny.yml runs, so this job and PRs agree on what deny.toml means.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          tool: cargo-deny
+          install_args: cargo-deny
+          cache: false
       - name: Check advisories
         id: deny
         run: |
           set +e
           rm -rf ~/.cargo/advisory-dbs
-          cargo deny check advisories > "$RUNNER_TEMP/deny.txt" 2>&1
+          # Naming the tool keeps `mise x` from installing the rest of mise.toml.
+          mise x cargo-deny -- cargo-deny check advisories > "$RUNNER_TEMP/deny.txt" 2>&1
           status=$?
           cat "$RUNNER_TEMP/deny.txt"
           echo "status=$status" >> "$GITHUB_OUTPUT"
