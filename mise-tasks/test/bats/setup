@@ -49,7 +49,11 @@ done <<<"$specs"
 # CSharpier 1.4.x ships a .NET 11 launcher, while Roslynator only runs on .NET 10.
 # The header above can name one dotnet version, so .NET 11 is installed here; mise
 # puts every SDK in one shared dotnet-root, which gives DOTNET_ROOT both runtimes.
-tools+=("dotnet@11.0.100")
+# It goes in first, on its own, so the `dotnet:` tool installs below never run
+# while the SDK installer is writing to that dotnet-root.
+if ! mise install dotnet@11.0.100; then
+    echo "warning: the .NET 11 SDK could not be installed; csharpier tests will fail" >&2
+fi
 
 # Best effort: mise attempts every tool in the batch and names the ones it could
 # not install, so a tool that is unavailable on this machine (no ruby for the
