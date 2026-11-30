@@ -17,7 +17,7 @@ workflows:
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/cargo-deny.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'embarkstudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd'
+        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
     '.github/workflows/ci-impl.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -34,7 +34,7 @@ workflows:
     '.github/workflows/comment-release-fixes.yml': []
     '.github/workflows/deny-advisories.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c'
+        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
     '.github/workflows/docs-impl.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -140,11 +140,6 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'embarkstudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd':
-        ref: 'v2.1.3'
-        commit: 'sha1-17aeb3c839e42274e2b8adf721c8c65edfdc74dd'
-        owner_id: 44887257
-        repo_id: 228054692
     'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78':
         ref: 'v5.3.0'
         commit: 'sha1-924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
@@ -182,11 +177,6 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c':
-        ref: 'v2.90.8'
-        commit: 'sha1-fe3acb53a98b62c772db35de75ce0e4595e7ca8c'
-        owner_id: 43724913
-        repo_id: 442947557
     'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6':
         ref: 'v1.30.2'
         commit: 'sha1-f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6'
