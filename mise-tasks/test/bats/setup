@@ -51,7 +51,16 @@ done <<<"$specs"
 # puts every SDK in one shared dotnet-root, which gives DOTNET_ROOT both runtimes.
 # It goes in first, on its own, so the `dotnet:` tool installs below never run
 # while the SDK installer is writing to that dotnet-root.
-if ! mise install dotnet@11.0.100; then
+#
+# CI's tool cache restores installs/dotnet/11.0.100 but not the dotnet-root it
+# links into, and `mise install` counts that broken link as installed. So check
+# for the runtime itself, and reinstall it with --force when it is missing.
+dotnet11_installed() {
+    dotnet --list-runtimes 2>/dev/null | grep -q '^Microsoft\.NETCore\.App 11\.'
+}
+if dotnet11_installed; then
+    :
+elif ! mise install --force dotnet@11.0.100 || ! dotnet11_installed; then
     echo "warning: the .NET 11 SDK could not be installed; csharpier tests will fail" >&2
 fi
 
