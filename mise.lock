@@ -286,11 +286,6 @@ version = "10.0.404"
 backend = "core:dotnet"
 specifiers = ["10.0.404"]
 
-[[tools.dotnet]]
-version = "11.0.100"
-backend = "core:dotnet"
-specifiers = ["11.0.100"]
-
 [[tools.git-cliff]]
 version = "2.14.2"
 backend = "aqua:orhun/git-cliff"

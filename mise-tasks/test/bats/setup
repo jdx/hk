@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE tools = { java = "21.0.12", dotnet = ["10.0.404", "11.0.100"] }
+#MISE tools = { java = "21.0.12", dotnet = "10.0.404" }
 
 set -euo pipefail
 
@@ -45,6 +45,11 @@ tools=()
 while IFS= read -r spec; do
     tools+=("$spec")
 done <<<"$specs"
+
+# CSharpier 1.4.x ships a .NET 11 launcher, while Roslynator only runs on .NET 10.
+# The header above can name one dotnet version, so .NET 11 is installed here; mise
+# puts every SDK in one shared dotnet-root, which gives DOTNET_ROOT both runtimes.
+tools+=("dotnet@11.0.100")
 
 # Best effort: mise attempts every tool in the batch and names the ones it could
 # not install, so a tool that is unavailable on this machine (no ruby for the
