@@ -63,10 +63,21 @@ roslynator = new Config.Step {
       </Project>
 
       """
+    local const globalJson =
+      """
+      { "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }
+
+      """
     local const testMaker = new helpers.TestMaker {
       filename = "Test.cs"
       files = List("Test.cs")
-      extra_files { ["App.csproj"] = csproj }
+      extra_files {
+        ["App.csproj"] = csproj
+        // The bats setup also installs the .NET 11 SDK (for csharpier). `dotnet restore`
+        // would pick it as the newest SDK, and on macOS its first-run setup fails before
+        // restoring, so the project builds with the .NET 10 SDK it targets.
+        ["global.json"] = globalJson
+      }
     }
     local const good =
       """
