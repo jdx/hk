@@ -38,6 +38,7 @@ pub struct CliSnapshot {
     pub slow: bool,
     pub quiet: bool,
     pub silent: bool,
+    pub verbose: bool,
     pub trace: bool,
     pub output_format: crate::structured_output::OutputFormat,
 }
@@ -177,6 +178,20 @@ impl Settings {
             .filter(|p| p.starts_with('!'))
             .map(|p| p.strip_prefix('!').unwrap().to_string())
             .collect()
+    }
+
+    /// Whether env or git config turns `quiet` on. The CLI sets up logging and
+    /// progress output before it loads the full settings, so it reads these two
+    /// sources here; `quiet` has no `hk.pkl` source. A source that fails to
+    /// parse counts as unset, and the full settings load reports the error.
+    pub fn quiet_from_env_or_git() -> bool {
+        let read = |map: Result<SourceMap, eyre::Error>| match map.ok()?.get("quiet") {
+            Some(SettingValue::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        read(Self::collect_env_map())
+            .or_else(|| read(Self::collect_git_map()))
+            .unwrap_or(false)
     }
 
     /// Build settings from all sources using the canonical path
@@ -564,6 +579,9 @@ impl Settings {
             }
             if snapshot.quiet {
                 map.insert("quiet", SettingValue::Bool(true));
+            } else if snapshot.verbose || snapshot.silent {
+                // `--verbose` and `--silent` replace a `quiet` from env or git config.
+                map.insert("quiet", SettingValue::Bool(false));
             }
             if snapshot.silent {
                 map.insert("silent", SettingValue::Bool(true));
