@@ -1397,7 +1397,7 @@ mod tests {
     // aborted at that moment and dropping the job without waiting for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn drain_jobs_lets_a_step_task_wait_for_its_blocked_job() {
-        let grace = Duration::from_millis(200);
+        let grace = Duration::from_millis(500);
         let cancel = CancellationToken::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
@@ -1429,7 +1429,7 @@ mod tests {
                 |_| None::<std::future::Ready<()>>,
             );
             // Release the job only after `join_jobs` has aborted it.
-            release_after(join, grace * 3 / 2, release_tx, |at| {
+            release_after(join, grace + grace / 10, release_tx, |at| {
                 let _ = armed_tx.send(at);
             })
             .await
@@ -1439,9 +1439,10 @@ mod tests {
         started_rx.await.unwrap();
         cancel.cancel();
         // The drain starts after the release time is set, so its deadline is
-        // later. Once the release time has passed (checked before each poll of
-        // the drain, so before it can see its deadline), wait for the step
-        // task to join its job, however late either task runs.
+        // 450ms later. Once the release time has passed, wait for the step task
+        // to join its job before polling the drain again, so a stall between
+        // polls cannot let the drain see its deadline first. Only a stall of
+        // this thread inside one poll of the drain longer than those 450ms can.
         let release_at = armed_rx.await.unwrap();
         {
             let mut drain = std::pin::pin!(drain_jobs(&mut steps, grace * 2));
