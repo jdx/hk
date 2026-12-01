@@ -35,19 +35,24 @@ use crate::step_depends::StepDepends;
 /// job stuck somewhere unexpected.
 const CANCELLED_JOBS_GRACE: Duration = Duration::from_secs(10);
 
-/// Wait for the tasks left in `set` after a fail-fast abort has cancelled
-/// their commands, so none is still starting a process when hk exits.
+/// Wait for the step tasks left in `set` after a fail-fast abort has
+/// cancelled their commands, so none is still starting a process when hk
+/// exits.
 ///
 /// hk exits with `std::process::exit` on failure, which ends worker threads
 /// wherever they are. On Windows a thread ended while it is creating a
 /// process can leave the child suspended forever, holding hk's stdout and
-/// stderr open, so a reader of hk's output never sees it end. Tasks still
-/// running after `CANCELLED_JOBS_GRACE` are aborted, which ends them at their
-/// next await, after any process they were starting has been started (and
-/// killed by the abort). Their results are discarded: the caller already has
-/// the error it reports.
+/// stderr open, so a reader of hk's output never sees it end.
+///
+/// Each step task joins its own jobs with `join_jobs`, which aborts jobs
+/// still running `CANCELLED_JOBS_GRACE` after the cancellation and then waits
+/// for them. Aborting a step task instead would drop its jobs without waiting
+/// for them, so step tasks get twice that long. Ones still running after that
+/// are aborted, which ends them at their next await, after any synchronous
+/// call they are in returns. Their results are discarded: the caller already
+/// has the error it reports.
 pub(crate) async fn drain_aborted_jobs<T: 'static>(set: &mut tokio::task::JoinSet<T>) {
-    drain_jobs(set, CANCELLED_JOBS_GRACE).await
+    drain_jobs(set, CANCELLED_JOBS_GRACE * 2).await
 }
 
 async fn drain_jobs<T: 'static>(set: &mut tokio::task::JoinSet<T>, grace: Duration) {
@@ -1341,6 +1346,41 @@ mod tests {
         drain_jobs(&mut set, Duration::from_millis(50)).await;
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
         assert!(set.is_empty());
+    }
+
+    // A step task joins its jobs with `join_jobs`. Draining step tasks with
+    // twice that grace lets `join_jobs` abort and wait for a job still in a
+    // synchronous call when its grace ends, instead of the step task being
+    // aborted at that moment and dropping the job without waiting for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn drain_jobs_lets_a_step_task_wait_for_its_blocked_job() {
+        // The job's call outlives the jobs' grace (ending at 250ms) but not
+        // the step tasks' (ending at 450ms).
+        let grace = Duration::from_millis(200);
+        let cancel = CancellationToken::new();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut steps = tokio::task::JoinSet::<()>::new();
+        let (flag, step_cancel) = (finished.clone(), cancel.clone());
+        steps.spawn(async move {
+            let mut jobs = tokio::task::JoinSet::<Result<()>>::new();
+            jobs.spawn(async move {
+                std::thread::sleep(Duration::from_millis(350));
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            });
+            let _ = join_jobs(
+                jobs,
+                &step_cancel,
+                grace,
+                |_| false,
+                |_| None::<std::future::Ready<()>>,
+            )
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+        drain_jobs(&mut steps, grace * 2).await;
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[tokio::test]
