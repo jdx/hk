@@ -1338,11 +1338,15 @@ mod tests {
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut set = tokio::task::JoinSet::<()>::new();
         let flag = finished.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         set.spawn(async move {
+            let _ = started_tx.send(());
             std::thread::sleep(Duration::from_millis(300));
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Abort only once the task is in its call; aborted before it first
+        // runs, it would never run at all.
+        started_rx.await.unwrap();
         drain_jobs(&mut set, Duration::from_millis(50)).await;
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
         assert!(set.is_empty());
@@ -1354,17 +1358,19 @@ mod tests {
     // aborted at that moment and dropping the job without waiting for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn drain_jobs_lets_a_step_task_wait_for_its_blocked_job() {
-        // The job's call outlives the jobs' grace (ending at 250ms) but not
-        // the step tasks' (ending at 450ms).
-        let grace = Duration::from_millis(200);
+        let grace = Duration::from_millis(500);
         let cancel = CancellationToken::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let mut steps = tokio::task::JoinSet::<()>::new();
         let (flag, step_cancel) = (finished.clone(), cancel.clone());
         steps.spawn(async move {
             let mut jobs = tokio::task::JoinSet::<Result<()>>::new();
             jobs.spawn(async move {
-                std::thread::sleep(Duration::from_millis(350));
+                let _ = started_tx.send(());
+                // Blocks in a synchronous call until the test releases it.
+                let _ = release_rx.recv();
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             });
@@ -1377,10 +1383,18 @@ mod tests {
             )
             .await;
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Cancel only once the job is in its call, however late it started.
+        started_rx.await.unwrap();
         cancel.cancel();
-        drain_jobs(&mut steps, grace * 2).await;
+        // Release the job 100ms after the jobs' grace ends, so `join_jobs`
+        // aborts it first, and 400ms before the step tasks' grace ends.
+        let release = async {
+            tokio::time::sleep(grace + grace / 5).await;
+            release_tx.send(()).unwrap();
+        };
+        tokio::join!(drain_jobs(&mut steps, grace * 2), release);
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(steps.is_empty());
     }
 
     #[tokio::test]
