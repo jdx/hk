@@ -359,6 +359,7 @@ impl StepGroup {
                     }
                     if ctx.fail_fast {
                         abort_running_steps(&ctx.hook_ctx).await;
+                        crate::step::drain_aborted_jobs(&mut set).await;
                         return Err(err);
                     } else if result.is_ok() {
                         result = Err(err);

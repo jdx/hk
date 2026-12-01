@@ -35,6 +35,38 @@ use crate::step_depends::StepDepends;
 /// job stuck somewhere unexpected.
 const CANCELLED_JOBS_GRACE: Duration = Duration::from_secs(10);
 
+/// Wait for the tasks left in `set` after a fail-fast abort has cancelled
+/// their commands, so none is still starting a process when hk exits.
+///
+/// hk exits with `std::process::exit` on failure, which ends worker threads
+/// wherever they are. On Windows a thread ended while it is creating a
+/// process can leave the child suspended forever, holding hk's stdout and
+/// stderr open, so a reader of hk's output never sees it end. Tasks still
+/// running after `CANCELLED_JOBS_GRACE` are aborted, which ends them at their
+/// next await, after any process they were starting has been started (and
+/// killed by the abort). Their results are discarded: the caller already has
+/// the error it reports.
+pub(crate) async fn drain_aborted_jobs<T: 'static>(set: &mut tokio::task::JoinSet<T>) {
+    drain_jobs(set, CANCELLED_JOBS_GRACE).await
+}
+
+async fn drain_jobs<T: 'static>(set: &mut tokio::task::JoinSet<T>, grace: Duration) {
+    let drain = async {
+        while let Some(res) = set.join_next().await {
+            if let Err(e) = res
+                && e.is_panic()
+            {
+                debug!("job panicked after fail-fast abort: {e}");
+            }
+        }
+    };
+    if tokio::time::timeout(grace, drain).await.is_err() {
+        debug!("jobs did not stop within the grace period after cancellation, aborting them");
+        set.abort_all();
+        while set.join_next().await.is_some() {}
+    }
+}
+
 /// Wait for every job task and return their results, or the most severe error.
 ///
 /// A failed job does not end the wait. Dropping the set instead would abort
@@ -310,6 +342,7 @@ async fn recheck_group(
                 }
                 if fail_fast && !crate::step_group::cancelled_by_user(hook_ctx) {
                     crate::step_group::abort_running_steps(hook_ctx).await;
+                    drain_aborted_jobs(&mut set).await;
                     return Err(err);
                 }
                 if result.is_ok() {
@@ -1291,6 +1324,32 @@ mod tests {
             .await;
             assert_eq!(result.unwrap_err().to_string(), "tool exited 1");
         }
+    }
+
+    // A task blocked in a synchronous call, as one starting a process is, is
+    // waited for rather than left running when hk exits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drain_jobs_waits_for_a_task_blocked_in_a_synchronous_call() {
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut set = tokio::task::JoinSet::<()>::new();
+        let flag = finished.clone();
+        set.spawn(async move {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drain_jobs(&mut set, Duration::from_millis(50)).await;
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(set.is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_jobs_aborts_a_task_that_outlives_the_grace_period() {
+        let mut set = tokio::task::JoinSet::<()>::new();
+        set.spawn(std::future::pending());
+        set.spawn(async {});
+        drain_jobs(&mut set, Duration::from_millis(50)).await;
+        assert!(set.is_empty());
     }
 
     #[tokio::test]
