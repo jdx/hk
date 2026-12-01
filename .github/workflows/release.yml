@@ -87,6 +87,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           minimum_release_age: 0s
+          auto_update: true
           cache: false
       # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
       # task early-exits.
@@ -282,6 +283,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Package Pkl
         env:
@@ -383,6 +385,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -495,6 +498,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           minimum_release_age: 0s
+          auto_update: true
           cache: false
       # Builtins.pkl is generated and gitignored; the crate must ship it so
       # `cargo install hk` embeds the Pkl package like the release binaries.
@@ -522,6 +526,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Enhance release notes with communique
         env:
