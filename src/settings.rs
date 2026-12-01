@@ -420,16 +420,7 @@ impl Settings {
 
     fn collect_git_map() -> Result<SourceMap, eyre::Error> {
         let mut map: SourceMap = SourceMap::new();
-        let cfg = {
-            use git2::{Config, Repository};
-            if let Ok(repo) = Repository::open_from_env() {
-                repo.config()
-            } else if let Ok(repo) = Repository::discover(".") {
-                repo.config()
-            } else {
-                Config::open_default()
-            }
-        }?;
+        let cfg = git_config()?;
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
             let mut merged: Option<IndexSet<String>> = None;
             for key in meta.sources.git {
@@ -635,14 +626,7 @@ impl Settings {
             .find(|name| std::env::var(name).is_ok());
 
         let git_id: Option<&'static str> = {
-            use git2::{Config, Repository};
-            let cfg_result = if let Ok(repo) = Repository::open_from_env() {
-                repo.config()
-            } else if let Ok(repo) = Repository::discover(".") {
-                repo.config()
-            } else {
-                Config::open_default()
-            };
+            let cfg_result = git_config();
 
             match cfg_result {
                 Ok(cfg) => meta
@@ -798,9 +782,95 @@ impl Settings {
     }
 }
 
+/// The git configuration hk reads settings from: the repository's when hk
+/// runs in one, else the global configuration
+fn git_config() -> Result<git2::Config, git2::Error> {
+    use git2::{Config, Repository};
+    if let Ok(repo) = Repository::open_from_env() {
+        return repo.config();
+    }
+    if let Ok(repo) = Repository::discover(".") {
+        return repo.config();
+    }
+    let mut cfg = Config::open_default()?;
+    // libgit2 cannot open some repositories git can, such as ones using the
+    // SHA-256 object format. Ask git for their settings, which applies
+    // conditional includes and `extensions.worktreeConfig` as git does.
+    if crate::env::REPO_DIRS.is_some()
+        && let Some(file) = repo_hk_config_from_git()
+    {
+        cfg.add_file(file.path(), git2::ConfigLevel::Local, false)?;
+        // libgit2 rereads a config file when it is read, so keep a copy of
+        // the values before the temporary file is removed
+        return cfg.snapshot();
+    }
+    Ok(cfg)
+}
+
+/// The repository's `hk.*` settings as git reads them, written to a
+/// temporary config file
+fn repo_hk_config_from_git() -> Option<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let out = std::process::Command::new("git")
+        .args(["config", "--list", "-z", "--includes", "--show-scope"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let out = String::from_utf8_lossy(&out.stdout);
+    let mut fields = out.split('\0');
+    let mut ini = String::new();
+    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+        if !matches!(scope, "local" | "worktree") {
+            continue;
+        }
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+        if let Some(entry) = git_config_entry(key, value) {
+            ini.push_str(&entry);
+        }
+    }
+    let mut file = tempfile::NamedTempFile::new().ok()?;
+    file.write_all(ini.as_bytes()).ok()?;
+    Some(file)
+}
+
+/// One `hk.*` setting as a git config file entry, or None for other keys
+fn git_config_entry(key: &str, value: &str) -> Option<String> {
+    let rest = key.strip_prefix("hk.")?;
+    let section = match rest.rsplit_once('.') {
+        Some((sub, name)) => format!("[hk \"{}\"]\n\t{name}", escape_git_config(sub)),
+        None => format!("[hk]\n\t{rest}"),
+    };
+    Some(format!("{section} = \"{}\"\n", escape_git_config(value)))
+}
+
+fn escape_git_config(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Values git reports, special characters included, read back unchanged
+    #[test]
+    fn git_config_entry_round_trips_through_libgit2() {
+        let value = "a b\"c\\d\te\nf;#g";
+        let ini = git_config_entry("hk.exclude", value).unwrap()
+            + &git_config_entry("hk.Sub.Section.key", "v").unwrap()
+            + &git_config_entry("hk.failfast", "true").unwrap();
+        assert!(git_config_entry("core.bare", "false").is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        std::fs::write(&path, ini).unwrap();
+        let cfg = git2::Config::open(&path).unwrap();
+        assert_eq!(cfg.get_string("hk.exclude").unwrap(), value);
+        assert_eq!(cfg.get_string("hk.Sub.Section.key").unwrap(), "v");
+        assert!(cfg.get_bool("hk.failFast").unwrap());
+    }
     // --- generated merge tests moved from config/test_generated_merge.rs ---
     use crate::settings::generated;
     use crate::settings::generated::merge::{SettingValue, SourceMap};

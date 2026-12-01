@@ -1098,6 +1098,39 @@ pub enum StashMethod {
 }
 
 impl Git {
+    /// Use an opened libgit2 repository, or None when hk must run with shell
+    /// git instead
+    fn libgit2_repo(repo: Repository) -> Result<Option<Repository>> {
+        // libgit2 status/diff APIs refuse to operate on a bare repository.
+        // For bare-repo dotfile managers (YADM, etc.) the work tree is
+        // provided via GIT_WORK_TREE but libgit2 still flags the repo as
+        // bare — fall back to the shell-git path so those operations work.
+        if repo.is_bare() {
+            debug!("libgit2: bare repo detected, falling back to shell git");
+            return Ok(None);
+        }
+        let Some(index_file) = &*env::GIT_INDEX_FILE else {
+            return Ok(Some(repo));
+        };
+        // sets index to .git/index.lock which is used in the case of `git commit -a`
+        match git2::Index::open(index_file) {
+            Ok(mut index) => {
+                repo.set_index(&mut index)?;
+                Ok(Some(repo))
+            }
+            // libgit2 cannot read some index formats git writes, such
+            // as a split index, so run the hook with shell git.
+            Err(err) if err.class() == git2::ErrorClass::Index => {
+                debug!(
+                    "libgit2 cannot read {}, falling back to shell git: {err}",
+                    index_file.display()
+                );
+                Ok(None)
+            }
+            Err(err) => Err(err).wrap_err("failed to get index"),
+        }
+    }
+
     pub fn new() -> Result<Self> {
         // Respect GIT_DIR / GIT_WORK_TREE so hk works with bare-repo dotfile
         // managers like YADM where there is no `.git` in the work tree.
@@ -1132,38 +1165,21 @@ impl Git {
         std::env::set_current_dir(&root)?;
         let repo = if *env::HK_LIBGIT2 {
             debug!("libgit2: true");
-            let repo = if has_git_env {
-                Repository::open_from_env().wrap_err("failed to open repository")?
+            let opened = if has_git_env {
+                Repository::open_from_env()
             } else {
-                Repository::open(".").wrap_err("failed to open repository")?
+                Repository::open(".")
             };
-            // libgit2 status/diff APIs refuse to operate on a bare repository.
-            // For bare-repo dotfile managers (YADM, etc.) the work tree is
-            // provided via GIT_WORK_TREE but libgit2 still flags the repo as
-            // bare — fall back to the shell-git path so those operations work.
-            if repo.is_bare() {
-                debug!("libgit2: bare repo detected, falling back to shell git");
-                None
-            } else if let Some(index_file) = &*env::GIT_INDEX_FILE {
-                // sets index to .git/index.lock which is used in the case of `git commit -a`
-                match git2::Index::open(index_file) {
-                    Ok(mut index) => {
-                        repo.set_index(&mut index)?;
-                        Some(repo)
-                    }
-                    // libgit2 cannot read some index formats git writes, such
-                    // as a split index, so run the hook with shell git.
-                    Err(err) if err.class() == git2::ErrorClass::Index => {
-                        debug!(
-                            "libgit2 cannot read {}, falling back to shell git: {err}",
-                            index_file.display()
-                        );
-                        None
-                    }
-                    Err(err) => return Err(err).wrap_err("failed to get index"),
+            match opened {
+                Ok(repo) => Self::libgit2_repo(repo)?,
+                // libgit2 cannot open some repositories git can, such as
+                // ones using the SHA-256 object format or a repository
+                // extension it does not know, so run with shell git.
+                Err(err) if err.class() == git2::ErrorClass::Repository => {
+                    debug!("libgit2 cannot open the repository, falling back to shell git: {err}");
+                    None
                 }
-            } else {
-                Some(repo)
+                Err(err) => return Err(err).wrap_err("failed to open repository"),
             }
         } else {
             debug!("libgit2: false");

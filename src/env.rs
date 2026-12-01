@@ -26,10 +26,17 @@ pub struct RepoDirs {
 pub static REPO_DIRS: LazyLock<Option<RepoDirs>> = LazyLock::new(|| {
     // Resolve the repository like `Git::new()`: `GIT_DIR` / `GIT_WORK_TREE`
     // (bare-repo dotfile managers such as YADM) take precedence.
-    let repo = if var_os("GIT_DIR").is_some() || var_os("GIT_WORK_TREE").is_some() {
-        git2::Repository::open_from_env().ok()?
+    let opened = if var_os("GIT_DIR").is_some() || var_os("GIT_WORK_TREE").is_some() {
+        git2::Repository::open_from_env()
     } else {
-        git2::Repository::discover(".").ok()?
+        git2::Repository::discover(".")
+    };
+    let repo = match opened {
+        Ok(repo) => repo,
+        // libgit2 cannot open some repositories git can, such as ones using
+        // the SHA-256 object format, so ask git
+        Err(err) if err.class() == git2::ErrorClass::Repository => return repo_dirs_from_git(),
+        Err(_) => return None,
     };
     // A repository shared between accounts (`core.sharedRepository`) cannot
     // hold private per-account state, so keep the per-user state directory.
@@ -47,6 +54,33 @@ pub static REPO_DIRS: LazyLock<Option<RepoDirs>> = LazyLock::new(|| {
 /// `HK_STATE_DIR` when set, otherwise the platform state directory.
 pub static HK_STATE_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| var_path("HK_STATE_DIR").unwrap_or(platform_state_dir()));
+/// `REPO_DIRS` from the git CLI, for repositories libgit2 cannot open
+fn repo_dirs_from_git() -> Option<RepoDirs> {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    };
+    let dirs = git(&["rev-parse", "--absolute-git-dir", "--git-common-dir"])?;
+    let mut lines = dirs.lines();
+    let git_dir = PathBuf::from(lines.next()?);
+    // `--git-common-dir` is relative to the current directory unless git
+    // prints it absolute
+    let common_dir = current_dir().ok()?.join(lines.next()?);
+    let common_dir = common_dir.canonicalize().unwrap_or(common_dir);
+    let shared = git(&["config", "core.sharedRepository"]);
+    let shared = crate::stash_lock::shared_repository_mode(shared.as_deref()).is_some();
+    Some(RepoDirs {
+        shared,
+        git_dir,
+        common_dir,
+    })
+}
 fn platform_state_dir() -> PathBuf {
     dirs::state_dir()
         .unwrap_or(HOME_DIR.join(".local").join("state"))
