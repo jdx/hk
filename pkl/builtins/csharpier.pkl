@@ -42,7 +42,7 @@ csharpier = new Config.Step {
       windows = ""
       other =
         #"""
-        hk util format-diff --no-stdin {{files}} -- sh -c 'out=$(mktemp) || exit
+        hk util format-diff --no-stdin {{files}} -- sh -c 'out=$(mktemp "${TMPDIR:-/tmp}/hk.XXXXXX") || exit
         csharpier format --write-stdout "$1" >"$out"; s=$?
         if [ "$s" -eq 0 ] && [ ! -s "$out" ]; then cat "$1"; else cat "$out"; fi
         rm -f "$out"; exit "$s"' sh {}

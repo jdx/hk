@@ -54,7 +54,7 @@ mise_config_dir = new Config.Step {
           #"""
           status=0
           for f in "$@"; do
-            tmp=$(mktemp) || exit 1
+            tmp=$(mktemp "${TMPDIR:-/tmp}/hk.XXXXXX") || exit 1
             # An empty result for a non-empty file is a formatter failure, as in `hk util format-diff`.
             if mise fmt --stdin < "$f" > "$tmp" && { [ -s "$tmp" ] || [ ! -s "$f" ]; }; then
               cat "$tmp" > "$f" || status=1
