@@ -84,10 +84,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          minimum_release_age: 0s
-          auto_update: true
+          min_version: 2026.12.0
           cache: false
       # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
       # task early-exits.
@@ -280,10 +279,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          minimum_release_age: 0s
-          auto_update: true
+          min_version: 2026.12.0
           cache: false
       - name: Package Pkl
         env:
@@ -382,10 +380,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          minimum_release_age: 0s
-          auto_update: true
+          min_version: 2026.12.0
           cache: false
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -495,10 +492,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          minimum_release_age: 0s
-          auto_update: true
+          min_version: 2026.12.0
           cache: false
       # Builtins.pkl is generated and gitignored; the crate must ship it so
       # `cargo install hk` embeds the Pkl package like the release binaries.
@@ -523,10 +519,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          minimum_release_age: 0s
-          auto_update: true
+          min_version: 2026.12.0
           cache: false
       - name: Enhance release notes with communique
         env:
