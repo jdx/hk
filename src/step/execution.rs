@@ -1358,11 +1358,12 @@ mod tests {
     // aborted at that moment and dropping the job without waiting for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn drain_jobs_lets_a_step_task_wait_for_its_blocked_job() {
-        let grace = Duration::from_millis(500);
+        let grace = Duration::from_millis(200);
         let cancel = CancellationToken::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (joined_tx, joined_rx) = std::sync::mpsc::channel::<()>();
         let mut steps = tokio::task::JoinSet::<()>::new();
         let (flag, step_cancel) = (finished.clone(), cancel.clone());
         steps.spawn(async move {
@@ -1382,17 +1383,37 @@ mod tests {
                 |_| None::<std::future::Ready<()>>,
             )
             .await;
+            let _ = joined_tx.send(());
         });
         // Cancel only once the job is in its call, however late it started.
         started_rx.await.unwrap();
         cancel.cancel();
-        // Release the job 100ms after the jobs' grace ends, so `join_jobs`
-        // aborts it first, and 400ms before the step tasks' grace ends.
-        let release = async {
-            tokio::time::sleep(grace + grace / 5).await;
-            release_tx.send(()).unwrap();
-        };
-        tokio::join!(drain_jobs(&mut steps, grace * 2), release);
+        // Release the job halfway between the end of the jobs' grace, when
+        // `join_jobs` aborts it, and the end of the step tasks' grace. The
+        // release is checked against the clock before the drain is polled, so
+        // by the time the drain sees its later deadline the job has been
+        // released and joined, however late this task runs.
+        let release_at = tokio::time::Instant::now() + grace * 3 / 2;
+        {
+            let mut wait = std::pin::pin!(tokio::time::sleep_until(release_at));
+            let mut drain = std::pin::pin!(drain_jobs(&mut steps, grace * 2));
+            let mut released = false;
+            std::future::poll_fn(|cx| {
+                if !released {
+                    if tokio::time::Instant::now() < release_at {
+                        let _ = wait.as_mut().poll(cx);
+                    } else {
+                        released = true;
+                        release_tx.send(()).unwrap();
+                        joined_rx
+                            .recv_timeout(Duration::from_secs(10))
+                            .expect("the step task did not join its job");
+                    }
+                }
+                drain.as_mut().poll(cx)
+            })
+            .await;
+        }
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
         assert!(steps.is_empty());
     }
