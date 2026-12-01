@@ -420,16 +420,7 @@ impl Settings {
 
     fn collect_git_map() -> Result<SourceMap, eyre::Error> {
         let mut map: SourceMap = SourceMap::new();
-        let cfg = {
-            use git2::{Config, Repository};
-            if let Ok(repo) = Repository::open_from_env() {
-                repo.config()
-            } else if let Ok(repo) = Repository::discover(".") {
-                repo.config()
-            } else {
-                Config::open_default()
-            }
-        }?;
+        let cfg = git_config()?;
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
             let mut merged: Option<IndexSet<String>> = None;
             for key in meta.sources.git {
@@ -635,14 +626,7 @@ impl Settings {
             .find(|name| std::env::var(name).is_ok());
 
         let git_id: Option<&'static str> = {
-            use git2::{Config, Repository};
-            let cfg_result = if let Ok(repo) = Repository::open_from_env() {
-                repo.config()
-            } else if let Ok(repo) = Repository::discover(".") {
-                repo.config()
-            } else {
-                Config::open_default()
-            };
+            let cfg_result = git_config();
 
             match cfg_result {
                 Ok(cfg) => meta
@@ -796,6 +780,32 @@ impl Settings {
 
         Ok(output)
     }
+}
+
+/// The git configuration hk reads settings from: the repository's when hk
+/// runs in one, else the global configuration
+fn git_config() -> Result<git2::Config, git2::Error> {
+    use git2::{Config, ConfigLevel, Repository};
+    if let Ok(repo) = Repository::open_from_env() {
+        return repo.config();
+    }
+    if let Ok(repo) = Repository::discover(".") {
+        return repo.config();
+    }
+    let mut cfg = Config::open_default()?;
+    // libgit2 cannot open some repositories git can, such as ones using the
+    // SHA-256 object format, but it can still read their configuration
+    if let Some(repo) = crate::env::REPO_DIRS.as_ref() {
+        let local = repo.common_dir.join("config");
+        if local.is_file() {
+            cfg.add_file(&local, ConfigLevel::Local, false)?;
+        }
+        let worktree = repo.git_dir.join("config.worktree");
+        if worktree.is_file() {
+            cfg.add_file(&worktree, ConfigLevel::Worktree, false)?;
+        }
+    }
+    Ok(cfg)
 }
 
 #[cfg(test)]
