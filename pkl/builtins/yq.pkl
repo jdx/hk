@@ -34,7 +34,8 @@ yq = new Config.Step {
       broken=0
       trap 'rm -rf "$out" "$patch" "$split"' EXIT
       trap 'exit 2' HUP INT TERM
-      out=$(mktemp) && patch=$(mktemp) && split=$(mktemp -d) || exit 2
+      tmpl=${TMPDIR:-/tmp}/hk.XXXXXX
+      out=$(mktemp "$tmpl") && patch=$(mktemp "$tmpl") && split=$(mktemp -d "$tmpl") || exit 2
       set --
       for f in {{ files }}; do
       case $f in

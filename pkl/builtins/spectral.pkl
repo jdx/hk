@@ -53,7 +53,7 @@ spectral = new Config.Step {
         for r in .spectral.yaml .spectral.yml .spectral.json .spectral.js spectral.yaml spectral.yml spectral.json spectral.js; do
         if [ -f "$r" ]; then ruleset=$r; break; fi
         done
-        tmp=$(mktemp -d) || exit 2
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/hk.XXXXXX") || exit 2
         trap 'rm -rf "$tmp"' EXIT
         if [ -z "$ruleset" ]; then
         echo 'extends: ["spectral:oas", "spectral:asyncapi", "spectral:arazzo"]' > "$tmp/ruleset.yaml"

@@ -176,9 +176,15 @@ impl StepJob {
             // the diagnostic detail callers actually need to debug a
             // failure. The UI-mode `body` above still uses `flex` because
             // the in-place renderer needs bounded line widths.
-            .body_text(Some(
-                "{% if ensembler_stdout %}  {{name}} – {{ensembler_stdout}}{% elif message %}{{spinner()}} {{name}} – {{message}}{% endif %}".to_string(),
-            ))
+            // A hidden step prints nothing per job in text mode: its parent
+            // step progress is hidden, but text mode renders each job line on
+            // its own. Failures are still reported after the run from the
+            // captured output.
+            .body_text(Some(if self.step.hide {
+                String::new()
+            } else {
+                "{% if ensembler_stdout %}  {{name}} – {{ensembler_stdout}}{% elif message %}{{spinner()}} {{name}} – {{message}}{% endif %}".to_string()
+            }))
             .status(ProgressStatus::Hide)
             .on_done(ProgressJobDoneBehavior::Hide)
             .build();
