@@ -116,3 +116,89 @@ EOF
     refute_output --partial "Created"
     refute_output --partial "Detected"
 }
+
+@test "HK_QUIET=1 keeps a successful check quiet" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["a"] { check = "echo checking {{files}}" } } }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=1 run hk check
+    assert_success
+    assert_output ""
+}
+
+@test "HK_QUIET=1 still shows failed step diagnostics" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["a"] { check = "echo some diagnostic && exit 1" } } }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=1 run hk check
+    assert_failure
+    assert_output --partial "some diagnostic"
+    assert_output --partial "output.log"
+}
+
+@test "HK_QUIET=0 leaves output unchanged" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["a"] { check = "echo checking {{files}}" } } }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=0 run hk check
+    assert_success
+    assert_output --partial "checking"
+}
+
+@test "--verbose overrides HK_QUIET" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["a"] { check = "echo checking {{files}}" } } }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=1 run hk check --verbose
+    assert_success
+    assert_output --partial "checking"
+}
+
+@test "git config hk.quiet quiets a pre-commit hook" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["pre-commit"] { steps { ["a"] { check = "echo checking {{files}}" } } }
+}
+EOF
+    hk install
+    git config hk.quiet true
+    git add hk.pkl
+    run git commit -m "quiet commit"
+    assert_success
+    refute_output --partial "checking"
+    refute_output --partial "Fetching staged files"
+}
+
+@test "HK_QUIET survives hk.pkl exporting HK_QUIET=0 when hook settings reload" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["HK_QUIET"] = "0" }
+hooks {
+    ["check"] {
+        jobs = 2
+        steps { ["a"] { check = "echo checking >&2" } }
+    }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=1 run hk check
+    assert_success
+    assert_output ""
+}

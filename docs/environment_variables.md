@@ -242,6 +242,12 @@ The built-in pklr evaluator sends package and module downloads through a proxy. 
 
 Enable profiles such as `slow` or `types`. Prefix a name with `!` to disable it. `HK_PROFILES` is also accepted. A step requires all of its positive profiles. Example: `HK_PROFILE=ci,slow hk check --all`.
 
+## `HK_QUIET` {#hk-quiet}
+
+**Type:** boolean · **Default:** false
+
+Same as `--quiet`: successful steps print nothing, while a failed step still shows its output, the fix hint, and the path to `output.log`. Use it where you cannot pass `--quiet`, such as git hooks run by CI or a coding agent. Also set by `hk.quiet` in Git config. `--verbose` and `--silent` override it.
+
 ## `HK_RECHECK_AFTER_FIX` {#hk-recheck-after-fix}
 
 **Type:** boolean · **Default:** false

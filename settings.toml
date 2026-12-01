@@ -349,11 +349,18 @@ Example: `HK_PROFILE=ci,slow hk check --all` enables both profiles. A profile na
 type = "bool"
 default = false
 sources.cli = ["--quiet", "-q"]
+sources.env = ["HK_QUIET"]
+sources.git = ["hk.quiet"]
 docs = """
 Suppresses non-essential output (info messages, progress indicators).
 
-When enabled, only warnings and errors will be displayed.
-Useful for scripting or when you only care about the exit code.
+When enabled, only warnings and errors will be displayed. Successful steps print
+nothing, while a failed step still shows its output, the fix hint, and the path
+to `output.log`. Useful for scripting or when you only care about the exit code.
+
+Git hooks run hk through the script `hk install` writes, so they cannot take
+`--quiet`. Set `HK_QUIET=1` or `git config hk.quiet true` to quiet them instead,
+for example in CI or an agent harness. `--verbose` and `--silent` override it.
 """
 
 [silent]

@@ -1,7 +1,7 @@
 ---
 outline: [2, 2]
 description: The standing orders ye give hk through environment variables, for its files, watches (profiles), how the crew runs, the ship's log, Pkl evaluation, and stowing the hold.
-sourceHash: d9dbc6ec894d
+sourceHash: bf0af4f073b1
 ---
 
 # Standing orders (environment variables)
@@ -241,6 +241,12 @@ The built-in pklr evaluator sends its boats ashore, package and module downloads
 **Type:** comma-separated profile names · **Unless ye say otherwise:** empty
 
 Call up watches (profiles) such as `slow` or `types`. Put `!` in front of a name to stand that watch down. It answers to `HK_PROFILES` too. A step requires all of its positive profiles to be called up. For example: `HK_PROFILE=ci,slow hk check --all`.
+
+## `HK_QUIET` {#hk-quiet}
+
+**Type:** boolean · **Unless ye say otherwise:** false
+
+Same as `--quiet`: a step that passes says nothing, while a failed step still shows its output, the fix hint, and the path to `output.log`. Use it where ye can't pass `--quiet`, such as git hooks sounded by CI or a coding agent. `hk.quiet` in Git config sets it too. `--verbose` and `--silent` outrank it.
 
 ## `HK_RECHECK_AFTER_FIX` {#hk-recheck-after-fix}
 

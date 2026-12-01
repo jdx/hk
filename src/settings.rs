@@ -38,6 +38,7 @@ pub struct CliSnapshot {
     pub slow: bool,
     pub quiet: bool,
     pub silent: bool,
+    pub verbose: bool,
     pub trace: bool,
     pub output_format: crate::structured_output::OutputFormat,
 }
@@ -48,6 +49,25 @@ static PROGRAMMATIC_MAP: Lazy<Mutex<SourceMap>> = Lazy::new(|| Mutex::new(Source
 /// They override the top-level `hk.pkl` values and yield to git config, env,
 /// and CLI.
 static HOOK_MAP: Lazy<Mutex<SourceMap>> = Lazy::new(|| Mutex::new(SourceMap::new()));
+/// `quiet` as env and git config set it when hk started.
+static PINNED_QUIET: std::sync::OnceLock<PinnedQuiet> = std::sync::OnceLock::new();
+
+struct PinnedQuiet {
+    env: Option<bool>,
+    git: Option<bool>,
+}
+
+/// Replaces whatever a source map read for `quiet` with its pinned value.
+fn apply_pinned_quiet(map: &mut SourceMap, pinned: Option<bool>) {
+    match pinned {
+        Some(b) => {
+            map.insert("quiet", SettingValue::Bool(b));
+        }
+        None => {
+            map.shift_remove("quiet");
+        }
+    }
+}
 
 fn read_git_string_list(config: &git2::Config, key: &str) -> Result<IndexSet<String>, git2::Error> {
     let mut result = IndexSet::new();
@@ -177,6 +197,44 @@ impl Settings {
             .filter(|p| p.starts_with('!'))
             .map(|p| p.strip_prefix('!').unwrap().to_string())
             .collect()
+    }
+
+    /// Resolves `quiet` from env and git config, and pins both values for the
+    /// rest of the run. The CLI sets up logging and progress output from the
+    /// result before it loads the full settings; `quiet` has no `hk.pkl`
+    /// source. Pinning keeps later settings rebuilds, such as the one for a
+    /// hook that sets `jobs`, consistent with that output mode even after the
+    /// root `hk.pkl` exports `HK_QUIET` into the environment. A source that
+    /// fails to parse counts as unset, and the full settings load reports the
+    /// error.
+    pub fn pin_quiet_from_env_or_git() -> bool {
+        let read = |map: Result<SourceMap, eyre::Error>| match map.ok()?.get("quiet") {
+            Some(SettingValue::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        let pinned = PinnedQuiet {
+            env: read(Self::read_env_map()),
+            git: read(Self::read_git_map()),
+        };
+        let quiet = pinned.env.or(pinned.git).unwrap_or(false);
+        let _ = PINNED_QUIET.set(pinned);
+        quiet
+    }
+
+    fn collect_env_map() -> Result<SourceMap, eyre::Error> {
+        let mut map = Self::read_env_map()?;
+        if let Some(pinned) = PINNED_QUIET.get() {
+            apply_pinned_quiet(&mut map, pinned.env);
+        }
+        Ok(map)
+    }
+
+    fn collect_git_map() -> Result<SourceMap, eyre::Error> {
+        let mut map = Self::read_git_map()?;
+        if let Some(pinned) = PINNED_QUIET.get() {
+            apply_pinned_quiet(&mut map, pinned.git);
+        }
+        Ok(map)
     }
 
     /// Build settings from all sources using the canonical path
@@ -364,7 +422,7 @@ impl Settings {
         )
     }
 
-    fn collect_env_map() -> Result<SourceMap, eyre::Error> {
+    fn read_env_map() -> Result<SourceMap, eyre::Error> {
         let mut map: SourceMap = SourceMap::new();
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
             for env_var in meta.sources.env {
@@ -418,7 +476,7 @@ impl Settings {
         Ok(map)
     }
 
-    fn collect_git_map() -> Result<SourceMap, eyre::Error> {
+    fn read_git_map() -> Result<SourceMap, eyre::Error> {
         let mut map: SourceMap = SourceMap::new();
         let cfg = git_config()?;
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
@@ -555,6 +613,9 @@ impl Settings {
             }
             if snapshot.quiet {
                 map.insert("quiet", SettingValue::Bool(true));
+            } else if snapshot.verbose || snapshot.silent {
+                // `--verbose` and `--silent` replace a `quiet` from env or git config.
+                map.insert("quiet", SettingValue::Bool(false));
             }
             if snapshot.silent {
                 map.insert("silent", SettingValue::Bool(true));
