@@ -1499,9 +1499,13 @@ impl Hook {
             return Ok(());
         }
         let hk_progress = self.start_hk_progress(run_type, total_steps);
+        // When every step is hidden, text mode (CI, piped stderr) prints no
+        // file-collection lines either, so a passing run stays silent.
+        let all_steps_hidden = groups.iter().flat_map(|g| g.steps.values()).all(|s| s.hide);
         let file_progress = ProgressJobBuilder::new().body(
             "{{spinner()}} files - {{message}}{% if files is defined %} ({{files}} file{{files|pluralize}}){% endif %}"
         )
+        .body_text(all_steps_hidden.then(String::new))
         .prop("message", "Fetching git status")
         .start();
         let scan_untracked = self.needs_untracked_scan(&opts, stash_method, should_stage);
