@@ -1098,7 +1098,11 @@ open class Step {
 
   /// Default: `false`
   ///
-  /// If true, the step will be hidden from output.
+  /// If true, the step will be hidden from output. Its progress, command
+  /// line, and output are not printed while it runs, including in CI or
+  /// piped (text-mode) output. If the step fails, hk still prints its output
+  /// summary and fix hint. When every step in a run is hidden, the
+  /// file-collection lines are omitted from text-mode output too.
   ///
   /// ```pkl
   /// local linters = new Mapping {
