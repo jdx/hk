@@ -33,7 +33,8 @@ jq = new Config.Step {
       broken=0
       trap 'rm -f "$out" "$patch" "$new"' EXIT
       trap 'exit 2' HUP INT TERM
-      out=$(mktemp) && patch=$(mktemp) && new=$(mktemp) || exit 2
+      tmpl=${TMPDIR:-/tmp}/hk.XXXXXX
+      out=$(mktemp "$tmpl") && patch=$(mktemp "$tmpl") && new=$(mktemp "$tmpl") || exit 2
       n=0
       set --
       for f in {{ files }}; do

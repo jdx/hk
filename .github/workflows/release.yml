@@ -86,6 +86,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
+          minimum_release_age: 0s
+          auto_update: true
           cache: false
       # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
       # task early-exits.
@@ -280,6 +282,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
+          minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Package Pkl
         env:
@@ -380,6 +384,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
+          minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -464,7 +470,7 @@ jobs:
       # than against a key this project would have to hold. The Pkl package
       # is not an artifact anyone installs a binary from, so it stays out.
       # See https://packslip.dev.
-      - uses: jdx/packslip@e0340e0c1d10c90a434de2b90f3a1ba345923564 # v1.11.4
+      - uses: jdx/packslip@9d5b1c469ba90d26b6dbd0a0162e84a95da524d5 # v1.11.5
         with:
           tag: ${{ inputs.version != '' && format('v{0}', inputs.version) || github.ref_name }}
           artifacts: release-assets/hk-*.tar.gz release-assets/hk-*.tar.xz release-assets/hk-*.zip
@@ -491,6 +497,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
+          minimum_release_age: 0s
+          auto_update: true
           cache: false
       # Builtins.pkl is generated and gitignored; the crate must ship it so
       # `cargo install hk` embeds the Pkl package like the release binaries.
@@ -517,6 +525,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
+          minimum_release_age: 0s
+          auto_update: true
           cache: false
       - name: Enhance release notes with communique
         env:
