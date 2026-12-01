@@ -290,8 +290,8 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     }
     // `HK_QUIET` and `hk.quiet` let git hooks, which cannot take `--quiet`,
     // run quietly. An explicit `--verbose` or `--silent` wins over them.
-    let quiet =
-        args.quiet || (args.verbose == 0 && !args.silent && Settings::quiet_from_env_or_git());
+    let quiet_from_env_or_git = Settings::pin_quiet_from_env_or_git();
+    let quiet = args.quiet || (args.verbose == 0 && !args.silent && quiet_from_env_or_git);
     if quiet {
         clx::progress::set_output(ProgressOutput::Quiet);
         level = Some(log::LevelFilter::Warn);

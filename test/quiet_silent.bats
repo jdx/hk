@@ -185,3 +185,20 @@ EOF
     refute_output --partial "checking"
     refute_output --partial "Fetching staged files"
 }
+
+@test "HK_QUIET survives hk.pkl exporting HK_QUIET=0 when hook settings reload" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["HK_QUIET"] = "0" }
+hooks {
+    ["check"] {
+        jobs = 2
+        steps { ["a"] { check = "echo checking >&2" } }
+    }
+}
+EOF
+    git add hk.pkl
+    HK_QUIET=1 run hk check
+    assert_success
+    assert_output ""
+}
