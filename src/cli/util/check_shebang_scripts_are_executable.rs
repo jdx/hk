@@ -1,4 +1,5 @@
 use super::git_exec_bit::{executable_flags, file_mode_enabled};
+use super::shebang::starts_with_shebang;
 use crate::Result;
 use std::fs;
 use std::path::PathBuf;
@@ -64,7 +65,7 @@ impl CheckShebangScriptsAreExecutable {
 fn has_shebang(path: &PathBuf) -> Result<bool> {
     let content = fs::read(path)?;
 
-    Ok(content.starts_with(b"#!"))
+    Ok(starts_with_shebang(&content))
 }
 
 #[cfg(test)]
