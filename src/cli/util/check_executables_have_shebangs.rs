@@ -1,4 +1,5 @@
 use super::git_exec_bit::executable_flags;
+use super::shebang::starts_with_shebang;
 use crate::Result;
 use std::fs;
 use std::path::PathBuf;
@@ -39,8 +40,7 @@ fn has_shebang(path: &PathBuf) -> Result<bool> {
         return Ok(true); // Don't flag binary files as missing shebangs
     }
 
-    // Check if file starts with #!
-    Ok(content.len() >= 2 && content[0] == b'#' && content[1] == b'!')
+    Ok(starts_with_shebang(&content))
 }
 
 #[cfg(test)]

@@ -26,6 +26,15 @@ teardown() {
     refute_output
 }
 
+@test "util check-executables-have-shebangs - a Rust inner attribute is not a shebang" {
+    printf '#![no_std]\n' > lib.rs
+    chmod +x lib.rs
+
+    run hk util check-executables-have-shebangs lib.rs
+    assert_failure
+    assert_output --partial "lib.rs"
+}
+
 @test "util check-executables-have-shebangs - passes non-executable without shebang" {
     echo "echo hello" > script.sh
     chmod 644 script.sh

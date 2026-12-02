@@ -45,6 +45,24 @@ teardown() {
     assert_output --partial "script.py"
 }
 
+@test "util check-shebang-scripts-are-executable - passes non-executable Rust file with inner attribute" {
+    printf '#![no_std]\n' > lib.rs
+    git add lib.rs
+
+    run hk util check-shebang-scripts-are-executable lib.rs
+    assert_success
+    refute_output
+}
+
+@test "util check-shebang-scripts-are-executable - detects Rust script with a shebang" {
+    printf '#!/usr/bin/env rust-script\n#![allow(dead_code)]\nfn main() {}\n' > script.rs
+    git add script.rs
+
+    run hk util check-shebang-scripts-are-executable script.rs
+    assert_failure
+    assert_output --partial "script.rs: has a shebang but is not marked executable"
+}
+
 @test "util check-shebang-scripts-are-executable - detects multiple files" {
     printf "#!/bin/sh\necho one\n" > script1.sh
     printf "#!/bin/sh\necho two\n" > script2.sh

@@ -18,6 +18,7 @@ mod no_commit_to_branch;
 mod python_check_ast;
 mod python_debug_statements;
 mod sarif_diff;
+mod shebang;
 mod text_files;
 mod trailing_whitespace;
 
