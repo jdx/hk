@@ -1331,19 +1331,62 @@ mod tests {
         }
     }
 
+    /// Polls `fut`, and sends on `release` once `delay` has passed since its
+    /// first poll, right after a poll of `fut`. A timer `fut` set on that first
+    /// poll that ends sooner has then fired, and `fut` has acted on it, before
+    /// the release, however late this task runs. `armed` gets the release time.
+    async fn release_after<F: Future>(
+        fut: F,
+        delay: Duration,
+        release: std::sync::mpsc::Sender<()>,
+        armed: impl FnOnce(tokio::time::Instant),
+    ) -> F::Output {
+        let mut fut = std::pin::pin!(fut);
+        let mut timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
+        let (mut release, mut armed) = (Some(release), Some(armed));
+        std::future::poll_fn(|cx| {
+            // Timers fire in deadline order, so checking this one before
+            // polling `fut` means `fut` sees any earlier one as fired.
+            let due = timer
+                .as_mut()
+                .is_some_and(|t| t.as_mut().poll(cx).is_ready());
+            let out = fut.as_mut().poll(cx);
+            if timer.is_none() {
+                let at = tokio::time::Instant::now() + delay;
+                let mut t = Box::pin(tokio::time::sleep_until(at));
+                let _ = t.as_mut().poll(cx);
+                timer = Some(t);
+                (armed.take().unwrap())(at);
+            }
+            if due && let Some(release) = release.take() {
+                let _ = release.send(());
+            }
+            out
+        })
+        .await
+    }
+
     // A task blocked in a synchronous call, as one starting a process is, is
     // waited for rather than left running when hk exits.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn drain_jobs_waits_for_a_task_blocked_in_a_synchronous_call() {
+        let grace = Duration::from_millis(50);
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut set = tokio::task::JoinSet::<()>::new();
         let flag = finished.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         set.spawn(async move {
-            std::thread::sleep(Duration::from_millis(300));
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = started_tx.send(());
+            if release_rx.recv().is_ok() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        drain_jobs(&mut set, Duration::from_millis(50)).await;
+        // Abort only once the task is in its call; aborted before it first
+        // runs, it would never run at all.
+        started_rx.await.unwrap();
+        // Release the task only after the drain has aborted it.
+        release_after(drain_jobs(&mut set, grace), grace * 2, release_tx, |_| ()).await;
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
         assert!(set.is_empty());
     }
@@ -1354,33 +1397,69 @@ mod tests {
     // aborted at that moment and dropping the job without waiting for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn drain_jobs_lets_a_step_task_wait_for_its_blocked_job() {
-        // The job's call outlives the jobs' grace (ending at 250ms) but not
-        // the step tasks' (ending at 450ms).
-        let grace = Duration::from_millis(200);
+        let grace = Duration::from_millis(500);
         let cancel = CancellationToken::new();
         let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let (armed_tx, armed_rx) = tokio::sync::oneshot::channel();
+        let (joined_tx, joined_rx) = std::sync::mpsc::channel::<()>();
         let mut steps = tokio::task::JoinSet::<()>::new();
         let (flag, step_cancel) = (finished.clone(), cancel.clone());
         steps.spawn(async move {
             let mut jobs = tokio::task::JoinSet::<Result<()>>::new();
             jobs.spawn(async move {
-                std::thread::sleep(Duration::from_millis(350));
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = started_tx.send(());
+                // Blocks in a synchronous call until it is released.
+                if release_rx.recv().is_ok() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 Ok(())
             });
-            let _ = join_jobs(
+            // Join only once the run is cancelled, which the test does once the
+            // job is in its call, so `join_jobs` starts its grace on its first
+            // poll. (Waiting for the job here could leave this task stuck on
+            // the worker the job blocks.)
+            step_cancel.cancelled().await;
+            let join = join_jobs(
                 jobs,
                 &step_cancel,
                 grace,
                 |_| false,
                 |_| None::<std::future::Ready<()>>,
-            )
-            .await;
+            );
+            // Release the job only after `join_jobs` has aborted it.
+            release_after(join, grace + grace / 10, release_tx, |at| {
+                let _ = armed_tx.send(at);
+            })
+            .await
+            .ok();
+            let _ = joined_tx.send(());
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        started_rx.await.unwrap();
         cancel.cancel();
-        drain_jobs(&mut steps, grace * 2).await;
+        // The drain starts after the release time is set, so its deadline is
+        // 450ms later. Once the release time has passed, wait for the step task
+        // to join its job before polling the drain again, so a stall between
+        // polls cannot let the drain see its deadline first. Only a stall of
+        // this thread inside one poll of the drain longer than those 450ms can.
+        let release_at = armed_rx.await.unwrap();
+        {
+            let mut drain = std::pin::pin!(drain_jobs(&mut steps, grace * 2));
+            let mut joined = false;
+            std::future::poll_fn(|cx| {
+                if !joined && tokio::time::Instant::now() >= release_at {
+                    joined = true;
+                    joined_rx
+                        .recv_timeout(Duration::from_secs(10))
+                        .expect("the step task did not join its job");
+                }
+                drain.as_mut().poll(cx)
+            })
+            .await;
+        }
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(steps.is_empty());
     }
 
     #[tokio::test]
