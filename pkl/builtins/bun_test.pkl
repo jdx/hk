@@ -31,5 +31,14 @@ bun_test = new Config.Step {
     ["check failing test"] =
       testMaker.checkFail(header + "test(\"a\", () => expect(1).toBe(2));\n", 1)
     ["check passing test"] = testMaker.checkPass(header + "test(\"a\", () => expect(1).toBe(1));\n")
+    // Only the source file is selected; the failing test must still run.
+    local const sourceOnly = new helpers.TestMaker {
+      filename = "foo.ts"
+      extra_files = new Mapping<String, String> {
+        ["foo.test.ts"] = header + "test(\"a\", () => expect(1).toBe(2));\n"
+      }
+      files = List("foo.ts")
+    }
+    ["check source-only change runs suite"] = sourceOnly.checkFail("export const x = 1;\n", 1)
   }
 }

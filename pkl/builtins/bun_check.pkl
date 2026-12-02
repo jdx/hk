@@ -13,7 +13,9 @@ bun_check = new Config.Step {
   check = new Config.CommandSpec {
     // --no-script: a `check` script in package.json would otherwise run instead.
     // --no-pretty: print tsc's one-line errors even in a terminal or under a coding agent.
-    command = "bun check --no-script --no-pretty -p {{workspace_indicator}}"
+    command = new Config.Command {
+      argv = List("bun", "check", "--no-script", "--no-pretty", "-p", "{{workspace_indicator}}")
+    }
     effect = "read"
   }
   diagnostic_format = "tsc"
@@ -40,5 +42,11 @@ bun_check = new Config.Step {
           rule = "TS2322"
         }),
       )
+    ["check project path with spaces"] =
+      (testMaker.withFilename("my app/src/test.ts")) {
+        extra_files {
+          ["my app/tsconfig.json"] = "{\"compilerOptions\": {\"strict\": true}}"
+        }
+      }.checkPass("const x: number = 1;")
   }
 }
