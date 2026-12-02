@@ -1,0 +1,44 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "JavaScript/TypeScript"
+  description = "Bun's built-in test runner"
+  mise_tools = List("bun")
+}
+bun_test = new Config.Step {
+  glob =
+    List(
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.cjs",
+      "**/*.jsx",
+      "**/*.ts",
+      "**/*.mts",
+      "**/*.cts",
+      "**/*.tsx",
+    )
+  // No {{files}}: `bun test` treats them as test-file filters, so a change to a
+  // source file would match no tests. Any matching change runs the whole suite.
+  check = new Config.CommandSpec {
+    command = new Config.Command { argv = List("bun", "test") }
+    effect = "write"
+  }
+  tests {
+    local const testMaker = new helpers.TestMaker { filename = "foo.test.ts" }
+    local const header = "import { expect, test } from \"bun:test\";\n"
+    ["check failing test"] =
+      testMaker.checkFail(header + "test(\"a\", () => expect(1).toBe(2));\n", 1)
+    ["check passing test"] = testMaker.checkPass(header + "test(\"a\", () => expect(1).toBe(1));\n")
+    // Only the source file is selected; the failing test must still run.
+    local const sourceOnly = new helpers.TestMaker {
+      filename = "foo.ts"
+      extra_files = new Mapping<String, String> {
+        ["foo.test.ts"] = header + "test(\"a\", () => expect(1).toBe(2));\n"
+      }
+      files = List("foo.ts")
+    }
+    ["check source-only change runs suite"] = sourceOnly.checkFail("export const x = 1;\n", 1)
+  }
+}
