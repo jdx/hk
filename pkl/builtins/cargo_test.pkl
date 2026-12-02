@@ -1,0 +1,42 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "Rust"
+  description = "Test Rust with Cargo"
+  mise_tools = List("rust")
+}
+cargo_test = new Config.Step {
+  glob = List("**/*.rs", "**/Cargo.toml", "**/Cargo.lock")
+  workspace_indicator = "Cargo.toml"
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv = List("cargo", "test", "--manifest-path", "{{workspace_indicator}}", "--quiet")
+    }
+    // Cargo writes to target/, and tests may write anywhere
+    effect = "write"
+  }
+  env {
+    ["CARGO_TERM_COLOR"] = "{% if color %}always{% else %}never{% endif %}"
+    ["CARGO_TERM_PROGRESS_WHEN"] = "never"
+  }
+  tests {
+    local const testMaker = new helpers.TestMaker {
+      filename = "src/lib.rs"
+      extra_files = new Mapping<String, String> {
+        ["Cargo.toml"] =
+          """
+          [package]
+          name = "test"
+          version = "0.1.0"
+          edition = "2021"
+
+          """
+      }
+    }
+    ["check passing test"] = testMaker.checkPass("#[test]\nfn passes() {}\n")
+    ["check failing test"] =
+      testMaker.checkFail("#[test]\nfn fails() {\n    panic!(\"boom\");\n}\n", 101)
+  }
+}
