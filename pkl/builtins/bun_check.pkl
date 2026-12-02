@@ -1,0 +1,44 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "JavaScript/TypeScript"
+  description = "Bun's built-in TypeScript type checker"
+  mise_tools = List("bun")
+}
+bun_check = new Config.Step {
+  workspace_indicator = "tsconfig.json"
+  glob = List("**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts")
+  check = new Config.CommandSpec {
+    // --no-script: a `check` script in package.json would otherwise run instead.
+    // --no-pretty: print tsc's one-line errors even in a terminal or under a coding agent.
+    command = "bun check --no-script --no-pretty -p {{workspace_indicator}}"
+    effect = "read"
+  }
+  diagnostic_format = "tsc"
+  tests {
+    local const testMaker = new helpers.TestMaker {
+      filename = "src/test.ts"
+      extra_files = new Mapping<String, String> {
+        ["tsconfig.json"] = "{\"compilerOptions\": {\"strict\": true}}"
+        // Would replace the type checker without --no-script
+        ["package.json"] = "{\"scripts\": {\"check\": \"exit 0\"}}"
+      }
+    }
+    ["check bad file"] = testMaker.checkFail("const x: number = 'hello';", 1)
+    ["check good file"] = testMaker.checkPass("const x: number = 1;")
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        "const x: number = 'hello';",
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "src/test.ts"
+          line = 1
+          column = 7
+          severity = "error"
+          rule = "TS2322"
+        }),
+      )
+  }
+}
