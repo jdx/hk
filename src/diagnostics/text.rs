@@ -33,6 +33,8 @@ fn finding(
         }),
         rule: None,
         help_url: None,
+        rule_title: None,
+        security_severity: None,
         fix: None,
     }
 }

@@ -468,6 +468,8 @@ mod tests {
             }),
             rule: Some("no-x".into()),
             help_url: None,
+            rule_title: None,
+            security_severity: None,
             fix: None,
         }
     }

@@ -899,3 +899,48 @@ EOF
     run jq -r '.steps[0].diagnostics[0].rule' <<<"$output"
     assert_output "V1"
 }
+
+@test "SARIF report keeps the rule titles and security severity a SARIF step reports" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+cat <<'JSON'
+{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"scanner","rules":[
+  {"id":"CVE-1","shortDescription":{"text":"Command Injection in lib"},"helpUri":"https://example.test/CVE-1","properties":{"security-severity":"9.8"}},
+  {"id":"CVE-2","shortDescription":{"text":"ReDoS in lib"},"properties":{"security-severity":"5.3"}}]}},
+  "results":[
+  {"ruleId":"CVE-1","ruleIndex":0,"level":"warning","message":{"text":"lib 1.0 is vulnerable to CVE-1"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"lock.json"}}}]},
+  {"ruleId":"CVE-2","ruleIndex":1,"level":"warning","message":{"text":"lib 1.0 is vulnerable to CVE-2"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"lock.json"}}}]}]}]}
+JSON
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["scan"] { check = "./scan.sh"; diagnostic_format = "sarif" }
+            ["lint"] { check = "echo 'a.c:1:1: warning: unused [W1]'; exit 1"; diagnostic_format = "gcc" }
+        }
+    }
+}
+EOF
+    touch lock.json a.c
+    git add .
+    git commit -m init
+
+    run bash -c "hk --format json check --all --no-fail-fast --sarif hk.sarif 2>/dev/null"
+    assert_failure
+    run jq -r '.steps[] | select(.name == "scan") | .diagnostics[] | [.rule, .rule_title, .security_severity, .help_url // "-"] | @tsv' <<<"$output"
+    assert_success
+    assert_output $'CVE-1\tCommand Injection in lib\t9.8\thttps://example.test/CVE-1\nCVE-2\tReDoS in lib\t5.3\t-'
+
+    # One run named hk, with a rule for each finding that has a title or a score.
+    run jq -c '[(.runs | length), .runs[0].tool.driver.name]' hk.sarif
+    assert_output '[1,"hk"]'
+    run jq -cS '.runs[0].tool.driver.rules[]' hk.sarif
+    assert_output '{"helpUri":"https://example.test/CVE-1","id":"CVE-1","properties":{"security-severity":"9.8"},"shortDescription":{"text":"Command Injection in lib"}}
+{"id":"CVE-2","properties":{"security-severity":"5.3"},"shortDescription":{"text":"ReDoS in lib"}}'
+    run jq -r '.runs[0].results | sort_by(.ruleId)[] | [.ruleId, .ruleIndex // "-", .properties.step] | @tsv' hk.sarif
+    assert_output $'CVE-1\t0\tscan\nCVE-2\t1\tscan\nW1\t-\tlint'
+}
