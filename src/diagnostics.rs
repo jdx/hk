@@ -187,7 +187,7 @@ pub fn parse_segments<'a>(
     for (dir, output) in segments {
         let mut parsed = parse_as_printed(format, step, tool, output, default_severity.clone());
         if let Some(dir) = dir {
-            rebase_paths(&mut parsed.diagnostics, dir);
+            rebase_paths(format, &mut parsed.diagnostics, dir);
         }
         relativize_paths(format, &mut parsed.diagnostics);
         merged.diagnostics.append(&mut parsed.diagnostics);
@@ -244,9 +244,11 @@ pub fn render_text(diagnostics: &[Diagnostic]) -> String {
 ///
 /// `dir` is the directory, relative to the repository root, the tool ran in.
 /// Relative paths are prefixed with it and lexically normalized (`./` and
-/// `..` segments resolved, `\` treated as a separator). Absolute paths, Windows
-/// drive paths and URIs with a scheme are left alone.
-pub fn rebase_paths(diagnostics: &mut [Diagnostic], dir: &str) {
+/// `..` segments resolved, `\` treated as a separator). SARIF names files by
+/// URI, so off Windows a `\` in its paths is part of a file name and is kept.
+/// Absolute paths, Windows drive paths and URIs with a scheme are left alone.
+pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], dir: &str) {
+    let backslash_separates = cfg!(windows) || format != DiagnosticFormat::Sarif;
     let dir = dir.replace('\\', "/");
     if Path::new(&dir).is_absolute() || dir.starts_with('/') {
         return;
@@ -257,10 +259,10 @@ pub fn rebase_paths(diagnostics: &mut [Diagnostic], dir: &str) {
     }
     for diagnostic in diagnostics {
         if let Some(path) = &mut diagnostic.path {
-            *path = rebase(&dir, path);
+            *path = rebase(&dir, path, backslash_separates);
         }
         if let Some(path) = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut()) {
-            *path = rebase(&dir, path);
+            *path = rebase(&dir, path, backslash_separates);
         }
     }
 }
@@ -276,11 +278,15 @@ fn is_absolute_like(path: &str) -> bool {
         || path.contains("://")
 }
 
-fn rebase(dir: &str, path: &str) -> String {
+fn rebase(dir: &str, path: &str, backslash_separates: bool) -> String {
     if path.is_empty() || is_absolute_like(path) {
         return path.to_string();
     }
-    normalize(&format!("{dir}/{}", path.replace('\\', "/")))
+    if backslash_separates {
+        normalize(&format!("{dir}/{}", path.replace('\\', "/")))
+    } else {
+        normalize(&format!("{dir}/{path}"))
+    }
 }
 
 /// Lexically resolve `.` and `..`; a leading `..` that escapes the root is kept.
@@ -1286,7 +1292,7 @@ mod tests {
 
     fn rebased(dir: &str, path: &str) -> String {
         let mut d = [diag(Some(path))];
-        rebase_paths(&mut d, dir);
+        rebase_paths(DiagnosticFormat::Gcc, &mut d, dir);
         d[0].path.clone().unwrap()
     }
 
@@ -1334,7 +1340,7 @@ mod tests {
             path: Some("a.go".into()),
             range: None,
         });
-        rebase_paths(&mut d, "svc");
+        rebase_paths(DiagnosticFormat::Gcc, &mut d, "svc");
         assert_eq!(d[0].path, None);
         assert_eq!(d[0].fix.as_ref().unwrap().path.as_deref(), Some("svc/a.go"));
     }
@@ -1515,6 +1521,24 @@ mod tests {
         // Windows paths are reported with `/` once they are relative, but this
         // one is outside the repository and keeps the platform's separator.
         assert_eq!(read, paths);
+    }
+
+    #[test]
+    fn sarif_encoded_backslashes_survive_rebasing_off_windows() {
+        let encoded = sarif_naming("a%5Cb.lock");
+        let parsed = super::parse_segments(
+            DiagnosticFormat::Sarif,
+            "s",
+            "t",
+            [(Some("sub"), encoded.as_str())],
+            None,
+        );
+        let expected = if cfg!(windows) {
+            "sub/a/b.lock"
+        } else {
+            "sub/a\\b.lock"
+        };
+        assert_eq!(parsed.diagnostics[0].path.as_deref(), Some(expected));
     }
 
     #[test]
