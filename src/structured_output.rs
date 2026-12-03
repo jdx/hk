@@ -388,7 +388,7 @@ pub fn emit_run(
                         tool,
                         segments
                             .iter()
-                            .map(|segment| (segment.dir.as_deref(), segment.output.as_str())),
+                            .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
                         step.diagnostic_severity.clone(),
                     )
                 }

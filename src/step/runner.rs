@@ -540,6 +540,8 @@ impl Step {
                     ctx.hook_ctx.append_diagnostic_output(
                         &self.name,
                         rendered_dir.as_deref(),
+                        &result.stdout,
+                        &result.stderr,
                         &result.combined_output,
                     );
                 }
@@ -585,6 +587,8 @@ impl Step {
                         ctx.hook_ctx.append_diagnostic_output(
                             &self.name,
                             rendered_dir.as_deref(),
+                            &e.3.stdout,
+                            &e.3.stderr,
                             &e.3.combined_output,
                         );
                     }

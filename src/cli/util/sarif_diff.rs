@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::diagnostics::uri::artifact_path;
 use indexmap::IndexMap;
 use serde_json::Value;
 use std::io::{self, Write};
@@ -188,63 +189,6 @@ fn describe(result: &Value, problem: &str) -> String {
     format!("{file}:{line}: {message} ({problem})")
 }
 
-/// The local path an `artifactLocation` names: a `file:` URI, or a relative
-/// URI resolved against its `uriBaseId` from the run's `originalUriBaseIds`,
-/// or else against the working directory. `None` for a base that can't be
-/// resolved, rather than guessing at a file.
-fn artifact_path(location: &Value, bases: &Value) -> Option<PathBuf> {
-    resolve_uri(location, bases, 0)
-}
-
-fn resolve_uri(location: &Value, bases: &Value, depth: usize) -> Option<PathBuf> {
-    let uri = location["uri"].as_str()?;
-    if uri.starts_with("file:") {
-        return url::Url::parse(uri).ok()?.to_file_path().ok();
-    }
-    let relative = PathBuf::from(percent_decode(uri));
-    match location["uriBaseId"].as_str() {
-        None => Some(relative),
-        // Bases can refer to other bases; a cycle is not resolvable.
-        Some(_) if depth > 8 => None,
-        Some(id) => {
-            let base = &bases[id];
-            if base.is_null() {
-                return None;
-            }
-            // A base with no `uri` is one the tool leaves for the reader to
-            // supply, typically the directory it ran in.
-            if base["uri"].is_null() {
-                return Some(relative);
-            }
-            Some(resolve_uri(base, bases, depth + 1)?.join(relative))
-        }
-    }
-}
-
-/// Decode `%XX` escapes in a relative URI reference.
-fn percent_decode(uri: &str) -> String {
-    let bytes = uri.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                i += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// A SARIF region, in characters of the run's column kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Region {
@@ -424,54 +368,6 @@ mod tests {
         assert_eq!(
             collect_edits(&log).unwrap_err(),
             vec!["a.yml:2: bad (has no fix)".to_string()]
-        );
-    }
-
-    #[test]
-    fn relative_and_file_uris_resolve_to_paths() {
-        let none = serde_json::json!({});
-        assert_eq!(
-            artifact_path(
-                &serde_json::json!({"uri": ".github/workflows/a%20b.yml"}),
-                &none
-            ),
-            Some(PathBuf::from(".github/workflows/a b.yml"))
-        );
-        #[cfg(unix)]
-        assert_eq!(
-            artifact_path(&serde_json::json!({"uri": "file:///repo/a.yml"}), &none),
-            Some(PathBuf::from("/repo/a.yml"))
-        );
-    }
-
-    #[test]
-    fn uri_base_ids_resolve_through_the_run() {
-        let bases = serde_json::json!({
-            "ROOT": {"uri": "file:///repo/"},
-            "SRC": {"uri": "src/", "uriBaseId": "ROOT"},
-            "CWD": {},
-        });
-        #[cfg(unix)]
-        assert_eq!(
-            artifact_path(
-                &serde_json::json!({"uri": "a.rs", "uriBaseId": "SRC"}),
-                &bases
-            ),
-            Some(PathBuf::from("/repo/src/a.rs"))
-        );
-        assert_eq!(
-            artifact_path(
-                &serde_json::json!({"uri": "a.rs", "uriBaseId": "CWD"}),
-                &bases
-            ),
-            Some(PathBuf::from("a.rs"))
-        );
-        assert_eq!(
-            artifact_path(
-                &serde_json::json!({"uri": "a.rs", "uriBaseId": "MISSING"}),
-                &bases
-            ),
-            None
         );
     }
 

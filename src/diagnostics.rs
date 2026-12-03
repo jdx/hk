@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::path::Path;
 
 mod text;
+pub mod uri;
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,11 +76,51 @@ pub fn parse_with_default(
     output: &str,
     default_severity: Option<Severity>,
 ) -> ParseResult {
+    let mut result = parse_as_printed(format, step, tool, output, default_severity);
+    relativize_paths(format, &mut result.diagnostics);
+    dedup(&mut result.diagnostics);
+    result
+}
+
+/// The text of a command's output to parse with `format`.
+///
+/// A SARIF log or an ESLint report is a single JSON document that a tool prints
+/// on stdout, so anything it logs on stderr would make the combined output
+/// invalid. Those formats read stdout alone when it holds a whole report, and
+/// the combined output otherwise, as for a tool that prints its report on
+/// stderr. Every other format reads the combined output.
+pub fn parsed_text<'a>(format: DiagnosticFormat, stdout: &'a str, combined: &'a str) -> &'a str {
+    if is_report(format, stdout) {
+        stdout
+    } else {
+        combined
+    }
+}
+
+/// Whether `text` is a whole report in a single-document `format`.
+pub fn is_report(format: DiagnosticFormat, text: &str) -> bool {
+    match format {
+        DiagnosticFormat::Sarif => serde_json::from_str::<Value>(text)
+            .is_ok_and(|log| log.get("runs").is_some_and(Value::is_array)),
+        DiagnosticFormat::EslintJson => serde_json::from_str::<Vec<Value>>(text)
+            .is_ok_and(|files| files.iter().all(|file| file.get("messages").is_some())),
+        _ => false,
+    }
+}
+
+/// [`parse_with_default`] with paths as the tool printed them.
+fn parse_as_printed(
+    format: DiagnosticFormat,
+    step: &str,
+    tool: &str,
+    output: &str,
+    default_severity: Option<Severity>,
+) -> ParseResult {
     // Text formats can arrive colored (cargo_check forces color when hk's output has it);
     // escapes would hide the shapes the parsers look for.
     let plain = console::strip_ansi_codes(output);
     let text = plain.as_ref();
-    let mut result = match format {
+    match format {
         DiagnosticFormat::Sarif => parse_sarif(step, tool, output),
         DiagnosticFormat::CargoJson => parse_cargo(step, tool, output),
         DiagnosticFormat::EslintJson => parse_eslint(step, tool, output),
@@ -104,12 +145,30 @@ pub fn parse_with_default(
         DiagnosticFormat::Shellcheck => text::finish(text::parse_shellcheck(step, tool, text)),
         DiagnosticFormat::Pyright => text::finish(text::parse_pyright(step, tool, text)),
         DiagnosticFormat::Biome => text::finish(text::parse_biome(step, tool, text)),
-    };
+    }
+}
+
+fn dedup(diagnostics: &mut Vec<Diagnostic>) {
     let mut seen = IndexSet::new();
-    result
-        .diagnostics
-        .retain(|diagnostic| seen.insert(diagnostic.clone()));
-    result
+    diagnostics.retain(|diagnostic| seen.insert(diagnostic.clone()));
+}
+
+/// Make the absolute paths of a SARIF log's findings, which tools often give as
+/// `file:` URIs, relative to the repository root. Paths outside it stay
+/// absolute. Runs after [`rebase_paths`], which leaves absolute paths alone, so
+/// the step's directory is never prefixed to a path made relative here.
+fn relativize_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic]) {
+    if format != DiagnosticFormat::Sarif {
+        return;
+    }
+    for path in diagnostics.iter_mut().filter_map(|d| d.path.as_mut()) {
+        if let Some(relative) = uri::repo_relative(Path::new(path.as_str())) {
+            *path = relative.to_string_lossy().into_owned();
+            if cfg!(windows) {
+                *path = path.replace('\\', "/");
+            }
+        }
+    }
 }
 
 /// Parse several commands' output, each run in its own directory, into one result.
@@ -126,17 +185,15 @@ pub fn parse_segments<'a>(
 ) -> ParseResult {
     let mut merged = ParseResult::default();
     for (dir, output) in segments {
-        let mut parsed = parse_with_default(format, step, tool, output, default_severity.clone());
+        let mut parsed = parse_as_printed(format, step, tool, output, default_severity.clone());
         if let Some(dir) = dir {
-            rebase_paths(&mut parsed.diagnostics, dir);
+            rebase_paths(format, &mut parsed.diagnostics, dir);
         }
+        relativize_paths(format, &mut parsed.diagnostics);
         merged.diagnostics.append(&mut parsed.diagnostics);
         merged.warnings.append(&mut parsed.warnings);
     }
-    let mut seen = IndexSet::new();
-    merged
-        .diagnostics
-        .retain(|diagnostic| seen.insert(diagnostic.clone()));
+    dedup(&mut merged.diagnostics);
     merged
 }
 
@@ -187,9 +244,11 @@ pub fn render_text(diagnostics: &[Diagnostic]) -> String {
 ///
 /// `dir` is the directory, relative to the repository root, the tool ran in.
 /// Relative paths are prefixed with it and lexically normalized (`./` and
-/// `..` segments resolved, `\` treated as a separator). Absolute paths, Windows
-/// drive paths and URIs with a scheme are left alone.
-pub fn rebase_paths(diagnostics: &mut [Diagnostic], dir: &str) {
+/// `..` segments resolved, `\` treated as a separator). SARIF names files by
+/// URI, so off Windows a `\` in its paths is part of a file name and is kept.
+/// Absolute paths, Windows drive paths and URIs with a scheme are left alone.
+pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], dir: &str) {
+    let backslash_separates = cfg!(windows) || format != DiagnosticFormat::Sarif;
     let dir = dir.replace('\\', "/");
     if Path::new(&dir).is_absolute() || dir.starts_with('/') {
         return;
@@ -200,18 +259,18 @@ pub fn rebase_paths(diagnostics: &mut [Diagnostic], dir: &str) {
     }
     for diagnostic in diagnostics {
         if let Some(path) = &mut diagnostic.path {
-            *path = rebase(&dir, path);
+            *path = rebase(&dir, path, backslash_separates);
         }
         if let Some(path) = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut()) {
-            *path = rebase(&dir, path);
+            *path = rebase(&dir, path, backslash_separates);
         }
     }
 }
 
-fn is_absolute_like(path: &str) -> bool {
+fn is_absolute_like(path: &str, backslash_separates: bool) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/')
-        || path.starts_with('\\')
+        || (backslash_separates && path.starts_with('\\'))
         // `C:\x` or `C:/x`
         || (bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
             && matches!(bytes.get(2), Some(b'/' | b'\\')))
@@ -219,11 +278,15 @@ fn is_absolute_like(path: &str) -> bool {
         || path.contains("://")
 }
 
-fn rebase(dir: &str, path: &str) -> String {
-    if path.is_empty() || is_absolute_like(path) {
+fn rebase(dir: &str, path: &str, backslash_separates: bool) -> String {
+    if path.is_empty() || is_absolute_like(path, backslash_separates) {
         return path.to_string();
     }
-    normalize(&format!("{dir}/{}", path.replace('\\', "/")))
+    if backslash_separates {
+        normalize(&format!("{dir}/{}", path.replace('\\', "/")))
+    } else {
+        normalize(&format!("{dir}/{path}"))
+    }
 }
 
 /// Lexically resolve `.` and `..`; a leading `..` that escapes the root is kept.
@@ -649,10 +712,9 @@ fn parse_sarif(step: &str, tool: &str, output: &str) -> ParseResult {
                     .and_then(Value::as_str)
                     .unwrap_or("SARIF diagnostic")
                     .to_string(),
-                path: physical
-                    .and_then(|location| location.pointer("/artifactLocation/uri"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                path: physical.and_then(|location| {
+                    uri::diagnostic_path(&location["artifactLocation"], &run["originalUriBaseIds"])
+                }),
                 range: region.and_then(|region| {
                     Some(Range {
                         start: position(
@@ -686,7 +748,7 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
         .map(|diagnostic| {
             let location = diagnostic.path.as_ref().map(|path| {
                 let mut physical_location = serde_json::json!({
-                    "artifactLocation": {"uri": path},
+                    "artifactLocation": {"uri": uri::path_uri(path)},
                 });
                 if let Some(range) = &diagnostic.range {
                     let mut region = serde_json::json!({
@@ -1230,7 +1292,7 @@ mod tests {
 
     fn rebased(dir: &str, path: &str) -> String {
         let mut d = [diag(Some(path))];
-        rebase_paths(&mut d, dir);
+        rebase_paths(DiagnosticFormat::Gcc, &mut d, dir);
         d[0].path.clone().unwrap()
     }
 
@@ -1278,7 +1340,7 @@ mod tests {
             path: Some("a.go".into()),
             range: None,
         });
-        rebase_paths(&mut d, "svc");
+        rebase_paths(DiagnosticFormat::Gcc, &mut d, "svc");
         assert_eq!(d[0].path, None);
         assert_eq!(d[0].fix.as_ref().unwrap().path.as_deref(), Some("svc/a.go"));
     }
@@ -1339,5 +1401,163 @@ mod tests {
                 .collect();
             assert_eq!(paths, ["pkg/a/x.js", "pkg/b/y.js"]);
         }
+    }
+
+    #[test]
+    fn single_document_formats_read_stdout_alone() {
+        let sarif = r#"{"version":"2.1.0","runs":[]}"#;
+        let eslint = r#"[{"filePath":"a.js","messages":[]}]"#;
+        for (format, report) in [
+            (DiagnosticFormat::Sarif, sarif),
+            (DiagnosticFormat::EslintJson, eslint),
+        ] {
+            let combined = format!("scanning\n{report}\ndone\n");
+            assert_eq!(super::parsed_text(format, report, &combined), report);
+            // A report printed on stderr, with something else or nothing on
+            // stdout, is still found in the combined output.
+            for stdout in ["", "starting\n", "{}", "[1]", "42"] {
+                assert_eq!(super::parsed_text(format, stdout, report), report);
+            }
+        }
+        // Line-oriented formats read both streams.
+        assert_eq!(
+            super::parsed_text(DiagnosticFormat::Gcc, sarif, "combined"),
+            "combined"
+        );
+    }
+
+    fn sarif_naming(uri: &str) -> String {
+        serde_json::json!({"version": "2.1.0", "runs": [{"results": [{
+            "message": {"text": "bad"},
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}}}]
+        }]}]})
+        .to_string()
+    }
+
+    fn file_uri(path: &std::path::Path) -> String {
+        url::Url::from_file_path(path).unwrap().to_string()
+    }
+
+    #[test]
+    fn sarif_file_uris_become_repo_relative_paths() {
+        let cwd = std::env::current_dir().unwrap();
+        let inside = sarif_naming(&file_uri(&cwd.join("web app/package-lock.json")));
+        let parsed = super::parse(DiagnosticFormat::Sarif, "s", "t", &inside);
+        assert_eq!(
+            parsed.diagnostics[0].path.as_deref(),
+            Some("web app/package-lock.json")
+        );
+        // The path is already relative to the root, so the step's directory
+        // must not be prefixed to it again.
+        let parsed = super::parse_segments(
+            DiagnosticFormat::Sarif,
+            "s",
+            "t",
+            [(Some("web app"), inside.as_str())],
+            None,
+        );
+        assert_eq!(
+            parsed.diagnostics[0].path.as_deref(),
+            Some("web app/package-lock.json")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sarif_file_uris_outside_the_repository_stay_absolute() {
+        let outside = sarif_naming("file:///nonexistent-root-xyz/a%20b.lock");
+        let parsed = super::parse_segments(
+            DiagnosticFormat::Sarif,
+            "s",
+            "t",
+            [(Some("sub"), outside.as_str())],
+            None,
+        );
+        assert_eq!(
+            parsed.diagnostics[0].path.as_deref(),
+            Some("/nonexistent-root-xyz/a b.lock")
+        );
+    }
+
+    #[test]
+    fn written_sarif_names_the_same_files_when_read_back() {
+        let cwd = std::env::current_dir().unwrap();
+        // Joined a component at a time: Windows reads the path back with `\`.
+        let outside = cwd.parent().unwrap().join("other #1").join("a%20b.rs");
+        let paths = [
+            "src/a#b.rs",
+            "a%23b.rs",
+            "web app/é?.lock",
+            "c:d.rs",
+            "https://example.com/a%20b",
+            outside.to_str().unwrap(),
+        ];
+        let diagnostics: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let mut diagnostic = super::parse(
+                    DiagnosticFormat::Sarif,
+                    "s",
+                    "t",
+                    &sarif_naming("placeholder"),
+                )
+                .diagnostics
+                .remove(0);
+                diagnostic.path = Some(path.to_string());
+                diagnostic
+            })
+            .collect();
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("log.sarif");
+        write_sarif(&log, &diagnostics).unwrap();
+        let written = std::fs::read_to_string(&log).unwrap();
+        assert!(written.contains(r#""src/a%23b.rs""#), "{written}");
+        let read = super::parse(DiagnosticFormat::Sarif, "s", "t", &written);
+        let read: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| d.path.as_deref().unwrap())
+            .collect();
+        // Windows paths are reported with `/` once they are relative, but this
+        // one is outside the repository and keeps the platform's separator.
+        assert_eq!(read, paths);
+    }
+
+    #[test]
+    fn sarif_encoded_backslashes_survive_rebasing_off_windows() {
+        let rebased = |uri: &str| {
+            super::parse_segments(
+                DiagnosticFormat::Sarif,
+                "s",
+                "t",
+                [(Some("sub"), sarif_naming(uri).as_str())],
+                None,
+            )
+            .diagnostics
+            .remove(0)
+            .path
+            .unwrap()
+        };
+        // On Windows a leading `\` makes the path absolute.
+        let (inside, leading) = if cfg!(windows) {
+            ("sub/a/b.lock", "\\a.lock")
+        } else {
+            ("sub/a\\b.lock", "sub/\\a.lock")
+        };
+        assert_eq!(rebased("a%5Cb.lock"), inside);
+        assert_eq!(rebased("%5Ca.lock"), leading);
+    }
+
+    #[test]
+    fn sarif_relative_uris_are_decoded_and_rebased() {
+        let relative = sarif_naming("a%20b.yml");
+        let parsed = super::parse_segments(
+            DiagnosticFormat::Sarif,
+            "s",
+            "t",
+            [(Some("sub"), relative.as_str())],
+            None,
+        );
+        assert_eq!(parsed.diagnostics[0].path.as_deref(), Some("sub/a b.yml"));
     }
 }
