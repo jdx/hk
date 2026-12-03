@@ -869,10 +869,13 @@ fn security_severity(properties: &Value) -> Option<String> {
 /// The rules of the report's one run, in order of first use: one per rule id that some
 /// diagnostic has a title, help link or security severity for. SARIF keeps all three on the
 /// rule, not the result, and GitHub code scanning reads them from there; a result alone
-/// carries only its level. Each field comes from the first diagnostic that has it.
+/// carries only its level.
 ///
 /// Rules are keyed by id alone, as code scanning groups a tool's alerts, so two steps that
-/// report the same rule id share one rule.
+/// report the same rule id share one rule. Its title and help link come from the first
+/// diagnostic that has one. Its score is the highest any of them has: code scanning rates
+/// every alert of the rule by it, and a rating that depended on the order steps ran in, or
+/// that came out below a finding's own, would be worse than one that is too high.
 fn sarif_rules(diagnostics: &[Diagnostic]) -> IndexMap<&str, Value> {
     let mut rules: IndexMap<&str, Value> = IndexMap::new();
     for diagnostic in diagnostics {
@@ -898,10 +901,14 @@ fn sarif_rules(diagnostics: &[Diagnostic]) -> IndexMap<&str, Value> {
         {
             rule["helpUri"] = serde_json::json!(help_url);
         }
-        if let Some(score) = &diagnostic.security_severity
-            && rule.get("properties").is_none()
-        {
-            rule["properties"] = serde_json::json!({"security-severity": score});
+        if let Some(score) = &diagnostic.security_severity {
+            let value = |score: &str| score.parse::<f64>().unwrap_or(0.0);
+            let highest = rule
+                .pointer("/properties/security-severity")
+                .and_then(Value::as_str);
+            if highest.is_none_or(|highest| value(score) > value(highest)) {
+                rule["properties"] = serde_json::json!({"security-severity": score});
+            }
         }
     }
     rules
@@ -941,26 +948,27 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
                 "locations": location.into_iter().collect::<Vec<_>>(),
                 "properties": {"step": diagnostic.step, "tool": diagnostic.tool},
             });
-            if let Some(rule) = &diagnostic.rule {
-                result["ruleId"] = serde_json::json!(rule);
-                if let Some(index) = rules.get_index_of(rule.as_str()) {
+            let mut rule = None;
+            if let Some(id) = &diagnostic.rule {
+                result["ruleId"] = serde_json::json!(id);
+                if let Some((index, _, shared)) = rules.get_full(id.as_str()) {
                     result["ruleIndex"] = serde_json::json!(index);
+                    rule = Some(shared);
                 }
-            } else if let Some(help_url) = &diagnostic.help_url {
-                // A result has no `helpUri` of its own in SARIF, and this one has no rule to
-                // hold the link, which leaves its property bag.
+            }
+            // A rule holds one help link and one score. A finding whose own differs, or
+            // that has no rule, keeps it in the result's property bag, since SARIF gives a
+            // result no `helpUri` of its own. hk reads these back before the rule's.
+            let shared = |field: &str| rule.and_then(|rule| rule.pointer(field)?.as_str());
+            if let Some(help_url) = diagnostic.help_url.as_deref()
+                && shared("/helpUri") != Some(help_url)
+            {
                 result["properties"]["helpUri"] = serde_json::json!(help_url);
             }
-            // A rule holds one score, the first seen. A finding with another one, or with no
-            // rule, keeps its own on the result.
-            if let Some(score) = &diagnostic.security_severity {
-                let rule_score = diagnostic
-                    .rule
-                    .as_deref()
-                    .and_then(|rule| rules.get(rule)?.pointer("/properties/security-severity"));
-                if rule_score.and_then(Value::as_str) != Some(score) {
-                    result["properties"]["security-severity"] = serde_json::json!(score);
-                }
+            if let Some(score) = diagnostic.security_severity.as_deref()
+                && shared("/properties/security-severity") != Some(score)
+            {
+                result["properties"]["security-severity"] = serde_json::json!(score);
             }
             result
         })
@@ -1802,49 +1810,73 @@ mod tests {
     }
 
     #[test]
-    fn sarif_writer_keeps_a_score_that_differs_from_the_rules_on_the_result() {
+    fn sarif_writer_keeps_a_score_or_link_that_differs_from_the_rules_on_the_result() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("diagnostics.sarif");
-        let scored = |rule: Option<&str>, score: &str, path: &str| Diagnostic {
+        let finding = |rule: Option<&str>, score: &str, link: &str| Diagnostic {
             rule: rule.map(str::to_string),
             security_severity: Some(score.into()),
-            ..diag(Some(path))
+            help_url: Some(format!("https://example.test/{link}")),
+            ..diag(Some("a.lock"))
         };
         let diagnostics = [
-            scored(Some("A"), "2.0", "a.lock"),
-            scored(Some("A"), "9.8", "b.lock"),
-            scored(Some("A"), "2.0", "c.lock"),
-            scored(None, "7.5", "d.lock"),
+            finding(Some("A"), "2.0", "first"),
+            finding(Some("A"), "9.8", "second"),
+            finding(Some("A"), "10", "first"),
+            finding(Some("A"), "9.8", "first"),
+            finding(None, "7.5", "none"),
         ];
         write_sarif(&path, &diagnostics).unwrap();
         let report = std::fs::read_to_string(&path).unwrap();
         let value: Value = serde_json::from_str(&report).unwrap();
+        // The rule has the first link and the highest score, whatever order they came in.
         assert_eq!(
             value["runs"][0]["tool"]["driver"]["rules"],
-            serde_json::json!([{"id": "A", "properties": {"security-severity": "2.0"}}])
+            serde_json::json!([{
+                "id": "A",
+                "helpUri": "https://example.test/first",
+                "properties": {"security-severity": "10"},
+            }])
         );
-        assert_eq!(
+        let own = |field: &str| {
             value["runs"][0]["results"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|result| result["properties"].get("security-severity"))
-                .collect::<Vec<_>>(),
+                .map(|result| result["properties"][field].as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            own("security-severity"),
+            [Some("2.0"), Some("9.8"), None, Some("9.8"), Some("7.5")]
+        );
+        assert_eq!(
+            own("helpUri"),
             [
                 None,
-                Some(&serde_json::json!("9.8")),
+                Some("https://example.test/second"),
                 None,
-                Some(&serde_json::json!("7.5"))
+                None,
+                Some("https://example.test/none")
             ]
         );
-        // Each finding has its own score again when hk reads the report.
+        // Each finding has its own score and link again when hk reads the report.
         let reread = parse(DiagnosticFormat::Sarif, "s", "t", &report).diagnostics;
         assert_eq!(
             reread
                 .iter()
-                .map(|diagnostic| diagnostic.security_severity.as_deref())
+                .map(|diagnostic| (
+                    diagnostic.security_severity.as_deref(),
+                    diagnostic.help_url.as_deref()
+                ))
                 .collect::<Vec<_>>(),
-            [Some("2.0"), Some("9.8"), Some("2.0"), Some("7.5")]
+            diagnostics
+                .iter()
+                .map(|diagnostic| (
+                    diagnostic.security_severity.as_deref(),
+                    diagnostic.help_url.as_deref()
+                ))
+                .collect::<Vec<_>>()
         );
     }
 
