@@ -776,55 +776,76 @@ fn sarif_rule_id(result: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// Whether a result's rule id names the rule `rule_id`: the same id, or that id followed
+/// by `/` and a sub-id.
+fn names_rule(id: &str, rule_id: &str) -> bool {
+    id == rule_id
+        || id
+            .strip_prefix(rule_id)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// The rule (`reportingDescriptor`) a SARIF result refers to, which is where a tool puts
 /// what all of a rule's results share: its title, help link and security severity.
 ///
 /// A result names its rule by index into a tool component's `rules`, by id, or both. The
-/// component is the driver unless `rule.toolComponent` names an extension. Tools write `-1`
-/// for an index they don't set.
+/// component is the driver unless `rule.toolComponent` names an extension, by index or by
+/// guid. Tools write `-1` for an index they don't set.
 fn sarif_rule<'a>(run: &'a Value, result: &Value) -> Option<&'a Value> {
     let tool = run.get("tool")?;
     let reference = &result["rule"];
     let id = sarif_rule_id(result);
-    let extension = reference
-        .pointer("/toolComponent/index")
-        .and_then(Value::as_u64);
-    let components: Vec<&Value> = match extension {
-        Some(index) => tool["extensions"]
-            .get(usize::try_from(index).ok()?)
-            .into_iter()
-            .collect(),
-        None => std::iter::once(&tool["driver"])
-            .chain(tool["extensions"].as_array().into_iter().flatten())
-            .collect(),
+    let all = || {
+        std::iter::once(&tool["driver"]).chain(tool["extensions"].as_array().into_iter().flatten())
     };
+    let component = &reference["toolComponent"];
+    let components: Vec<&Value> =
+        if let Some(index) = component.get("index").and_then(Value::as_u64) {
+            vec![tool["extensions"].get(usize::try_from(index).ok()?)?]
+        } else if let Some(guid) = component.get("guid").and_then(Value::as_str) {
+            vec![all().find(|component| {
+                component
+                    .get("guid")
+                    .and_then(Value::as_str)
+                    .is_some_and(|other| other.eq_ignore_ascii_case(guid))
+            })?]
+        } else {
+            all().collect()
+        };
+    fn rule_id(rule: &Value) -> Option<&str> {
+        rule.get("id").and_then(Value::as_str)
+    }
     let indexed = result
         .get("ruleIndex")
         .or_else(|| reference.get("index"))
         .and_then(Value::as_u64)
         .and_then(|index| components.first()?["rules"].get(usize::try_from(index).ok()?))
-        // A result's id is its rule's id, or that id followed by `/` and a sub-id. An index
-        // that points at some other rule is wrong, so the id decides.
-        .filter(|rule| match (id, rule.get("id").and_then(Value::as_str)) {
-            (Some(id), Some(rule_id)) => {
-                id == rule_id
-                    || id
-                        .strip_prefix(rule_id)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            }
+        // An index that points at some other rule is wrong, so the id decides.
+        .filter(|rule| match (id, rule_id(rule)) {
+            (Some(id), Some(rule_id)) => names_rule(id, rule_id),
             _ => true,
         });
     indexed.or_else(|| {
         let id = id?;
-        components
-            .iter()
-            .flat_map(|component| component["rules"].as_array().into_iter().flatten())
-            .find(|rule| rule.get("id").and_then(Value::as_str) == Some(id))
+        let rules = || {
+            components
+                .iter()
+                .flat_map(|component| component["rules"].as_array().into_iter().flatten())
+        };
+        // The rule with this very id, else the one it is a sub-id of: the longest match,
+        // so `A/b/c` belongs to `A/b` before `A`.
+        rules().find(|rule| rule_id(rule) == Some(id)).or_else(|| {
+            rules()
+                .filter(|rule| rule_id(rule).is_some_and(|rule_id| names_rule(id, rule_id)))
+                .max_by_key(|rule| rule_id(rule).map(str::len))
+        })
     })
 }
 
 /// A rule's or result's `security-severity` property: a score from 0.0 to 10.0, which
-/// tools write as a string and some as a number.
+/// tools write as a string and some as a number. GitHub code scanning takes a value outside
+/// that range as no score at all, so one is not kept, and a result with such a value falls
+/// back to its rule's.
 fn security_severity(properties: &Value) -> Option<String> {
     let score = match properties.get("security-severity")? {
         Value::String(score) => score.trim().to_string(),
@@ -833,7 +854,7 @@ fn security_severity(properties: &Value) -> Option<String> {
     };
     score
         .parse::<f64>()
-        .is_ok_and(f64::is_finite)
+        .is_ok_and(|value| (0.0..=10.0).contains(&value))
         .then_some(score)
 }
 
@@ -1539,7 +1560,7 @@ mod tests {
         let driver = r#"{"driver":{"name":"t","rules":[
             {"id":"A","shortDescription":{"text":"first"},"properties":{"security-severity":"9.8"}},
             {"id":"B","shortDescription":{"text":"second"},"properties":{"security-severity":4}}]},
-            "extensions":[{"name":"pack","rules":[{"id":"X","shortDescription":{"text":"packed"}}]}]}"#;
+            "extensions":[{"name":"pack","guid":"11111111-2222-4333-8444-555555555555","rules":[{"id":"X","shortDescription":{"text":"packed"}}]}]}"#;
         let message = r#""message":{"text":"m"}"#;
         // By id alone, and a number is as good as a string for the score.
         assert_eq!(
@@ -1574,6 +1595,21 @@ mod tests {
             ),
             (some("A/sub"), some("first"), some("9.8"))
         );
+        // A sub-id without an index, which belongs to the longest rule id it extends.
+        assert_eq!(
+            sarif_rule_of(driver, &format!(r#"{{"ruleId":"A/sub",{message}}}"#)),
+            (some("A/sub"), some("first"), some("9.8"))
+        );
+        assert_eq!(
+            sarif_rule_of(
+                r#"{"driver":{"name":"t","rules":[
+                    {"id":"A","shortDescription":{"text":"outer"}},
+                    {"id":"A/b","shortDescription":{"text":"inner"}},
+                    {"id":"AB","shortDescription":{"text":"other"}}]}}"#,
+                &format!(r#"{{"ruleId":"A/b/c",{message}}}"#)
+            ),
+            (some("A/b/c"), some("inner"), None)
+        );
         // An index pointing at another rule loses to the id.
         assert_eq!(
             sarif_rule_of(
@@ -1594,6 +1630,16 @@ mod tests {
             sarif_rule_of(driver, &format!(r#"{{"ruleId":"X",{message}}}"#)),
             (some("X"), some("packed"), None)
         );
+        // An extension named by guid alone: the index is into its rules, not the driver's.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(
+                    r#"{{"rule":{{"id":"X/sub","index":0,"toolComponent":{{"guid":"11111111-2222-4333-8444-555555555555"}}}},{message}}}"#
+                )
+            ),
+            (some("X/sub"), some("packed"), None)
+        );
         // A result's own score wins over its rule's.
         assert_eq!(
             sarif_rule_of(
@@ -1603,6 +1649,25 @@ mod tests {
                 )
             ),
             (some("A"), some("first"), some("2.0"))
+        );
+        // Unless it is outside 0.0 to 10.0, which is no score.
+        for score in ["-1", "10.1", "NaN", "inf"] {
+            assert_eq!(
+                sarif_rule_of(
+                    driver,
+                    &format!(
+                        r#"{{"ruleId":"A","properties":{{"security-severity":"{score}"}},{message}}}"#
+                    )
+                ),
+                (some("A"), some("first"), some("9.8"))
+            );
+        }
+        assert_eq!(
+            sarif_rule_of(
+                r#"{"driver":{"name":"t","rules":[{"id":"A","properties":{"security-severity":11}}]}}"#,
+                &format!(r#"{{"ruleId":"A",{message}}}"#)
+            ),
+            (some("A"), None, None)
         );
         // No such rule, an index past the end, and a score that isn't a number.
         assert_eq!(
