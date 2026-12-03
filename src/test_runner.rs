@@ -38,7 +38,7 @@ async fn execute_cmd(
 }
 
 /// Like `execute_cmd`, and also returns stdout and stderr interleaved as hk's own check runs
-/// capture them, which is what a step's `diagnostic_format` parses.
+/// capture them, which is what most `diagnostic_format`s parse.
 async fn execute_cmd_combined(
     step: &Step,
     tctx: &tera::Context,
@@ -326,10 +326,16 @@ fn describe(diagnostic: &Diagnostic) -> String {
     )
 }
 
-/// Parse a `check` test's combined output with the step's `diagnostic_format`, as a real check
-/// does for structured output and SARIF, and report each expected diagnostic that no parsed
-/// diagnostic matches.
-fn check_diagnostics(step: &Step, test: &StepTest, combined: &str, sandbox: &Path) -> Vec<String> {
+/// Parse a `check` test's output with the step's `diagnostic_format`, as a real check does for
+/// structured output and SARIF, and report each expected diagnostic that no parsed diagnostic
+/// matches.
+fn check_diagnostics(
+    step: &Step,
+    test: &StepTest,
+    stdout: &str,
+    combined: &str,
+    sandbox: &Path,
+) -> Vec<String> {
     let expected = &test.expect.diagnostics;
     if expected.is_empty() {
         return vec![];
@@ -363,7 +369,7 @@ fn check_diagnostics(step: &Step, test: &StepTest, combined: &str, sandbox: &Pat
         format,
         &step.name,
         tool,
-        combined,
+        diagnostics::parsed_text(format, stdout, combined),
         step.diagnostic_severity.clone(),
     );
     let roots = sandbox_roots(sandbox, cfg!(windows));
@@ -620,7 +626,7 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
     reasons.extend(check_stdout_contains(&stdout, &test.expect.stdout));
     reasons.extend(check_stderr_contains(&stderr, &test.expect.stderr));
     reasons.extend(check_file_contents(&test.expect.files, &tctx, &base_dir)?);
-    reasons.extend(check_diagnostics(step, test, &combined, &base_dir));
+    reasons.extend(check_diagnostics(step, test, &stdout, &combined, &base_dir));
 
     // TODO: Consider adding a user-defined "cleanup" script in hk.pkl that tests can use
     // to clean up after themselves. The previous automatic cleanup caused race conditions
@@ -768,6 +774,7 @@ mod tests {
             check_diagnostics(
                 &gcc_step(),
                 &test,
+                "",
                 "./a.c:2:4: warning: first line [W1]\n  context\n",
                 Path::new(".")
             )
@@ -893,8 +900,13 @@ mod tests {
             ..Default::default()
         }]);
 
-        let reasons =
-            check_diagnostics(&gcc_step(), &test, "a.c:2:4: error: bad\n", Path::new("."));
+        let reasons = check_diagnostics(
+            &gcc_step(),
+            &test,
+            "",
+            "a.c:2:4: error: bad\n",
+            Path::new("."),
+        );
         assert_eq!(reasons.len(), 1);
         assert!(reasons[0].contains("parsed 1 diagnostic(s)"), "{reasons:?}");
         assert!(reasons[0].contains("a.c:2:4"), "{reasons:?}");
@@ -906,6 +918,7 @@ mod tests {
         let reasons = check_diagnostics(
             &Step::default(),
             &test,
+            "",
             "a.c:2:4: error: bad\n",
             Path::new("."),
         );
@@ -919,7 +932,13 @@ mod tests {
             ..test
         };
         assert_eq!(
-            check_diagnostics(&gcc_step(), &fix, "a.c:2:4: error: bad\n", Path::new(".")),
+            check_diagnostics(
+                &gcc_step(),
+                &fix,
+                "",
+                "a.c:2:4: error: bad\n",
+                Path::new(".")
+            ),
             vec!["expect.diagnostics requires run = \"check\""]
         );
     }
@@ -932,7 +951,7 @@ mod tests {
             check_list_files: Some(crate::step::Command::Shell("list".parse().unwrap())),
             ..gcc_step()
         };
-        let reasons = check_diagnostics(&step, &test, "a.c:2:4: error: bad\n", Path::new("."));
+        let reasons = check_diagnostics(&step, &test, "", "a.c:2:4: error: bad\n", Path::new("."));
         assert_eq!(reasons.len(), 1);
         assert!(reasons[0].contains("check-first"), "{reasons:?}");
 
@@ -942,7 +961,7 @@ mod tests {
             ..gcc_step()
         };
         assert!(
-            check_diagnostics(&step, &test, "a.c:2:4: error: bad\n", Path::new(".")).is_empty()
+            check_diagnostics(&step, &test, "", "a.c:2:4: error: bad\n", Path::new(".")).is_empty()
         );
     }
 
@@ -959,7 +978,7 @@ mod tests {
                 diagnostic_format: Some(format),
                 ..gcc_step()
             };
-            let reasons = check_diagnostics(&step, &test, sarif, Path::new("."));
+            let reasons = check_diagnostics(&step, &test, "", sarif, Path::new("."));
             assert_eq!(reasons.len(), 1);
             assert!(reasons[0].contains("batched"), "{reasons:?}");
         }
@@ -969,14 +988,29 @@ mod tests {
             ..gcc_step()
         };
         assert!(
-            check_diagnostics(&step, &test, "a.c:2:4: error: bad\n", Path::new(".")).is_empty()
+            check_diagnostics(&step, &test, "", "a.c:2:4: error: bad\n", Path::new(".")).is_empty()
         );
         // An unbatched single-document step is parsed as a real check would.
         let step = Step {
             diagnostic_format: Some(crate::step::DiagnosticFormat::Sarif),
             ..gcc_step()
         };
-        assert!(check_diagnostics(&step, &test, sarif, Path::new(".")).is_empty());
+        assert!(check_diagnostics(&step, &test, "", sarif, Path::new(".")).is_empty());
+    }
+
+    #[test]
+    fn sarif_diagnostics_are_read_from_stdout_when_stderr_has_logs() {
+        let step = Step {
+            diagnostic_format: Some(crate::step::DiagnosticFormat::Sarif),
+            ..gcc_step()
+        };
+        let test = expecting(vec![StepTestDiagnostic {
+            message: Some("bad".to_string()),
+            ..Default::default()
+        }]);
+        let stdout = r#"{"runs":[{"results":[{"message":{"text":"bad"}}]}]}"#;
+        let combined = format!("scanning\n{stdout}\n");
+        assert!(check_diagnostics(&step, &test, stdout, &combined, Path::new(".")).is_empty());
     }
 
     #[test]
@@ -985,6 +1019,7 @@ mod tests {
             check_diagnostics(
                 &Step::default(),
                 &StepTest::default(),
+                "",
                 "anything",
                 Path::new(".")
             )

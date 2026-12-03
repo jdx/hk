@@ -560,6 +560,8 @@ impl Step {
                                     ctx.hook_ctx.append_diagnostic_output(
                                         &step.name,
                                         diagnostic_dir.as_deref(),
+                                        stdout,
+                                        stderr,
                                         combined,
                                     );
                                     if step.check_failed_files

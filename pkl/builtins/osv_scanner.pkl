@@ -49,12 +49,24 @@ osv_scanner = new Config.Step {
   // osv-scanner scans each file path given as an argument, the same as `-L`, and reads
   // osv-scanner.toml from the lockfile's directory. --allow-no-lockfiles makes a lockfile
   // with no dependencies pass instead of exiting 128.
+  // The SARIF report goes to stdout and progress logs to stderr, which hk leaves out of
+  // the report it parses.
   check = new Config.CommandSpec {
     command = new Config.Command {
-      argv = List("osv-scanner", "scan", "source", "--allow-no-lockfiles", "{{files}}")
+      argv =
+        List(
+          "osv-scanner",
+          "scan",
+          "source",
+          "--allow-no-lockfiles",
+          "--format",
+          "sarif",
+          "{{files}}",
+        )
     }
     effect = "read"
   }
+  diagnostic_format = "sarif"
   // These tests query the OSV API (api.osv.dev), so they need network access.
   tests {
     local const testMaker = new helpers.TestMaker { filename = "package-lock.json" }
@@ -99,7 +111,16 @@ osv_scanner = new Config.Step {
 
         """,
       )
-    ["check vulnerable dependency"] = testMaker.checkFail(lockfile.apply("4.17.15"), 1)
+    ["check vulnerable dependency"] =
+      testMaker.checkDiagnostics(
+        lockfile.apply("4.17.15"),
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "package-lock.json"
+          rule = "CVE-2021-23337"
+          message = "lodash@4.17.15"
+        }),
+      )
     ["check ignored vulnerable dependency"] =
       (testMaker) {
         extra_files {

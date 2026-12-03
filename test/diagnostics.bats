@@ -575,3 +575,77 @@ EOF
     run jq -e '. == []' gl-code-quality.json
     assert_success
 }
+
+@test "SARIF on stdout is parsed despite stderr logs, with file URIs made repo-relative" {
+    mkdir web
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo "scanning web" >&2
+printf '{"version":"2.1.0","runs":[{"results":[{"ruleId":"V1","level":"warning","message":{"text":"vulnerable lib"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"file://%s/lock.json"}}}]}]}]}\n' "$PWD"
+echo "scan finished" >&2
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["scan"] {
+                dir = "web"
+                check = "../scan.sh"
+                diagnostic_format = "sarif"
+            }
+        }
+    }
+}
+EOF
+    touch web/lock.json
+    git add .
+    git commit -m init
+
+    run bash -c "hk --format json check --all 2>/dev/null"
+    assert_failure
+    run jq -r '.steps[0] | [(.diagnostics | length), .diagnostics[0].path, .parse_warnings == null, (.output | contains("scanning web"))] | @tsv' <<<"$output"
+    assert_success
+    assert_output $'1\tweb/lock.json\ttrue\ttrue'
+
+    run bash -c "hk check --all --github-annotations 2>/dev/null"
+    assert_failure
+    assert_output --partial "::warning file=web/lock.json,"
+
+    # The summary keeps the logs and shows the finding in place of the report.
+    HK_SUMMARY_TEXT=1 run hk check --all
+    assert_failure
+    summary="${output#*scan stderr:}"
+    [[ $summary == *"scanning web"* ]]
+    [[ $summary == *"scan finished"* ]]
+    [[ $summary == *"web/lock.json: warning: vulnerable lib [V1]"* ]]
+    [[ $summary != *'"runs"'* ]]
+}
+
+@test "SARIF printed on stderr is still parsed" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo '{"version":"2.1.0","runs":[{"results":[{"ruleId":"V1","message":{"text":"bad"}}]}]}' >&2
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["scan"] { check = "./scan.sh"; diagnostic_format = "sarif" }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+
+    run bash -c "hk --format json check --all 2>/dev/null"
+    assert_failure
+    run jq -r '.steps[0].diagnostics[0].rule' <<<"$output"
+    assert_output "V1"
+}

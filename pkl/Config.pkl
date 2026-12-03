@@ -1148,8 +1148,10 @@ open class Step {
   /// ```
   output_summary: "stdout" | "stderr" | "combined" | "hide" = "stderr"
 
-  /// Parse the combined stdout and stderr of `check` runs into normalized diagnostics for
-  /// structured output (`--format json`), SARIF export (`--sarif`), and the MCP dashboard.
+  /// Parse the output of `check` runs into normalized diagnostics for structured output
+  /// (`--format json`), SARIF export (`--sarif`), and the MCP dashboard. hk reads the combined
+  /// stdout and stderr, except for `sarif` and `eslint-json`: those are single JSON documents,
+  /// read from stdout alone when it holds a whole one, so logs on stderr don't spoil them.
   ///
   /// A step reports diagnostics only when this is set; without it, `diagnostics` and its SARIF
   /// results are empty and only the raw output is kept. hk does not add flags to the command, so
@@ -1171,7 +1173,9 @@ open class Step {
   ///
   /// When the step sets `dir` (including `dir = "{{workspace}}"`), the tool prints paths relative
   /// to that directory. hk rebases them onto the repository root, so SARIF, JSON and MCP
-  /// diagnostics name the file as the repository sees it. Absolute paths are left as printed.
+  /// diagnostics name the file as the repository sees it. Absolute paths are left as printed,
+  /// except in SARIF, where paths and `file:` URIs under the repository root become relative
+  /// to it.
   ///
   /// ```pkl
   /// check = "my-compiler {{files}}"
@@ -1344,9 +1348,9 @@ class StepTestExpect {
 
   /// Normalized diagnostics that the output of a `check` test must contain.
   ///
-  /// hk parses the test command's combined stdout and stderr with the step's `diagnostic_format`,
-  /// as a real check does for `--sarif` and `--format json`, and each entry here must match at
-  /// least one parsed diagnostic. The step must set `diagnostic_format`, and the test must use
+  /// hk parses the test command's output with the step's `diagnostic_format`, as a real check
+  /// does for `--sarif` and `--format json`, and each entry here must match at least one parsed
+  /// diagnostic. The step must set `diagnostic_format`, and the test must use
   /// `run = "check"`. Fields you leave out match anything.
   ///
   /// The test parses one invocation's output, so it fails with an explanation instead of passing

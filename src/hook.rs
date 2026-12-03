@@ -307,7 +307,17 @@ type CommandEffectsByStep = IndexMap<String, Vec<(String, Option<CommandEffect>)
 #[derive(Debug, Clone)]
 pub struct DiagnosticSegment {
     pub dir: Option<String>,
+    /// stdout and stderr interleaved.
     pub output: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl DiagnosticSegment {
+    /// The text to parse with `format`; see [`crate::diagnostics::parsed_text`].
+    pub fn parsed_text(&self, format: crate::step::DiagnosticFormat) -> &str {
+        crate::diagnostics::parsed_text(format, &self.stdout, &self.output)
+    }
 }
 
 pub struct HookContext {
@@ -532,7 +542,15 @@ impl HookContext {
 
     /// Record a check command's output for `diagnostic_format` parsing. `dir` is the
     /// directory (relative to the repo root) the command ran in, if the step has one.
-    pub fn append_diagnostic_output(&self, step_name: &str, dir: Option<&str>, text: &str) {
+    /// `text` is `stdout` and `stderr` interleaved.
+    pub fn append_diagnostic_output(
+        &self,
+        step_name: &str,
+        dir: Option<&str>,
+        stdout: &str,
+        stderr: &str,
+        text: &str,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -541,11 +559,13 @@ impl HookContext {
             let segments = segments.entry(step_name.to_string()).or_default();
             if !segments
                 .iter()
-                .any(|s| s.dir.as_deref() == dir && s.output == text)
+                .any(|s| s.dir.as_deref() == dir && s.output == text && s.stdout == stdout)
             {
                 segments.push(DiagnosticSegment {
                     dir: dir.map(str::to_string),
                     output: text.to_string(),
+                    stdout: stdout.to_string(),
+                    stderr: stderr.to_string(),
                 });
             }
         }
@@ -1960,11 +1980,21 @@ impl Hook {
                         tool,
                         group
                             .iter()
-                            .map(|segment| (segment.dir.as_deref(), segment.output.as_str())),
+                            .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
                         step.diagnostic_severity.clone(),
                     );
                     if !parsed.diagnostics.is_empty() {
-                        let rendered = crate::diagnostics::render_text(&parsed.diagnostics);
+                        let mut rendered = crate::diagnostics::render_text(&parsed.diagnostics);
+                        // A report read from stdout alone leaves stderr to show
+                        // above the findings. The two are interleaved in `raw`,
+                        // possibly inside the report, so it is replaced whole.
+                        let segment = group[0];
+                        let stderr = segment.stderr.trim_end();
+                        if !stderr.is_empty()
+                            && crate::diagnostics::is_report(format, &segment.stdout)
+                        {
+                            rendered = format!("{stderr}\n{rendered}");
+                        }
                         // Render the combined list once; drop the other copies.
                         *output = output.replacen(raw, &rendered, 1).replace(raw, "");
                     }

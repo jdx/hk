@@ -28,23 +28,10 @@ pub(super) const MAX_SUMMARY_BYTES: usize = 768 * 1024;
 /// GitLab require. Tools such as ESLint report absolute paths; hk runs from
 /// the work tree root, so strip the current directory from paths under it.
 fn repo_path(path: &str) -> Cow<'_, str> {
-    let as_path = Path::new(path);
-    let mut path = Cow::Borrowed(path);
-    if as_path.is_absolute()
-        && let Ok(cwd) = std::env::current_dir()
-    {
-        let canonical = cwd.canonicalize().ok();
-        let relative = as_path.strip_prefix(&cwd).ok().or_else(|| {
-            canonical
-                .as_ref()
-                .and_then(|canonical| as_path.strip_prefix(canonical).ok())
-        });
-        if let Some(relative) = relative {
-            path = Cow::Owned(relative.to_string_lossy().into_owned());
-        }
-    }
-    // Windows tools may report `src\a.js`; GitHub and GitLab expect `/`.
-    // On Unix a backslash is part of the file name, so leave it alone.
+    let mut path = match crate::diagnostics::uri::repo_relative(Path::new(path)) {
+        Some(relative) => Cow::Owned(relative.to_string_lossy().into_owned()),
+        None => Cow::Borrowed(path),
+    };
     if cfg!(windows) && path.contains('\\') {
         path = Cow::Owned(path.replace('\\', "/"));
     }
