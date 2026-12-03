@@ -1476,7 +1476,8 @@ mod tests {
     #[test]
     fn written_sarif_names_the_same_files_when_read_back() {
         let cwd = std::env::current_dir().unwrap();
-        let outside = cwd.parent().unwrap().join("other #1/a%20b.rs");
+        // Joined a component at a time: Windows reads the path back with `\`.
+        let outside = cwd.parent().unwrap().join("other #1").join("a%20b.rs");
         let paths = [
             "src/a#b.rs",
             "a%23b.rs",
