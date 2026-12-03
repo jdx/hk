@@ -951,6 +951,17 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
                 // hold the link, which leaves its property bag.
                 result["properties"]["helpUri"] = serde_json::json!(help_url);
             }
+            // A rule holds one score, the first seen. A finding with another one, or with no
+            // rule, keeps its own on the result.
+            if let Some(score) = &diagnostic.security_severity {
+                let rule_score = diagnostic
+                    .rule
+                    .as_deref()
+                    .and_then(|rule| rules.get(rule)?.pointer("/properties/security-severity"));
+                if rule_score.and_then(Value::as_str) != Some(score) {
+                    result["properties"]["security-severity"] = serde_json::json!(score);
+                }
+            }
             result
         })
         .collect::<Vec<_>>();
@@ -1787,6 +1798,53 @@ mod tests {
                     Some("https://osv.dev/vulnerability/CVE-2021-23337")
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn sarif_writer_keeps_a_score_that_differs_from_the_rules_on_the_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagnostics.sarif");
+        let scored = |rule: Option<&str>, score: &str, path: &str| Diagnostic {
+            rule: rule.map(str::to_string),
+            security_severity: Some(score.into()),
+            ..diag(Some(path))
+        };
+        let diagnostics = [
+            scored(Some("A"), "2.0", "a.lock"),
+            scored(Some("A"), "9.8", "b.lock"),
+            scored(Some("A"), "2.0", "c.lock"),
+            scored(None, "7.5", "d.lock"),
+        ];
+        write_sarif(&path, &diagnostics).unwrap();
+        let report = std::fs::read_to_string(&path).unwrap();
+        let value: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(
+            value["runs"][0]["tool"]["driver"]["rules"],
+            serde_json::json!([{"id": "A", "properties": {"security-severity": "2.0"}}])
+        );
+        assert_eq!(
+            value["runs"][0]["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|result| result["properties"].get("security-severity"))
+                .collect::<Vec<_>>(),
+            [
+                None,
+                Some(&serde_json::json!("9.8")),
+                None,
+                Some(&serde_json::json!("7.5"))
+            ]
+        );
+        // Each finding has its own score again when hk reads the report.
+        let reread = parse(DiagnosticFormat::Sarif, "s", "t", &report).diagnostics;
+        assert_eq!(
+            reread
+                .iter()
+                .map(|diagnostic| diagnostic.security_severity.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("2.0"), Some("9.8"), Some("2.0"), Some("7.5")]
         );
     }
 
