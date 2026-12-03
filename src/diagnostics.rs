@@ -1,5 +1,5 @@
 use crate::{Result, step::DiagnosticFormat};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -52,6 +52,13 @@ pub struct Diagnostic {
     pub rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help_url: Option<String>,
+    /// The rule's short title, such as an advisory's summary, when the tool reports one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_title: Option<String>,
+    /// A score from 0.0 to 10.0 (a CVSS base score, usually) that GitHub code scanning
+    /// ranks a security finding by, kept as the decimal string the tool reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_severity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<DiagnosticFix>,
 }
@@ -394,6 +401,8 @@ fn parse_cargo(step: &str, tool: &str, output: &str) -> ParseResult {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             help_url: None,
+            rule_title: None,
+            security_severity: None,
             fix: None,
         });
     }
@@ -452,6 +461,8 @@ fn parse_eslint(step: &str, tool: &str, output: &str) -> ParseResult {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 help_url: None,
+                rule_title: None,
+                security_severity: None,
                 fix: message.get("fix").map(|fix| DiagnosticFix {
                     replacement: fix
                         .get("text")
@@ -646,6 +657,8 @@ fn parse_gcc(
             }),
             rule,
             help_url: None,
+            rule_title: None,
+            security_severity: None,
             fix: None,
         })
     };
@@ -698,6 +711,7 @@ fn parse_sarif(step: &str, tool: &str, output: &str) -> ParseResult {
         {
             let physical = result.pointer("/locations/0/physicalLocation");
             let region = physical.and_then(|location| location.get("region"));
+            let rule = sarif_rule(run, result);
             parsed.diagnostics.push(Diagnostic {
                 step: step.to_string(),
                 tool: tool.to_string(),
@@ -727,14 +741,22 @@ fn parse_sarif(step: &str, tool: &str, output: &str) -> ParseResult {
                         ),
                     })
                 }),
-                rule: result
-                    .get("ruleId")
-                    .and_then(Value::as_str)
+                rule: sarif_rule_id(result)
+                    .or_else(|| rule.and_then(|rule| rule.get("id")?.as_str()))
                     .map(str::to_string),
-                help_url: result
-                    .get("helpUri")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                // `helpUri` belongs to the rule. Reports that hk 2.15 and earlier wrote have
+                // it on the result, and hk's report keeps a rule-less result's link in its
+                // properties.
+                help_url: [Some(result), result.get("properties"), rule]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|value| non_empty(value.get("helpUri")?)),
+                rule_title: rule
+                    .and_then(|rule| non_empty(rule.pointer("/shortDescription/text")?)),
+                security_severity: [Some(result), rule]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|value| security_severity(value.get("properties")?)),
                 fix: None,
             });
         }
@@ -742,7 +764,122 @@ fn parse_sarif(step: &str, tool: &str, output: &str) -> ParseResult {
     parsed
 }
 
+fn non_empty(value: &Value) -> Option<String> {
+    let text = value.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn sarif_rule_id(result: &Value) -> Option<&str> {
+    result
+        .get("ruleId")
+        .or_else(|| result.pointer("/rule/id"))
+        .and_then(Value::as_str)
+}
+
+/// The rule (`reportingDescriptor`) a SARIF result refers to, which is where a tool puts
+/// what all of a rule's results share: its title, help link and security severity.
+///
+/// A result names its rule by index into a tool component's `rules`, by id, or both. The
+/// component is the driver unless `rule.toolComponent` names an extension. Tools write `-1`
+/// for an index they don't set.
+fn sarif_rule<'a>(run: &'a Value, result: &Value) -> Option<&'a Value> {
+    let tool = run.get("tool")?;
+    let reference = &result["rule"];
+    let id = sarif_rule_id(result);
+    let extension = reference
+        .pointer("/toolComponent/index")
+        .and_then(Value::as_u64);
+    let components: Vec<&Value> = match extension {
+        Some(index) => tool["extensions"]
+            .get(usize::try_from(index).ok()?)
+            .into_iter()
+            .collect(),
+        None => std::iter::once(&tool["driver"])
+            .chain(tool["extensions"].as_array().into_iter().flatten())
+            .collect(),
+    };
+    let indexed = result
+        .get("ruleIndex")
+        .or_else(|| reference.get("index"))
+        .and_then(Value::as_u64)
+        .and_then(|index| components.first()?["rules"].get(usize::try_from(index).ok()?))
+        // A result's id is its rule's id, or that id followed by `/` and a sub-id. An index
+        // that points at some other rule is wrong, so the id decides.
+        .filter(|rule| match (id, rule.get("id").and_then(Value::as_str)) {
+            (Some(id), Some(rule_id)) => {
+                id == rule_id
+                    || id
+                        .strip_prefix(rule_id)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }
+            _ => true,
+        });
+    indexed.or_else(|| {
+        let id = id?;
+        components
+            .iter()
+            .flat_map(|component| component["rules"].as_array().into_iter().flatten())
+            .find(|rule| rule.get("id").and_then(Value::as_str) == Some(id))
+    })
+}
+
+/// A rule's or result's `security-severity` property: a score from 0.0 to 10.0, which
+/// tools write as a string and some as a number.
+fn security_severity(properties: &Value) -> Option<String> {
+    let score = match properties.get("security-severity")? {
+        Value::String(score) => score.trim().to_string(),
+        Value::Number(score) => score.to_string(),
+        _ => return None,
+    };
+    score
+        .parse::<f64>()
+        .is_ok_and(f64::is_finite)
+        .then_some(score)
+}
+
+/// The rules of the report's one run, in order of first use: one per rule id that some
+/// diagnostic has a title, help link or security severity for. SARIF keeps all three on the
+/// rule, not the result, and GitHub code scanning reads them from there; a result alone
+/// carries only its level. Each field comes from the first diagnostic that has it.
+///
+/// Rules are keyed by id alone, as code scanning groups a tool's alerts, so two steps that
+/// report the same rule id share one rule.
+fn sarif_rules(diagnostics: &[Diagnostic]) -> IndexMap<&str, Value> {
+    let mut rules: IndexMap<&str, Value> = IndexMap::new();
+    for diagnostic in diagnostics {
+        let Some(id) = diagnostic.rule.as_deref() else {
+            continue;
+        };
+        if diagnostic.rule_title.is_none()
+            && diagnostic.help_url.is_none()
+            && diagnostic.security_severity.is_none()
+        {
+            continue;
+        }
+        let rule = rules
+            .entry(id)
+            .or_insert_with(|| serde_json::json!({"id": id}));
+        if let Some(title) = &diagnostic.rule_title
+            && rule.get("shortDescription").is_none()
+        {
+            rule["shortDescription"] = serde_json::json!({"text": title});
+        }
+        if let Some(help_url) = &diagnostic.help_url
+            && rule.get("helpUri").is_none()
+        {
+            rule["helpUri"] = serde_json::json!(help_url);
+        }
+        if let Some(score) = &diagnostic.security_severity
+            && rule.get("properties").is_none()
+        {
+            rule["properties"] = serde_json::json!({"security-severity": score});
+        }
+    }
+    rules
+}
+
 pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
+    let rules = sarif_rules(diagnostics);
     let results = diagnostics
         .iter()
         .map(|diagnostic| {
@@ -777,17 +914,25 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
             });
             if let Some(rule) = &diagnostic.rule {
                 result["ruleId"] = serde_json::json!(rule);
-            }
-            if let Some(help_url) = &diagnostic.help_url {
-                result["helpUri"] = serde_json::json!(help_url);
+                if let Some(index) = rules.get_index_of(rule.as_str()) {
+                    result["ruleIndex"] = serde_json::json!(index);
+                }
+            } else if let Some(help_url) = &diagnostic.help_url {
+                // A result has no `helpUri` of its own in SARIF, and this one has no rule to
+                // hold the link, which leaves its property bag.
+                result["properties"]["helpUri"] = serde_json::json!(help_url);
             }
             result
         })
         .collect::<Vec<_>>();
+    let mut driver = serde_json::json!({"name": "hk"});
+    if !rules.is_empty() {
+        driver["rules"] = rules.into_values().collect();
+    }
     let sarif = serde_json::json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{"tool": {"driver": {"name": "hk"}}, "results": results}],
+        "runs": [{"tool": {"driver": driver}, "results": results}],
     });
     xx::file::write(path, &serde_json::to_vec_pretty(&sarif)?)?;
     Ok(())
@@ -1226,7 +1371,7 @@ mod tests {
     }
 
     #[test]
-    fn sarif_writer_preserves_help_urls() {
+    fn sarif_writer_puts_help_urls_on_rules() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("diagnostics.sarif");
         write_sarif(
@@ -1241,7 +1386,14 @@ mod tests {
                     range: None,
                     rule: Some("R1".into()),
                     help_url: Some("https://example.test/R1".into()),
+                    rule_title: None,
+                    security_severity: None,
                     fix: None,
+                },
+                Diagnostic {
+                    rule: None,
+                    help_url: Some("https://example.test/no-rule".into()),
+                    ..diag(None)
                 },
                 Diagnostic {
                     step: "scan".into(),
@@ -1255,25 +1407,314 @@ mod tests {
                     }),
                     rule: None,
                     help_url: None,
+                    rule_title: None,
+                    security_severity: None,
                     fix: None,
                 },
             ],
         )
         .unwrap();
         let value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        // SARIF has `helpUri` on a rule and not on a result, so that is where it goes.
         assert_eq!(
-            value
-                .pointer("/runs/0/results/0/helpUri")
-                .and_then(Value::as_str),
-            Some("https://example.test/R1")
+            value["runs"][0]["tool"]["driver"]["rules"],
+            serde_json::json!([{"id": "R1", "helpUri": "https://example.test/R1"}])
         );
-        let location_only = &value["runs"][0]["results"][1];
+        let results = value["runs"][0]["results"].as_array().unwrap();
+        assert!(results.iter().all(|result| result.get("helpUri").is_none()));
+        assert_eq!(results[0]["ruleIndex"], 0);
+        // Without a rule to hold it, the link stays with the result as a property.
+        assert_eq!(
+            results[1]["properties"],
+            serde_json::json!({"step": "s", "tool": "t", "helpUri": "https://example.test/no-rule"})
+        );
+        let location_only = &results[2];
         assert!(location_only.get("ruleId").is_none());
-        assert!(location_only.get("helpUri").is_none());
+        assert!(location_only["properties"].get("helpUri").is_none());
+
+        // The link survives hk reading its own report.
+        let report = serde_json::to_string(&value).unwrap();
+        let reread = parse(DiagnosticFormat::Sarif, "scan", "scanner", &report).diagnostics;
+        assert_eq!(
+            reread
+                .iter()
+                .map(|diagnostic| diagnostic.help_url.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("https://example.test/R1"),
+                Some("https://example.test/no-rule"),
+                None
+            ]
+        );
         let region = &location_only["locations"][0]["physicalLocation"]["region"];
         assert_eq!(region["startLine"], 2);
         assert!(region.get("endLine").is_none());
         assert!(region.get("endColumn").is_none());
+    }
+
+    // osv-scanner 2.7.0 on a lockfile pinning lodash 4.17.15, cut down to two advisories;
+    // each rule's `help` and `fullDescription` are left out.
+    const OSV_SCANNER_SARIF: &str = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"osv-scanner","rules":[
+        {"id":"CVE-2020-28500","name":"CVE-2020-28500","shortDescription":{"text":"CVE-2020-28500: Regular Expression Denial of Service (ReDoS) in lodash"},"properties":{"security-severity":"5.3"}},
+        {"id":"CVE-2021-23337","name":"CVE-2021-23337","shortDescription":{"text":"CVE-2021-23337: Command Injection in lodash"},"properties":{"security-severity":"7.2"}}]}},
+        "results":[
+        {"ruleId":"CVE-2020-28500","ruleIndex":0,"level":"warning","message":{"text":"Package 'lodash@4.17.15' is vulnerable to 'CVE-2020-28500'."},"locations":[{"physicalLocation":{"artifactLocation":{"index":-1,"uri":"package-lock.json"}}}]},
+        {"ruleId":"CVE-2021-23337","ruleIndex":1,"level":"warning","message":{"text":"Package 'lodash@4.17.15' is vulnerable to 'CVE-2021-23337'."},"locations":[{"physicalLocation":{"artifactLocation":{"index":-1,"uri":"package-lock.json"}}}]}]}]}"#;
+
+    fn rule_metadata(diagnostic: &Diagnostic) -> (Option<&str>, Option<&str>, Option<&str>) {
+        (
+            diagnostic.rule_title.as_deref(),
+            diagnostic.security_severity.as_deref(),
+            diagnostic.help_url.as_deref(),
+        )
+    }
+
+    #[test]
+    fn sarif_results_take_title_and_security_severity_from_their_rule() {
+        let parsed = parse(
+            DiagnosticFormat::Sarif,
+            "osv",
+            "osv-scanner",
+            OSV_SCANNER_SARIF,
+        );
+        assert!(parsed.warnings.is_empty());
+        assert_eq!(
+            parsed
+                .diagnostics
+                .iter()
+                .map(rule_metadata)
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Some("CVE-2020-28500: Regular Expression Denial of Service (ReDoS) in lodash"),
+                    Some("5.3"),
+                    None
+                ),
+                (
+                    Some("CVE-2021-23337: Command Injection in lodash"),
+                    Some("7.2"),
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn sarif_results_take_the_help_link_from_their_rule() {
+        // mise 2026.12.2, `mise audit --format sarif`, cut down to one advisory.
+        let output = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"mise audit","rules":[
+            {"id":"GHSA-29mw-wpgm-hmr9","shortDescription":{"text":"Regular Expression Denial of Service (ReDoS) in lodash"},"helpUri":"https://osv.dev/vulnerability/GHSA-29mw-wpgm-hmr9","defaultConfiguration":{"level":"warning"},"properties":{"tags":["security","vulnerability"],"security-severity":"5.3"}}]}},
+            "results":[{"ruleId":"GHSA-29mw-wpgm-hmr9","ruleIndex":0,"level":"warning","message":{"text":"npm:lodash 4.17.20 is affected by GHSA-29mw-wpgm-hmr9"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"mise.toml","uriBaseId":"%SRCROOT%"},"region":{"startLine":2}}}]}]}]}"#;
+        let parsed = parse(DiagnosticFormat::Sarif, "audit", "mise", output);
+        assert_eq!(
+            rule_metadata(&parsed.diagnostics[0]),
+            (
+                Some("Regular Expression Denial of Service (ReDoS) in lodash"),
+                Some("5.3"),
+                Some("https://osv.dev/vulnerability/GHSA-29mw-wpgm-hmr9")
+            )
+        );
+    }
+
+    /// One result's `(rule, title, security severity)` from a run with `tool` and `result`.
+    fn sarif_rule_of(tool: &str, result: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let output =
+            format!(r#"{{"version":"2.1.0","runs":[{{"tool":{tool},"results":[{result}]}}]}}"#);
+        let parsed = parse(DiagnosticFormat::Sarif, "s", "t", &output);
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        let diagnostic = parsed.diagnostics.into_iter().next().unwrap();
+        (
+            diagnostic.rule,
+            diagnostic.rule_title,
+            diagnostic.security_severity,
+        )
+    }
+
+    fn some(text: &str) -> Option<String> {
+        Some(text.to_string())
+    }
+
+    #[test]
+    fn sarif_results_find_their_rule_by_id_index_or_extension() {
+        let driver = r#"{"driver":{"name":"t","rules":[
+            {"id":"A","shortDescription":{"text":"first"},"properties":{"security-severity":"9.8"}},
+            {"id":"B","shortDescription":{"text":"second"},"properties":{"security-severity":4}}]},
+            "extensions":[{"name":"pack","rules":[{"id":"X","shortDescription":{"text":"packed"}}]}]}"#;
+        let message = r#""message":{"text":"m"}"#;
+        // By id alone, and a number is as good as a string for the score.
+        assert_eq!(
+            sarif_rule_of(driver, &format!(r#"{{"ruleId":"B",{message}}}"#)),
+            (some("B"), some("second"), some("4"))
+        );
+        // By index alone: the rule's id names the result.
+        assert_eq!(
+            sarif_rule_of(driver, &format!(r#"{{"ruleIndex":0,{message}}}"#)),
+            (some("A"), some("first"), some("9.8"))
+        );
+        // `rule` is the other spelling of `ruleId` and `ruleIndex`.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"rule":{{"id":"B","index":1}},{message}}}"#)
+            ),
+            (some("B"), some("second"), some("4"))
+        );
+        // An unset index is written as -1, and a sub-id still belongs to its rule.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"ruleId":"A","ruleIndex":-1,{message}}}"#)
+            ),
+            (some("A"), some("first"), some("9.8"))
+        );
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"ruleId":"A/sub","ruleIndex":0,{message}}}"#)
+            ),
+            (some("A/sub"), some("first"), some("9.8"))
+        );
+        // An index pointing at another rule loses to the id.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"ruleId":"A","ruleIndex":1,{message}}}"#)
+            ),
+            (some("A"), some("first"), some("9.8"))
+        );
+        // A rule in an extension, named by `toolComponent` or found by id.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"rule":{{"index":0,"toolComponent":{{"index":0}}}},{message}}}"#)
+            ),
+            (some("X"), some("packed"), None)
+        );
+        assert_eq!(
+            sarif_rule_of(driver, &format!(r#"{{"ruleId":"X",{message}}}"#)),
+            (some("X"), some("packed"), None)
+        );
+        // A result's own score wins over its rule's.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(
+                    r#"{{"ruleId":"A","properties":{{"security-severity":"2.0"}},{message}}}"#
+                )
+            ),
+            (some("A"), some("first"), some("2.0"))
+        );
+        // No such rule, an index past the end, and a score that isn't a number.
+        assert_eq!(
+            sarif_rule_of(
+                driver,
+                &format!(r#"{{"ruleId":"Z","ruleIndex":7,{message}}}"#)
+            ),
+            (some("Z"), None, None)
+        );
+        assert_eq!(
+            sarif_rule_of(
+                r#"{"driver":{"name":"t","rules":[{"id":"A","shortDescription":{"text":" "},"properties":{"security-severity":"high"}}]}}"#,
+                &format!(r#"{{"ruleId":"A",{message}}}"#)
+            ),
+            (some("A"), None, None)
+        );
+    }
+
+    #[test]
+    fn sarif_writer_puts_titles_and_security_severity_in_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagnostics.sarif");
+        let mut diagnostics = parse(
+            DiagnosticFormat::Sarif,
+            "osv",
+            "osv-scanner",
+            OSV_SCANNER_SARIF,
+        )
+        .diagnostics;
+        // A finding with a rule id and nothing else comes first and gets no rule.
+        diagnostics.insert(
+            0,
+            Diagnostic {
+                rule: Some("W1".into()),
+                ..diag(Some("a.c"))
+            },
+        );
+        // A second finding of a rule shares the rule and fills in what the first lacked.
+        diagnostics.push(Diagnostic {
+            rule: Some("CVE-2021-23337".into()),
+            rule_title: Some("ignored: the rule already has a title".into()),
+            help_url: Some("https://osv.dev/vulnerability/CVE-2021-23337".into()),
+            ..diag(Some("other-lock.json"))
+        });
+        write_sarif(&path, &diagnostics).unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            value["runs"][0]["tool"]["driver"],
+            serde_json::json!({"name": "hk", "rules": [
+                {
+                    "id": "CVE-2020-28500",
+                    "shortDescription": {"text": "CVE-2020-28500: Regular Expression Denial of Service (ReDoS) in lodash"},
+                    "properties": {"security-severity": "5.3"},
+                },
+                {
+                    "id": "CVE-2021-23337",
+                    "shortDescription": {"text": "CVE-2021-23337: Command Injection in lodash"},
+                    "helpUri": "https://osv.dev/vulnerability/CVE-2021-23337",
+                    "properties": {"security-severity": "7.2"},
+                },
+            ]})
+        );
+        let results = value["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(
+            results
+                .iter()
+                .map(|result| (result["ruleId"].as_str().unwrap(), result.get("ruleIndex")))
+                .collect::<Vec<_>>(),
+            [
+                ("W1", None),
+                ("CVE-2020-28500", Some(&serde_json::json!(0))),
+                ("CVE-2021-23337", Some(&serde_json::json!(1))),
+                ("CVE-2021-23337", Some(&serde_json::json!(1))),
+            ]
+        );
+
+        // hk reads its own report back with the same titles and scores. The help link is
+        // the rule's now, so the first CVE-2021-23337 finding has it too.
+        let report = std::fs::read_to_string(&path).unwrap();
+        let reread = parse(DiagnosticFormat::Sarif, "osv", "osv-scanner", &report).diagnostics;
+        assert_eq!(
+            reread.iter().map(rule_metadata).collect::<Vec<_>>()[1..3],
+            [
+                (
+                    Some("CVE-2020-28500: Regular Expression Denial of Service (ReDoS) in lodash"),
+                    Some("5.3"),
+                    None
+                ),
+                (
+                    Some("CVE-2021-23337: Command Injection in lodash"),
+                    Some("7.2"),
+                    Some("https://osv.dev/vulnerability/CVE-2021-23337")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn sarif_writer_leaves_out_rules_when_no_finding_has_anything_for_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagnostics.sarif");
+        let diagnostic = Diagnostic {
+            rule: Some("W1".into()),
+            ..diag(Some("a.c"))
+        };
+        write_sarif(&path, &[diagnostic]).unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            value["runs"][0]["tool"],
+            serde_json::json!({"driver": {"name": "hk"}})
+        );
+        assert!(value["runs"][0]["results"][0].get("ruleIndex").is_none());
     }
 
     fn diag(path: Option<&str>) -> Diagnostic {
@@ -1286,6 +1727,8 @@ mod tests {
             range: None,
             rule: None,
             help_url: None,
+            rule_title: None,
+            security_severity: None,
             fix: None,
         }
     }
