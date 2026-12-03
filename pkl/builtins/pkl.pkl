@@ -14,10 +14,13 @@ pkl = new Config.Step {
   check = new Config.CommandSpec {
     // `hk read` lets pkl load the `hk:` modules that configs import. The flag
     // replaces any readers a PklProject registers, so such a project is left to
-    // register `hk` itself. Without a PklProject the query fails.
+    // register `hk` itself. Like pkl, look for it in this directory and then its
+    // parents. Without a PklProject the query fails.
     command =
       """
-      sh -c 'readers=$(pkl eval -x evaluatorSettings.externalModuleReaders PklProject 2>/dev/null) || readers=null
+      sh -c 'dir=.
+      while [ ! -f "$dir/PklProject" ] && [ "$(cd "$dir" && pwd)" != "$(cd "$dir/.." && pwd)" ]; do dir=$dir/..; done
+      readers=$(pkl eval -x evaluatorSettings.externalModuleReaders "$dir/PklProject" 2>/dev/null) || readers=null
       [ "$readers" != null ] || set -- --external-module-reader "hk=hk read" "$@"
       exec pkl eval "$@"' sh {{files}} >/dev/null
       """

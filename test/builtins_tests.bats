@@ -652,3 +652,29 @@ SHIM
     assert_equal "$(runs yq '-P separator.yaml')" 1
     assert_equal "$(runs yq '-P unformatted.yaml')" 1
 }
+
+# bats test_tags=git-backend-independent
+@test "pkl keeps the readers of a parent PklProject" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["pkl"] = (Builtins.pkl) { dir = "sub" }
+    }
+  }
+}
+PKL
+    cat <<PKL > PklProject
+amends "pkl:Project"
+evaluatorSettings { externalModuleReaders { ["other"] { executable = "missing-reader" } } }
+PKL
+    mkdir sub
+    echo 'x = import("other:/x.pkl")' > sub/a.pkl
+    git add .
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "missing-reader"
+}
