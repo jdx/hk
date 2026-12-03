@@ -267,10 +267,10 @@ pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], di
     }
 }
 
-fn is_absolute_like(path: &str) -> bool {
+fn is_absolute_like(path: &str, backslash_separates: bool) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/')
-        || path.starts_with('\\')
+        || (backslash_separates && path.starts_with('\\'))
         // `C:\x` or `C:/x`
         || (bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
             && matches!(bytes.get(2), Some(b'/' | b'\\')))
@@ -279,7 +279,7 @@ fn is_absolute_like(path: &str) -> bool {
 }
 
 fn rebase(dir: &str, path: &str, backslash_separates: bool) -> String {
-    if path.is_empty() || is_absolute_like(path) {
+    if path.is_empty() || is_absolute_like(path, backslash_separates) {
         return path.to_string();
     }
     if backslash_separates {
@@ -1525,20 +1525,27 @@ mod tests {
 
     #[test]
     fn sarif_encoded_backslashes_survive_rebasing_off_windows() {
-        let encoded = sarif_naming("a%5Cb.lock");
-        let parsed = super::parse_segments(
-            DiagnosticFormat::Sarif,
-            "s",
-            "t",
-            [(Some("sub"), encoded.as_str())],
-            None,
-        );
-        let expected = if cfg!(windows) {
-            "sub/a/b.lock"
-        } else {
-            "sub/a\\b.lock"
+        let rebased = |uri: &str| {
+            super::parse_segments(
+                DiagnosticFormat::Sarif,
+                "s",
+                "t",
+                [(Some("sub"), sarif_naming(uri).as_str())],
+                None,
+            )
+            .diagnostics
+            .remove(0)
+            .path
+            .unwrap()
         };
-        assert_eq!(parsed.diagnostics[0].path.as_deref(), Some(expected));
+        // On Windows a leading `\` makes the path absolute.
+        let (inside, leading) = if cfg!(windows) {
+            ("sub/a/b.lock", "\\a.lock")
+        } else {
+            ("sub/a\\b.lock", "sub/\\a.lock")
+        };
+        assert_eq!(rebased("a%5Cb.lock"), inside);
+        assert_eq!(rebased("%5Ca.lock"), leading);
     }
 
     #[test]
