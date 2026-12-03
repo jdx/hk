@@ -25,7 +25,8 @@ use super::command::argv_runner;
 use super::expr_env::eval_condition;
 use super::shell::{ShellType, split_shell};
 use super::types::{
-    CheckFirstCmd, Command, CommandPrefix, Pattern, RenderedCommand, RunType, Step,
+    CheckFirstCmd, Command, CommandPrefix, DiagnosticFormat, Pattern, RenderedCommand, RunType,
+    Step,
 };
 use crate::error::Error;
 
@@ -49,6 +50,35 @@ fn truncate_progress_message(s: &str, max_chars: usize) -> String {
 
 /// Exit status POSIX shells use when the command to run is not found.
 const COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
+
+/// Whether `err` is a command that exited non-zero after printing a whole
+/// report in `format`: findings, not a failure to produce them.
+fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
+    let is_report = |stdout: &str, combined: &str| {
+        crate::diagnostics::is_report(
+            format,
+            crate::diagnostics::parsed_text(format, stdout, combined),
+        )
+    };
+    err.chain().any(|err| {
+        match (
+            err.downcast_ref::<ensembler::Error>(),
+            err.downcast_ref::<Error>(),
+        ) {
+            (Some(ensembler::Error::ScriptFailed(e)), _) => {
+                is_report(&e.3.stdout, &e.3.combined_output)
+            }
+            // A check that ran first, before a fixer, fails with this instead.
+            (
+                _,
+                Some(Error::CheckListFailed {
+                    stdout, combined, ..
+                }),
+            ) => is_report(stdout, combined),
+            _ => false,
+        }
+    })
+}
 
 impl Step {
     pub fn commands_for_jobs<'a>(
@@ -138,6 +168,42 @@ impl Step {
     ///
     /// `Ok(())` on success, `Err` if the command fails
     pub(crate) async fn run(&self, ctx: &StepContext, job: &mut StepJob) -> Result<()> {
+        let owed = self.owed_report(job);
+        let result = self.run_command(ctx, job).await;
+        // A `check` whose format is one whole document prints it with or without
+        // findings. A job that fails without it, whether the tool exited
+        // non-zero or never started (a missing `dir`, a template that does not
+        // render, a program that is not installed), leaves the step's findings
+        // unknown, not absent. A cancelled job says nothing about the tool.
+        if let (Some(format), Err(err)) = (owed, &result)
+            && !crate::error::is_cancellation(err)
+            && !printed_report(format, err)
+        {
+            ctx.hook_ctx.mark_report_missing(&self.name);
+        }
+        result
+    }
+
+    /// The single-document format (see
+    /// [`crate::diagnostics::single_document_name`]) whose report `job` must
+    /// print: set when the job runs this step's `check`, not its `check_diff`
+    /// or `check_list_files`, which print diffs and file lists.
+    fn owed_report(&self, job: &StepJob) -> Option<DiagnosticFormat> {
+        if !matches!(job.run_type, RunType::Check) {
+            return None;
+        }
+        let format = self
+            .diagnostic_format
+            .filter(|format| crate::diagnostics::single_document_name(*format).is_some())?;
+        let command = if job.check_first {
+            self.check_first_cmd().map(|command| command.command())
+        } else {
+            self.run_cmd(job.run_type)
+        }?;
+        (self.command_field(command) == "check").then_some(format)
+    }
+
+    async fn run_command(&self, ctx: &StepContext, job: &mut StepJob) -> Result<()> {
         if ctx.hook_ctx.failed.is_cancelled() {
             trace!("{self}: skipping step due to previous failure");
             // Hide the job progress if it was created
@@ -582,32 +648,6 @@ impl Step {
                 self.record_passed_check(ctx, job);
             }
             Err(err) => {
-                // A `check` whose format is one whole document prints it with or
-                // without findings, so failing without it means the tool did not
-                // finish: the step's findings are unknown, not absent. A
-                // cancelled command says nothing about the tool.
-                if matches!(job.run_type, RunType::Check)
-                    && !ran_check_diff
-                    && !ran_check_list_files
-                    && !matches!(err, ensembler::Error::Cancelled)
-                    && let Some(format) = self.diagnostic_format
-                    && crate::diagnostics::single_document_name(format).is_some()
-                {
-                    let reported = matches!(
-                        &err,
-                        ensembler::Error::ScriptFailed(e) if crate::diagnostics::is_report(
-                            format,
-                            crate::diagnostics::parsed_text(
-                                format,
-                                &e.3.stdout,
-                                &e.3.combined_output,
-                            ),
-                        )
-                    );
-                    if !reported {
-                        ctx.hook_ctx.mark_report_missing(&self.name);
-                    }
-                }
                 if let ensembler::Error::ScriptFailed(e) = &err {
                     if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                         ctx.hook_ctx.append_diagnostic_output(

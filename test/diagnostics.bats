@@ -314,6 +314,45 @@ EOF
     assert_file_not_exists diagnostics.sarif
 }
 
+@test "--sarif fails when a SARIF step's check cannot start in one workspace" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo '{"version":"2.1.0","runs":[{"results":[{"ruleId":"A1","message":{"text":"bad"}}]}]}'
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["audit"] {
+                glob = "**/*.mod"
+                workspace_indicator = "module.toml"
+                dir = "{{workspace}}/scan"
+                check = "$(pwd)/scan.sh"
+                diagnostic_format = "sarif"
+                allow_failure = true
+            }
+        }
+    }
+}
+EOF
+    # Only the api workspace has the directory the check runs in.
+    mkdir -p services/api/scan services/web
+    touch services/api/module.toml services/web/module.toml services/api/scan/.keep
+    echo a > services/api/a.mod
+    echo b > services/web/b.mod
+    git add .
+    git commit -m init
+
+    run hk check --all --no-fail-fast --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial 'working directory does not exist'
+    assert_output --partial 'step "audit" failed without printing a SARIF log'
+    assert_file_not_exists diagnostics.sarif
+}
+
 @test "--sarif fails when an ESLint JSON step fails without a report" {
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
