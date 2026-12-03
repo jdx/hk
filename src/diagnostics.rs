@@ -785,12 +785,20 @@ fn names_rule(id: &str, rule_id: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Whether a tool component or rule has this `guid`, which is written in either case.
+fn same_guid(value: &Value, guid: &str) -> bool {
+    value
+        .get("guid")
+        .and_then(Value::as_str)
+        .is_some_and(|other| other.eq_ignore_ascii_case(guid))
+}
+
 /// The rule (`reportingDescriptor`) a SARIF result refers to, which is where a tool puts
 /// what all of a rule's results share: its title, help link and security severity.
 ///
-/// A result names its rule by index into a tool component's `rules`, by id, or both. The
-/// component is the driver unless `rule.toolComponent` names an extension, by index or by
-/// guid. Tools write `-1` for an index they don't set.
+/// A result names its rule by index into a tool component's `rules`, by guid, by id, or by
+/// several of them. The component is the driver unless `rule.toolComponent` names an
+/// extension, by index or by guid. Tools write `-1` for an index they don't set.
 fn sarif_rule<'a>(run: &'a Value, result: &Value) -> Option<&'a Value> {
     let tool = run.get("tool")?;
     let reference = &result["rule"];
@@ -803,12 +811,7 @@ fn sarif_rule<'a>(run: &'a Value, result: &Value) -> Option<&'a Value> {
         if let Some(index) = component.get("index").and_then(Value::as_u64) {
             vec![tool["extensions"].get(usize::try_from(index).ok()?)?]
         } else if let Some(guid) = component.get("guid").and_then(Value::as_str) {
-            vec![all().find(|component| {
-                component
-                    .get("guid")
-                    .and_then(Value::as_str)
-                    .is_some_and(|other| other.eq_ignore_ascii_case(guid))
-            })?]
+            vec![all().find(|component| same_guid(component, guid))?]
         } else {
             all().collect()
         };
@@ -825,13 +828,18 @@ fn sarif_rule<'a>(run: &'a Value, result: &Value) -> Option<&'a Value> {
             (Some(id), Some(rule_id)) => names_rule(id, rule_id),
             _ => true,
         });
-    indexed.or_else(|| {
+    let rules = || {
+        components
+            .iter()
+            .flat_map(|component| component["rules"].as_array().into_iter().flatten())
+    };
+    // Two rules may share an id, and a guid tells them apart.
+    let by_guid = || {
+        let guid = reference.get("guid")?.as_str()?;
+        rules().find(|rule| same_guid(rule, guid))
+    };
+    indexed.or_else(by_guid).or_else(|| {
         let id = id?;
-        let rules = || {
-            components
-                .iter()
-                .flat_map(|component| component["rules"].as_array().into_iter().flatten())
-        };
         // The rule with this very id, else the one it is a sub-id of: the longest match,
         // so `A/b/c` belongs to `A/b` before `A`.
         rules().find(|rule| rule_id(rule) == Some(id)).or_else(|| {
@@ -1639,6 +1647,23 @@ mod tests {
                 )
             ),
             (some("X/sub"), some("packed"), None)
+        );
+        // Two rules with one id, told apart by guid when there is no index.
+        let twins = r#"{"driver":{"name":"t","rules":[
+            {"id":"A","guid":"AAAAAAAA-0000-4000-8000-000000000001","shortDescription":{"text":"one"}},
+            {"id":"A","guid":"AAAAAAAA-0000-4000-8000-000000000002","shortDescription":{"text":"two"}}]}}"#;
+        assert_eq!(
+            sarif_rule_of(
+                twins,
+                &format!(
+                    r#"{{"rule":{{"id":"A","guid":"aaaaaaaa-0000-4000-8000-000000000002"}},{message}}}"#
+                )
+            ),
+            (some("A"), some("two"), None)
+        );
+        assert_eq!(
+            sarif_rule_of(twins, &format!(r#"{{"ruleId":"A",{message}}}"#)),
+            (some("A"), some("one"), None)
         );
         // A result's own score wins over its rule's.
         assert_eq!(
