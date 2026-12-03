@@ -10,12 +10,33 @@ import "./test/helpers.pkl"
 pkl = new Config.Step {
   types = List("pkl")
   check = new Config.CommandSpec {
-    command = "pkl eval {{files}} >/dev/null"
+    // `hk read` lets pkl load the `hk:` modules that configs import. The flag
+    // replaces any readers a PklProject registers, so such a project is left to
+    // register `hk` itself.
+    command =
+      """
+      sh -c 'grep -qs externalModuleReaders PklProject || set -- --external-module-reader "hk=hk read" "$@"
+      exec pkl eval "$@"' sh {{files}} >/dev/null
+      """
     effect = "write"
   }
   tests {
     local const testMaker = new helpers.TestMaker { filename = "test.pkl" }
     ["check bad file"] = testMaker.checkFail("x == 1", 1)
     ["check good file"] = testMaker.checkPass("x = 1")
+    ["check hk modules"] =
+      testMaker.checkPass(
+        "amends \"hk:/Config.pkl\"\nimport \"hk:/Builtins.pkl\"\nsteps { [\"pkl\"] = Builtins.pkl }",
+      )
+    ["check keeps PklProject readers"] = (testMaker.checkFail("x = import(\"other:/x.pkl\")", 1)) {
+      write {
+        ["PklProject"] =
+          """
+          amends "pkl:Project"
+          evaluatorSettings { externalModuleReaders { ["other"] { executable = "missing-reader" } } }
+          """
+      }
+      expect { stderr = "missing-reader" }
+    }
   }
 }
