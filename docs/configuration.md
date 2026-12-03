@@ -55,6 +55,8 @@ evaluatorSettings {
 
 or pass it on the command line: `pkl eval --external-module-reader 'hk=hk read' hk.pkl`. hk itself does not need either.
 
+The [`pkl` builtin](/builtins) passes that flag for you, using the `hk` on `PATH`. The flag replaces the readers a `PklProject` registers, so the builtin leaves it off when the `PklProject` that applies to the step's directory (there or in a parent) sets `evaluatorSettings.externalModuleReaders`. Register `hk` there alongside your other readers.
+
 ### Hook defaults {#hook-defaults}
 
 Top-level `steps` is optional. When nonempty, it creates the `check`, `fix`, and `pre-commit` hooks. `check`
