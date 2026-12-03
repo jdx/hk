@@ -314,6 +314,32 @@ EOF
     assert_file_not_exists diagnostics.sarif
 }
 
+@test "--sarif fails when a failed SARIF step prints a log without results" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo '{"version":"2.1.0","runs":[{"invocations":[{"executionSuccessful":false}],"results":null}]}'
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["audit"] { check = "./scan.sh"; diagnostic_format = "sarif"; allow_failure = true }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial 'step "audit" failed without printing a SARIF log'
+    assert_file_not_exists diagnostics.sarif
+}
+
 @test "--sarif fails when a SARIF step's check cannot start in one workspace" {
     cat <<'SH' > scan.sh
 #!/bin/sh

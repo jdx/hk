@@ -108,6 +108,31 @@ pub fn is_report(format: DiagnosticFormat, text: &str) -> bool {
     }
 }
 
+/// Whether `text` is a whole report in a single-document `format` that also
+/// says what the tool found, as a `check` that exits non-zero must print.
+///
+/// Stricter than [`is_report`], which only picks the stream to parse. A SARIF
+/// run leaves `results` out, or null, when it carries no analysis results, so
+/// every run must have a `results` array, and every ESLint file a `messages`
+/// array. Anything else would parse to no findings without a warning.
+pub fn reports_findings(format: DiagnosticFormat, text: &str) -> bool {
+    let all_arrays = |items: &[Value], key: &str| {
+        items
+            .iter()
+            .all(|item| item.get(key).is_some_and(Value::is_array))
+    };
+    match format {
+        DiagnosticFormat::Sarif => serde_json::from_str::<Value>(text).is_ok_and(|log| {
+            log.get("runs")
+                .and_then(Value::as_array)
+                .is_some_and(|runs| all_arrays(runs, "results"))
+        }),
+        DiagnosticFormat::EslintJson => serde_json::from_str::<Vec<Value>>(text)
+            .is_ok_and(|files| all_arrays(&files, "messages")),
+        _ => false,
+    }
+}
+
 /// What a single-document `format` calls its report, or `None` for a format
 /// read line by line.
 ///
@@ -810,6 +835,33 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reports_findings_needs_a_results_array_in_every_run() {
+        use super::{DiagnosticFormat, reports_findings};
+        let sarif = |text| reports_findings(DiagnosticFormat::Sarif, text);
+        assert!(sarif(r#"{"runs":[{"results":[]}]}"#));
+        assert!(sarif(
+            r#"{"runs":[{"results":[{"ruleId":"r"}]},{"results":[]}]}"#
+        ));
+        assert!(sarif(r#"{"runs":[]}"#));
+        assert!(!sarif(r#"{"runs":[{"results":"unavailable"}]}"#));
+        assert!(!sarif(r#"{"runs":[{"results":null}]}"#));
+        assert!(!sarif(r#"{"runs":[{"results":[]},{"tool":{}}]}"#));
+        assert!(!sarif(r#"{"error":"offline"}"#));
+        assert!(!sarif(""));
+
+        let eslint = |text| reports_findings(DiagnosticFormat::EslintJson, text);
+        assert!(eslint("[]"));
+        assert!(eslint(r#"[{"filePath":"a.js","messages":[]}]"#));
+        assert!(!eslint(r#"[{"filePath":"a.js","messages":"none"}]"#));
+        assert!(!eslint(r#"{"messages":[]}"#));
+
+        assert!(!reports_findings(
+            DiagnosticFormat::Gcc,
+            "a.c:1:1: error: x"
+        ));
+    }
+
     #[test]
     fn render_text_keeps_multiline_message_on_one_line() {
         let sarif = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[{"ruleId":"r","level":"warning","message":{"text":"first\nsecond"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a.yml"}}}]}]}]}"#;

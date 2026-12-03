@@ -391,7 +391,7 @@ $ hk check --all --sarif hk.sarif
 Error: --sarif report not written to hk.sarif: it would be missing findings: step "audit" failed without printing a SARIF log
 ```
 
-A `check` that exits non-zero and prints its document has reported findings, and one that exits 0 with no output has none; both are written to the report as before. hk makes this check only for the `check` command of a `sarif` or `eslint-json` step. For the other formats, which are read line by line, a failure with nothing parsed may be a finding hk did not recognize.
+A `check` that exits non-zero and prints its document has reported findings (for SARIF, a log in which every run has a `results` array; a run without one carries no results), and one that exits 0 with no output has none; both are written to the report as before. hk makes this check only for the `check` command of a `sarif` or `eslint-json` step. For the other formats, which are read line by line, a failure with nothing parsed may be a finding hk did not recognize.
 
 ### Customize a builtin
 

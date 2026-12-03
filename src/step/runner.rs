@@ -54,8 +54,8 @@ const COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
 /// Whether `err` is a command that exited non-zero after printing a whole
 /// report in `format`: findings, not a failure to produce them.
 fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
-    let is_report = |stdout: &str, combined: &str| {
-        crate::diagnostics::is_report(
+    let reported = |stdout: &str, combined: &str| {
+        crate::diagnostics::reports_findings(
             format,
             crate::diagnostics::parsed_text(format, stdout, combined),
         )
@@ -66,7 +66,7 @@ fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
             err.downcast_ref::<Error>(),
         ) {
             (Some(ensembler::Error::ScriptFailed(e)), _) => {
-                is_report(&e.3.stdout, &e.3.combined_output)
+                reported(&e.3.stdout, &e.3.combined_output)
             }
             // A check that ran first, before a fixer, fails with this instead.
             (
@@ -74,7 +74,7 @@ fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
                 Some(Error::CheckListFailed {
                     stdout, combined, ..
                 }),
-            ) => is_report(stdout, combined),
+            ) => reported(stdout, combined),
             _ => false,
         }
     })
