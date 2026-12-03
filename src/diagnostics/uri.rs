@@ -28,6 +28,26 @@ pub(super) fn diagnostic_path(location: &Value, bases: &Value) -> Option<String>
     })
 }
 
+/// The URI that names a diagnostic's `path` in a SARIF log, the reverse of
+/// [`diagnostic_path`]: a relative path becomes a percent-encoded relative
+/// reference and an absolute one a `file:` URI. A path that is already a URI is
+/// kept as written.
+pub(super) fn path_uri(path: &str) -> String {
+    if path.contains("://") {
+        return path.to_string();
+    }
+    if Path::new(path).is_absolute()
+        && let Ok(url) = url::Url::from_file_path(path)
+    {
+        return url.into();
+    }
+    if cfg!(windows) {
+        percent_encode(&path.replace('\\', "/"))
+    } else {
+        percent_encode(path)
+    }
+}
+
 /// `path`, an absolute path, relative to the repository root, or `None` when it
 /// isn't under it. hk runs from the work tree root, so that is the current
 /// directory.
@@ -73,6 +93,20 @@ fn resolve_uri(location: &Value, bases: &Value, depth: usize) -> Option<PathBuf>
             Some(resolve_uri(base, bases, depth + 1)?.join(relative))
         }
     }
+}
+
+/// Escape what a relative URI reference's path can't hold as written. `:` is
+/// escaped too, since one in the first segment would read as a scheme.
+fn percent_encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=@/".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Decode `%XX` escapes in a relative URI reference.

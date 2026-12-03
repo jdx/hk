@@ -742,7 +742,7 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
         .map(|diagnostic| {
             let location = diagnostic.path.as_ref().map(|path| {
                 let mut physical_location = serde_json::json!({
-                    "artifactLocation": {"uri": path},
+                    "artifactLocation": {"uri": uri::path_uri(path)},
                 });
                 if let Some(range) = &diagnostic.range {
                     let mut region = serde_json::json!({
@@ -1471,6 +1471,49 @@ mod tests {
             parsed.diagnostics[0].path.as_deref(),
             Some("/nonexistent-root-xyz/a b.lock")
         );
+    }
+
+    #[test]
+    fn written_sarif_names_the_same_files_when_read_back() {
+        let cwd = std::env::current_dir().unwrap();
+        let outside = cwd.parent().unwrap().join("other #1/a%20b.rs");
+        let paths = [
+            "src/a#b.rs",
+            "a%23b.rs",
+            "web app/é?.lock",
+            "c:d.rs",
+            "https://example.com/a%20b",
+            outside.to_str().unwrap(),
+        ];
+        let diagnostics: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let mut diagnostic = super::parse(
+                    DiagnosticFormat::Sarif,
+                    "s",
+                    "t",
+                    &sarif_naming("placeholder"),
+                )
+                .diagnostics
+                .remove(0);
+                diagnostic.path = Some(path.to_string());
+                diagnostic
+            })
+            .collect();
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("log.sarif");
+        write_sarif(&log, &diagnostics).unwrap();
+        let written = std::fs::read_to_string(&log).unwrap();
+        assert!(written.contains(r#""src/a%23b.rs""#), "{written}");
+        let read = super::parse(DiagnosticFormat::Sarif, "s", "t", &written);
+        let read: Vec<_> = read
+            .diagnostics
+            .iter()
+            .map(|d| d.path.as_deref().unwrap())
+            .collect();
+        // Windows paths are reported with `/` once they are relative, but this
+        // one is outside the repository and keeps the platform's separator.
+        assert_eq!(read, paths);
     }
 
     #[test]
