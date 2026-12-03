@@ -187,6 +187,191 @@ EOF
     assert_success
 }
 
+# A scanner that cannot reach its advisory database: warnings on stderr, no
+# report on stdout, exit 1. `mise audit --format sarif` and `osv-scanner` do
+# this without network access.
+write_offline_scan_config() {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo "warning: failed to fetch advisories: network is unreachable" >&2
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["audit"] {
+                check = "./scan.sh"
+                diagnostic_format = "sarif"
+                allow_failure = true
+            }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+}
+
+@test "--sarif fails instead of writing a report without a failed SARIF step's findings" {
+    write_offline_scan_config
+    # A report from an earlier run, as a CI workspace can hold.
+    echo '{"version":"2.1.0","runs":[{"results":[{"ruleId":"OLD"}]}]}' > diagnostics.sarif
+
+    # Without --sarif, allow_failure lets the run pass as before.
+    run hk check --all
+    assert_success
+    run bash -c "hk --format json check --all 2>/dev/null"
+    assert_success
+    run jq -e '.status == "passed" and .steps[0].status == "failed" and .steps[0].failure_allowed and (.steps[0].parse_warnings | length) == 1' <<<"$output"
+    assert_success
+    assert_file_exists diagnostics.sarif
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial '--sarif report not written to diagnostics.sarif'
+    assert_output --partial 'step "audit" failed without printing a SARIF log'
+    assert_file_not_exists diagnostics.sarif
+}
+
+@test "an incomplete --sarif report still emits the JSON result and the other reports" {
+    write_offline_scan_config
+
+    run bash -c "hk --format json check --all --sarif diagnostics.sarif --junit-xml junit.xml 2>machine-errors.log"
+    assert_failure
+    run jq -e '.schema_version == 1 and .status == "passed" and .steps[0].failure_allowed' <<<"$output"
+    assert_success
+    run grep -F 'step "audit" failed without printing a SARIF log' machine-errors.log
+    assert_success
+    assert_file_not_exists diagnostics.sarif
+    assert_file_exists junit.xml
+}
+
+@test "--sarif fails when a SARIF step fails with no output, whether or not its failure is allowed" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["audit"] { check = "exit 1"; diagnostic_format = "sarif" }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial 'step "audit" failed without printing a SARIF log'
+    assert_file_not_exists diagnostics.sarif
+}
+
+@test "--sarif fails when one workspace of a SARIF step fails without a report" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+case "$(basename "$PWD")" in
+    api)
+        echo '{"version":"2.1.0","runs":[{"results":[{"ruleId":"A1","message":{"text":"bad"}}]}]}'
+        exit 1
+        ;;
+    web)
+        echo "warning: failed to fetch advisories" >&2
+        exit 1
+        ;;
+esac
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["audit"] {
+                glob = "**/*.mod"
+                workspace_indicator = "module.toml"
+                dir = "{{workspace}}"
+                check = "$(pwd)/scan.sh"
+                diagnostic_format = "sarif"
+                allow_failure = true
+            }
+        }
+    }
+}
+EOF
+    mkdir -p services/api services/web
+    touch services/api/module.toml services/web/module.toml
+    echo a > services/api/a.mod
+    echo b > services/web/b.mod
+    git add .
+    git commit -m init
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial 'step "audit" failed without printing a SARIF log'
+    assert_file_not_exists diagnostics.sarif
+}
+
+@test "--sarif fails when an ESLint JSON step fails without a report" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["eslint"] {
+                check = "echo 'Oops! Something went wrong!' >&2; exit 2"
+                diagnostic_format = "eslint-json"
+                allow_failure = true
+            }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_failure
+    assert_output --partial 'step "eslint" failed without printing an ESLint JSON report'
+    assert_file_not_exists diagnostics.sarif
+}
+
+@test "--sarif is written when failed steps printed their report or have a line-based format" {
+    cat <<'SH' > scan.sh
+#!/bin/sh
+echo "scanning" >&2
+echo '{"version":"2.1.0","runs":[{"results":[{"ruleId":"V1","message":{"text":"bad"}}]}]}'
+exit 1
+SH
+    chmod +x scan.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            // Findings: the report and a non-zero exit.
+            ["findings"] { check = "./scan.sh"; diagnostic_format = "sarif"; allow_failure = true }
+            // Nothing to report: no output and exit 0.
+            ["quiet"] { check = "true"; diagnostic_format = "sarif" }
+            // A line-based format cannot tell a tool failure from a finding it did not parse.
+            ["text"] { check = "echo oops; exit 1"; diagnostic_format = "gcc"; allow_failure = true }
+            ["plain"] { check = "exit 1"; allow_failure = true }
+        }
+    }
+}
+EOF
+    git add .
+    git commit -m init
+
+    run hk check --all --sarif diagnostics.sarif
+    assert_success
+    run jq -r '[.runs[0].results[].ruleId] | join(",")' diagnostics.sarif
+    assert_success
+    assert_output 'V1'
+}
+
 @test "structured output preserves check-first diagnostics after a successful fix" {
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"

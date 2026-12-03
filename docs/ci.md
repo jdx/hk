@@ -85,6 +85,8 @@ HK_TIMING_JSON=hk-timing.json hk check --all
 
 Use `hk check --all --format jsonl` for structured execution events, `--sarif hk.sarif` for normalized diagnostics (only steps that set `diagnostic_format` produce them; see [diagnostics](/configuration#diagnostics)), or `--junit-xml hk.junit.xml` to report each step as a JUnit test case for CI test-result viewers. See [coding agents](/agents) for command effects and exact file lists.
 
+GitHub code scanning closes an alert when a later upload leaves it out, so hk does not write a `--sarif` report that it knows is missing a step's findings. If the `check` of a `sarif` or `eslint-json` step fails without printing its report, as a vulnerability scanner does when it can't reach its advisory database, hk writes no file, removes one that an earlier run left at that path, and exits non-zero with an error naming the step, even if the step sets `allow_failure` (see [diagnostics](/configuration#diagnostics)). The upload step then has nothing to upload. A step that fail-fast cancelled is missing from the report too, and hk does not treat that as an error, so pass `--no-fail-fast` when the report feeds code scanning.
+
 See [troubleshooting](/logging) for log levels, traces, and configuration inspection.
 
 ## Use the hk GitHub Action

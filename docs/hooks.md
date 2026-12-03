@@ -204,6 +204,11 @@ conditional on an environment variable:
 allow the commit, while an ordinary `git commit` remains blocked by the same
 failure.
 
+`allow_failure` decides the hook's result, not what a report may leave out. With
+`--sarif`, a `sarif` or `eslint-json` step whose check fails without printing
+its report still makes hk exit non-zero and write no SARIF file; see
+[diagnostics](/configuration#diagnostics).
+
 ## Commit-message hooks
 
 `commit-msg` runs after the message is prepared and before the commit is created. Use the built-in Conventional Commits check:

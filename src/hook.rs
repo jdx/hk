@@ -351,6 +351,10 @@ pub struct HookContext {
     /// The same output as `diagnostic_output_by_step`, kept per command with the
     /// directory it ran in so parsed diagnostic paths can be made repo-relative.
     pub diagnostic_segments_by_step: std::sync::Mutex<IndexMap<String, Vec<DiagnosticSegment>>>,
+    /// Steps with a single-document `diagnostic_format` (see
+    /// [`crate::diagnostics::single_document_name`]) whose `check` command
+    /// failed without printing that document, so their findings are unknown.
+    pub missing_report_steps: std::sync::Mutex<HashSet<String>>,
     /// Command fields and effects actually selected for execution per step.
     pub command_effects_by_step: std::sync::Mutex<CommandEffectsByStep>,
     /// Names of steps that failed during this run. Tracked here because
@@ -439,6 +443,7 @@ impl HookContext {
             output_by_step: StdMutex::new(IndexMap::new()),
             diagnostic_output_by_step: StdMutex::new(IndexMap::new()),
             diagnostic_segments_by_step: StdMutex::new(IndexMap::new()),
+            missing_report_steps: StdMutex::new(HashSet::new()),
             command_effects_by_step: StdMutex::new(IndexMap::new()),
             failed_steps: StdMutex::new(HashSet::new()),
             allowed_failure_steps: StdMutex::new(HashSet::new()),
@@ -577,6 +582,15 @@ impl HookContext {
                 }
             })
             .or_insert_with(|| text.to_string());
+    }
+
+    /// Record that a `check` command of `step_name` failed without printing the
+    /// report its single-document `diagnostic_format` promises.
+    pub fn mark_report_missing(&self, step_name: &str) {
+        self.missing_report_steps
+            .lock()
+            .unwrap()
+            .insert(step_name.to_string());
     }
 
     pub fn record_step_effect(

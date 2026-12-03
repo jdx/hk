@@ -108,6 +108,21 @@ pub fn is_report(format: DiagnosticFormat, text: &str) -> bool {
     }
 }
 
+/// What a single-document `format` calls its report, or `None` for a format
+/// read line by line.
+///
+/// A tool with such a format prints the document whether or not it has findings,
+/// so one that exits non-zero without it did not finish, and its findings are
+/// unknown. Line-based output has no such marker: a failure with nothing parsed
+/// may be a finding the parser does not recognize.
+pub fn single_document_name(format: DiagnosticFormat) -> Option<&'static str> {
+    match format {
+        DiagnosticFormat::Sarif => Some("a SARIF log"),
+        DiagnosticFormat::EslintJson => Some("an ESLint JSON report"),
+        _ => None,
+    }
+}
+
 /// [`parse_with_default`] with paths as the tool printed them.
 fn parse_as_printed(
     format: DiagnosticFormat,

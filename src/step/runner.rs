@@ -582,6 +582,32 @@ impl Step {
                 self.record_passed_check(ctx, job);
             }
             Err(err) => {
+                // A `check` whose format is one whole document prints it with or
+                // without findings, so failing without it means the tool did not
+                // finish: the step's findings are unknown, not absent. A
+                // cancelled command says nothing about the tool.
+                if matches!(job.run_type, RunType::Check)
+                    && !ran_check_diff
+                    && !ran_check_list_files
+                    && !matches!(err, ensembler::Error::Cancelled)
+                    && let Some(format) = self.diagnostic_format
+                    && crate::diagnostics::single_document_name(format).is_some()
+                {
+                    let reported = matches!(
+                        &err,
+                        ensembler::Error::ScriptFailed(e) if crate::diagnostics::is_report(
+                            format,
+                            crate::diagnostics::parsed_text(
+                                format,
+                                &e.3.stdout,
+                                &e.3.combined_output,
+                            ),
+                        )
+                    );
+                    if !reported {
+                        ctx.hook_ctx.mark_report_missing(&self.name);
+                    }
+                }
                 if let ensembler::Error::ScriptFailed(e) = &err {
                     if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                         ctx.hook_ctx.append_diagnostic_output(
