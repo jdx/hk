@@ -173,7 +173,7 @@ url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip"
 
 [[tools."npm:eslint"]]
 version = "10.15.0"
-aube = { path = ".mise/locks/npm-eslint/10.15.0", digest = "sha256:0cf11e7fba31ee66037cc59e9239ad28f2dbc6120dcdbc8741ba8e9cab5a1b15" }
+aube = { path = ".mise/locks/npm-eslint/10.15.0", digest = "sha256:f34e1b0f264223c727620ff9d1c25c34f1896b8156c5b8657697edf3d9f4daa3" }
 backend = "npm:eslint"
 specifiers = ["10.15.0"]
 
