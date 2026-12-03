@@ -9,13 +9,16 @@ import "./test/helpers.pkl"
 }
 pkl = new Config.Step {
   types = List("pkl")
+  // The script is POSIX, so name the shell: Windows would otherwise use `cmd.exe`.
+  shell = "sh -c"
   check = new Config.CommandSpec {
     // `hk read` lets pkl load the `hk:` modules that configs import. The flag
     // replaces any readers a PklProject registers, so such a project is left to
-    // register `hk` itself.
+    // register `hk` itself. Without a PklProject the query fails.
     command =
       """
-      sh -c 'grep -qs externalModuleReaders PklProject || set -- --external-module-reader "hk=hk read" "$@"
+      sh -c 'readers=$(pkl eval -x evaluatorSettings.externalModuleReaders PklProject 2>/dev/null) || readers=null
+      [ "$readers" != null ] || set -- --external-module-reader "hk=hk read" "$@"
       exec pkl eval "$@"' sh {{files}} >/dev/null
       """
     effect = "write"
@@ -28,6 +31,13 @@ pkl = new Config.Step {
       testMaker.checkPass(
         "amends \"hk:/Config.pkl\"\nimport \"hk:/Builtins.pkl\"\nsteps { [\"pkl\"] = Builtins.pkl }",
       )
+    ["check hk modules with a PklProject without readers"] = (
+      testMaker.checkPass("import \"hk:/Builtins.pkl\"\nx = Builtins.pkl.types")
+    ) {
+      write {
+        ["PklProject"] = "amends \"pkl:Project\"\n// externalModuleReaders: none\n"
+      }
+    }
     ["check keeps PklProject readers"] = (testMaker.checkFail("x = import(\"other:/x.pkl\")", 1)) {
       write {
         ["PklProject"] =
