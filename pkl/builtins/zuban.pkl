@@ -1,0 +1,57 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "Python"
+  description = "Fast Mypy-compatible Python type checker"
+  project_indicators {
+    // zuban also reads mypy's config files, but those only say that a project uses mypy
+    new { file = "pyproject.toml"; contains_regex = #"^[ \t]*\[tool\.zuban[\].]"# }
+  }
+  mise_tools = List("pipx:zuban")
+}
+zuban = new Config.Step {
+  glob = List("**/*.py", "**/*.pyi")
+  check = new Config.CommandSpec {
+    // --no-pretty: `pretty = true` in a mypy config adds source excerpts and wraps findings
+    command = new Config.Command {
+      argv = List("zuban", "check", "--show-column-numbers", "--no-pretty", "{{files}}")
+    }
+    // The CLI keeps no cache on disk
+    effect = "read"
+  }
+  // Findings are mypy's `path:line:col: error: message  [code]`; hk ignores the `Found N errors` summary
+  diagnostic_format = "gcc"
+  tests {
+    local const testMaker = new helpers.TestMaker { filename = "test.py" }
+    ["check bad file"] = testMaker.checkFail("x: int = ''", 1)
+    ["check good file"] = testMaker.checkPass("x: str = ''")
+    ["check bad pyi file"] = testMaker.withFilename("test.pyi").checkFail("x: int = ''", 1)
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        "x: int = ''",
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "test.py"
+          line = 1
+          column = 10
+          severity = "error"
+          rule = "assignment"
+          message = "Incompatible types in assignment"
+        }),
+      )
+    ["check bad file reports diagnostics with a pretty mypy config"] =
+      (testMaker) {
+        extra_files { ["pyproject.toml"] = "[tool.mypy]\npretty = true\n" }
+      }.checkDiagnostics(
+        "x: int = ''",
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "test.py"
+          line = 1
+          rule = "assignment"
+        }),
+      )
+  }
+}
