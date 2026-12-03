@@ -265,16 +265,63 @@ impl RequestedReports {
     }
 }
 
+/// A step whose findings a report cannot carry: its `check` failed without
+/// printing the single document its `diagnostic_format` promises.
+struct MissingReport {
+    step: String,
+    /// What the format calls its report; see [`diagnostics::single_document_name`].
+    report: &'static str,
+}
+
+/// The error for a `--sarif` report that `missing` makes incomplete.
+///
+/// Code scanning closes an alert that the next upload leaves out, so a report
+/// without a step's findings is worse than no report. Nothing is written, and
+/// a report an earlier run left at `path` is removed so it is not uploaded in
+/// this run's place. Only a regular file is removed: `path` may be a device
+/// such as `/dev/stdout`, or a symlink to one.
+fn incomplete_sarif(path: &Path, missing: &[MissingReport]) -> eyre::Report {
+    let steps = missing
+        .iter()
+        .map(|m| format!("step \"{}\" failed without printing {}", m.step, m.report))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let earlier = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => match std::fs::remove_file(path) {
+            Ok(()) => " (removed the earlier report at that path)".to_string(),
+            Err(err) => format!(" (failed to remove the earlier report at that path: {err})"),
+        },
+        _ => String::new(),
+    };
+    eyre::eyre!(
+        "--sarif report not written to {}: it would be missing findings: {steps}{earlier}",
+        path.display()
+    )
+}
+
 /// Write every requested report for a finished run.
-fn write_reports(format: OutputFormat, result: &RunResult, reports: ReportPaths) -> Result<()> {
+///
+/// `missing` withholds the SARIF report (see [`incomplete_sarif`]); the other
+/// reports describe steps, not only findings, and are still written.
+fn write_reports(
+    format: OutputFormat,
+    result: &RunResult,
+    reports: ReportPaths,
+    missing: &[MissingReport],
+) -> Result<()> {
     REPORTS_WRITTEN.store(true, Ordering::SeqCst);
+    let mut incomplete = None;
     if let Some(path) = reports.sarif {
-        let diagnostics = result
-            .steps
-            .iter()
-            .flat_map(|step| step.diagnostics.iter().cloned())
-            .collect::<Vec<_>>();
-        diagnostics::write_sarif(path, &diagnostics)?;
+        if missing.is_empty() {
+            let diagnostics = result
+                .steps
+                .iter()
+                .flat_map(|step| step.diagnostics.iter().cloned())
+                .collect::<Vec<_>>();
+            diagnostics::write_sarif(path, &diagnostics)?;
+        } else {
+            incomplete = Some(incomplete_sarif(path, missing));
+        }
     }
     if let Some(path) = reports.junit {
         write_junit(path, result)?;
@@ -318,7 +365,7 @@ fn write_reports(format: OutputFormat, result: &RunResult, reports: ReportPaths)
             None => log::debug!("GITHUB_STEP_SUMMARY is not set; skipping the job summary"),
         }
     }
-    Ok(())
+    incomplete.map_or(Ok(()), Err)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -342,8 +389,10 @@ pub fn emit_run(
     let diagnostic_outputs = ctx.diagnostic_output_by_step.lock().unwrap();
     let diagnostic_segments = ctx.diagnostic_segments_by_step.lock().unwrap();
     let executed_effects = ctx.command_effects_by_step.lock().unwrap();
+    let missing_report_steps = ctx.missing_report_steps.lock().unwrap();
     let timings = ctx.timing.step_wall_times();
     let mut steps = Vec::new();
+    let mut missing_reports = Vec::new();
     for group in &ctx.groups {
         for name in group.steps.keys() {
             let skip_reason = skipped.get(name).map(|reason| reason.message());
@@ -376,6 +425,16 @@ pub fn emit_run(
                     Some(_) => {}
                     None => output = Some(diagnostic_output.clone()),
                 }
+            }
+            if missing_report_steps.contains(name)
+                && let Some(report) = step
+                    .diagnostic_format
+                    .and_then(diagnostics::single_document_name)
+            {
+                missing_reports.push(MissingReport {
+                    step: name.clone(),
+                    report,
+                });
             }
             let tool = step.diagnostic_tool.as_deref().unwrap_or(name);
             let parsed = match (step.diagnostic_format, diagnostic_segments.get(name)) {
@@ -432,6 +491,7 @@ pub fn emit_run(
     drop(outputs);
     drop(diagnostic_outputs);
     drop(diagnostic_segments);
+    drop(missing_report_steps);
     drop(cancelled);
     drop(finished);
     drop(failed);
@@ -451,7 +511,7 @@ pub fn emit_run(
     if format != OutputFormat::Human {
         emit_result(format, &result)?;
     }
-    write_reports(format, &result, reports)
+    write_reports(format, &result, reports, &missing_reports)
 }
 
 /// Emit a complete machine-readable result for a successful run that did not
@@ -493,7 +553,7 @@ pub fn emit_noop_run(
     if format != OutputFormat::Human {
         emit_result(format, &result)?;
     }
-    write_reports(format, &result, reports)
+    write_reports(format, &result, reports, &[])
 }
 
 pub fn emit_error_run(
@@ -518,7 +578,7 @@ pub fn emit_error_run(
     if format != OutputFormat::Human {
         emit_result(format, &result)?;
     }
-    write_reports(format, &result, reports)
+    write_reports(format, &result, reports, &[])
 }
 
 fn emit_result(format: OutputFormat, result: &RunResult) -> Result<()> {
@@ -724,6 +784,52 @@ mod tests {
         assert_eq!(run_status(None, true), "cancelled");
         assert_eq!(run_status(Some("step failed"), true), "failed");
         assert_eq!(run_status(None, false), "passed");
+    }
+
+    fn missing(step: &str, format: crate::step::DiagnosticFormat) -> MissingReport {
+        MissingReport {
+            step: step.to_string(),
+            report: diagnostics::single_document_name(format).unwrap(),
+        }
+    }
+
+    #[test]
+    fn incomplete_sarif_names_each_step_and_removes_an_earlier_report() {
+        use crate::step::DiagnosticFormat;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hk.sarif");
+        std::fs::write(&path, "{}").unwrap();
+        let err = incomplete_sarif(
+            &path,
+            &[
+                missing("audit", DiagnosticFormat::Sarif),
+                missing("lint", DiagnosticFormat::EslintJson),
+            ],
+        )
+        .to_string();
+        assert!(err.contains(r#"step "audit" failed without printing a SARIF log"#));
+        assert!(err.contains(r#"step "lint" failed without printing an ESLint JSON report"#));
+        assert!(err.contains("removed the earlier report"));
+        assert!(!path.exists());
+
+        // Nothing to remove, nothing to say about it.
+        let err = incomplete_sarif(&path, &[missing("audit", DiagnosticFormat::Sarif)]).to_string();
+        assert!(!err.contains("earlier report"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incomplete_sarif_leaves_a_path_that_is_not_a_regular_file() {
+        use crate::step::DiagnosticFormat;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("hk.sarif");
+        std::fs::write(&target, "{}").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = incomplete_sarif(&link, &[missing("audit", DiagnosticFormat::Sarif)]).to_string();
+        assert!(!err.contains("earlier report"));
+        assert!(link.symlink_metadata().is_ok());
+        assert!(target.exists());
     }
 
     fn step(name: &str, status: &'static str) -> StepResult {

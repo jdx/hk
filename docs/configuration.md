@@ -386,6 +386,15 @@ hk parses the combined stdout and stderr of `check` runs, except that `sarif` an
 }
 ```
 
+A tool that reports in `sarif` or `eslint-json` prints its document whether or not it found anything. When a step's `check` fails without printing one (a scanner that can't reach its advisory database, a crash, a tool that isn't installed), the step's findings are unknown, and a report without them would look complete. `--sarif` then writes no report: hk removes a report that an earlier run left at that path, names the step in an error, and exits non-zero. This holds even when the step sets `allow_failure` and the hook would otherwise pass, because the error is about the report, not the hook. Without `--sarif` nothing changes, and with it the `--format json` result and the other reports are still written.
+
+```console
+$ hk check --all --sarif hk.sarif
+Error: --sarif report not written to hk.sarif: it would be missing findings: step "audit" failed without printing a SARIF log
+```
+
+A `check` that exits non-zero and prints its document has reported findings (for SARIF, a log in which every run has a `results` array; a run without one carries no results), and one that exits 0 with no output has none; both are written to the report as before. hk makes this check only for the `check` command of a `sarif` or `eslint-json` step. For the other formats, which are read line by line, a failure with nothing parsed may be a finding hk did not recognize.
+
 ### Customize a builtin
 
 ```pkl
