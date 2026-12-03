@@ -75,6 +75,7 @@ workflows:
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
         - 'jdx/packslip@9d5b1c469ba90d26b6dbd0a0162e84a95da524d5'
+        - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
         - 'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6'
     '.github/workflows/warm-cache-benchmark.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -172,6 +173,11 @@ dependencies:
         commit: 'sha1-1124a6f3ce44e5cf84cc22111530961f4d2a15f9'
         owner_id: 90391633
         repo_id: 661707400
+    'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9':
+        ref: 'v1.0.6'
+        commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
+        owner_id: 5430905
+        repo_id: 1008931044
     'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0':
         ref: 'v2.9.3'
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
