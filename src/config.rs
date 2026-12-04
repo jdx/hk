@@ -1393,11 +1393,17 @@ fn handle_pklr_deserialize_error(error: &str, path: &Path) -> eyre::Report {
     failed_pkl_config_error(path, error)
 }
 
+/// Looks for the `amends` keyword among the tokens, so a commented-out
+/// declaration does not count and any layout of a real one does.
 fn pkl_file_has_amends(path: &Path) -> bool {
-    xx::file::read_to_string(path).ok().is_some_and(|raw| {
-        raw.lines()
-            .any(|line| line.trim_start().starts_with("amends "))
-    })
+    xx::file::read_to_string(path)
+        .ok()
+        .and_then(|source| pklr::lexer::lex(&source).ok())
+        .is_some_and(|tokens| {
+            tokens
+                .iter()
+                .any(|token| matches!(token.kind, pklr::lexer::TokenKind::KwAmends))
+        })
 }
 
 fn missing_amends_error(path: &Path) -> eyre::Report {
@@ -2005,9 +2011,19 @@ mod tests {
             assert!(message.starts_with("Failed to evaluate"), "{message}");
         }
 
-        std::fs::write(&path, "amends \"hk:/Config.pkl\"\n").unwrap();
+        for source in [
+            "amends \"hk:/Config.pkl\"\n",
+            "amends\n\t\"hk:/Config.pkl\"\n",
+            "module hk amends \"hk:/Config.pkl\"\n",
+        ] {
+            std::fs::write(&path, source).unwrap();
+            let message = report("Eval error: Cannot find type `Hook`.");
+            assert!(message.starts_with("Failed to evaluate"), "{message}");
+        }
+
+        std::fs::write(&path, "/*\namends \"hk:/Config.pkl\"\n*/\n").unwrap();
         let message = report("Eval error: Cannot find type `Hook`.");
-        assert!(message.starts_with("Failed to evaluate"), "{message}");
+        assert!(message.starts_with("Missing"), "{message}");
     }
 
     #[test]
