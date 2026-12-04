@@ -23,6 +23,10 @@ env:
   CARGO_NET_RETRY: 10
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # The jobs for one OS share a cache volume. mbx's default store budget on a
+  # 50 GB volume is 5 GiB, which those jobs' stores can exceed between them,
+  # and its cleanup would then evict objects the next run needs.
+  MBX_GC_MAX_SIZE: 20GiB
 
 jobs:
   apple-pkl:
@@ -73,9 +77,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-build-macos
+            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
           - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-build
+            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -294,9 +298,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-ci-other-macos
+            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
           - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-ci-other
+            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -337,7 +341,7 @@ jobs:
           JACTIONLINT_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-msrv' }}
+    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
