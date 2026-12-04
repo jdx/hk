@@ -1,5 +1,56 @@
 # Changelog
 
+## [2.16.0](https://github.com/jdx/hk/compare/v2.15.0..v2.16.0) - 2026-12-04
+
+### 🚀 Features
+
+- **(builtins)** add cargo_test to run Rust tests by [@jdx](https://github.com/jdx) in [#1994](https://github.com/jdx/hk/pull/1994)
+- **(builtins)** add bun_check and bun_test by [@jdx](https://github.com/jdx) in [#1995](https://github.com/jdx/hk/pull/1995)
+- **(builtins)** add pyrefly and zuban Python type checkers by [@jdx](https://github.com/jdx) in [#2002](https://github.com/jdx/hk/pull/2002)
+- **(builtins)** report osv_scanner findings as diagnostics by [@jdx](https://github.com/jdx) in [#2003](https://github.com/jdx/hk/pull/2003)
+- **(builtins)** add xcodebuild builtin formatted by xcbeautify by [@jdx](https://github.com/jdx) in [#2009](https://github.com/jdx/hk/pull/2009)
+
+### 🐛 Bug Fixes
+
+- **(builtins)** create temp files under TMPDIR on macOS by [@jdx](https://github.com/jdx) in [#1984](https://github.com/jdx/hk/pull/1984)
+- **(builtins)** don't treat Rust inner attributes as shebangs by [@jdx](https://github.com/jdx) in [#1992](https://github.com/jdx/hk/pull/1992)
+- **(builtins)** let the pkl builtin check configs that use hk: imports by [@jdx](https://github.com/jdx) in [#2004](https://github.com/jdx/hk/pull/2004)
+- **(check)** refuse to write a --sarif report missing a failed step's findings by [@jdx](https://github.com/jdx) in [#2006](https://github.com/jdx/hk/pull/2006)
+- **(config)** show the missing amends hint when pklr reports an unknown hk type by [@jdx](https://github.com/jdx) in [#2013](https://github.com/jdx/hk/pull/2013)
+- **(hook)** run in repositories that use the SHA-256 object format by [@jdx](https://github.com/jdx) in [#1986](https://github.com/jdx/hk/pull/1986)
+- **(step)** keep hidden steps silent in CI and piped output by [@jdx](https://github.com/jdx) in [#1988](https://github.com/jdx/hk/pull/1988)
+- **(step)** wait for cancelled steps before exiting after a fail-fast abort by [@jdx](https://github.com/jdx) in [#1987](https://github.com/jdx/hk/pull/1987)
+
+### 🧪 Testing
+
+- **(step)** make drain_jobs tests independent of scheduling and sleep timing by [@jdx](https://github.com/jdx) in [#1990](https://github.com/jdx/hk/pull/1990)
+
+### 🛡️ Security
+
+- **(check)** keep rule titles and security severity in the --sarif report by [@jdx](https://github.com/jdx) in [#2005](https://github.com/jdx/hk/pull/2005)
+- **(config)** add HK_QUIET and hk.quiet to quiet git hooks by [@jdx](https://github.com/jdx) in [#1985](https://github.com/jdx/hk/pull/1985)
+
+### 🔍 Other Changes
+
+- **(ci)** link discussions on same-repository merges by [@jdx](https://github.com/jdx) in [#1982](https://github.com/jdx/hk/pull/1982)
+- **(release)** publish the crate with crates.io trusted publishing by [@jdx](https://github.com/jdx) in [#2000](https://github.com/jdx/hk/pull/2000)
+- run cargo-deny from mise.lock and drop the chrono-tz ignore by [@jdx](https://github.com/jdx) in [#1970](https://github.com/jdx/hk/pull/1970)
+- install new mise releases immediately so downloads retry GitHub's status 618 by [@jdx](https://github.com/jdx) in [#1983](https://github.com/jdx/hk/pull/1983)
+- keep mise's 24h release age and require 2026.12.0 with min_version by [@jdx](https://github.com/jdx) in [#1989](https://github.com/jdx/hk/pull/1989)
+- measure the merge base when the perf gate has no baseline for it by [@jdx](https://github.com/jdx) in [#1981](https://github.com/jdx/hk/pull/1981)
+- repair the eslint lock digest so benchmark-refresh can install its tools by [@jdx](https://github.com/jdx) in [#2007](https://github.com/jdx/hk/pull/2007)
+- give each mbx job its own Namespace cache tag by [@jdx](https://github.com/jdx) in [#2011](https://github.com/jdx/hk/pull/2011)
+- share one Namespace cache tag per OS between the mbx jobs by [@jdx](https://github.com/jdx) in [#2012](https://github.com/jdx/hk/pull/2012)
+
+### 📦️ Dependency Updates
+
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#1971](https://github.com/jdx/hk/pull/1971)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#1974](https://github.com/jdx/hk/pull/1974)
+- update jdx/packslip action to v1.11.5 by [@renovate[bot]](https://github.com/renovate[bot]) in [#1975](https://github.com/jdx/hk/pull/1975)
+- update jdx crates by [@renovate[bot]](https://github.com/renovate[bot]) in [#1960](https://github.com/jdx/hk/pull/1960)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#1976](https://github.com/jdx/hk/pull/1976)
+- bump mbx to 2.0.0 and the mbx action to 1.8.0 by [@jdx](https://github.com/jdx) in [#2010](https://github.com/jdx/hk/pull/2010)
+
 ## [2.15.0](https://github.com/jdx/hk/compare/v2.14.0..v2.15.0) - 2026-11-30
 
 ### 🚀 Features
