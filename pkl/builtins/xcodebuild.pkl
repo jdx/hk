@@ -1,0 +1,69 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+
+local const function quote(arg: String): String = "'" + arg.replaceAll("'", "'\\''") + "'"
+
+/// Runs `xcodebuild` and formats its output with `xcbeautify`. `scheme` is required, and the
+/// step fails when it runs without one:
+///
+/// ```pkl
+/// ["xcodebuild"] = (Builtins.xcodebuild) { scheme = "MyApp" }
+/// ```
+class XcodebuildStep extends Config.Step {
+  /// Scheme to build. Required.
+  hidden scheme: String?
+
+  /// Build action, such as `build`, `test` or `build-for-testing`.
+  hidden action: String = "build"
+
+  /// Value for `-destination`, such as `platform=iOS Simulator,name=iPhone 16`.
+  /// Unset leaves the choice to `xcodebuild`.
+  hidden destination: String?
+
+  /// More `xcodebuild` arguments, one per entry, such as `List("-workspace", "MyApp.xcworkspace")`.
+  hidden extra_args: List<String> = List()
+
+  /// Arguments for `xcbeautify`, one per entry, such as `List("--renderer", "github-actions")`.
+  hidden xcbeautify_args: List<String> = List()
+
+  glob =
+    List(
+      "**/*.{swift,h,m,mm,c,cc,cpp}",
+      "**/*.xcodeproj/**",
+      "**/*.xcworkspace/**",
+      "**/*.xcconfig",
+      "**/Package.resolved",
+    )
+  // `pipefail` keeps a failed build failing the step, and not every `sh` has it.
+  shell = "bash -o errexit -o pipefail -c"
+  check = new Config.CommandSpec {
+    command =
+      (
+        List(
+          "xcodebuild",
+          "-scheme",
+          // A missing scheme is reported when the command runs: hk evaluates this builtin before
+          // a config sets `scheme`, so an error here would also reject configs that set it.
+          if (scheme == null)
+            "\"${hk_unset:?set scheme on Builtins.xcodebuild}\""
+          else
+            quote(scheme!!),
+        )
+          + (if (destination == null) List() else List("-destination", quote(destination!!)))
+          + extra_args.map((arg) -> quote(arg))
+          + List(quote(action), "2>&1", "|", "xcbeautify")
+          + xcbeautify_args.map((arg) -> quote(arg))
+      ).join(" ")
+    // xcodebuild writes to DerivedData, and build phases may write anywhere
+    effect = "write"
+  }
+}
+
+@Builtins.meta {
+  category = "Other Languages"
+  description = "Build or test with xcodebuild, formatted by xcbeautify (requires `scheme`)"
+  mise_tools = List("xcbeautify")
+}
+// Keep the exported type exactly Config.Step: pklr rejects a concrete subclass
+// instance when it is inserted into Mapping<String, Config.Step>.
+xcodebuild = (new XcodebuildStep {}) as Config.Step

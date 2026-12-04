@@ -56,6 +56,30 @@ Use dependencies for ordering and profiles for optional checks:
 
 Run the type checker with `hk check --profile types`. See [configuration](/configuration) for groups, workspaces, and command templates.
 
+## Builtins that need options
+
+`Builtins.xcodebuild` runs `xcodebuild` and formats its output with [`xcbeautify`](https://github.com/cpisciotta/xcbeautify). Set the scheme to build; without it the step fails when it runs:
+
+```pkl
+["xcodebuild"] = (Builtins.xcodebuild) {
+  scheme = "MyApp"
+}
+```
+
+It runs `xcodebuild -scheme MyApp build` when a source or Xcode project file is selected. These options are also available:
+
+```pkl
+["xcodebuild"] = (Builtins.xcodebuild) {
+  scheme = "MyApp"
+  action = "test"
+  destination = "platform=iOS Simulator,name=iPhone 16"
+  extra_args = List("-workspace", "MyApp.xcworkspace")
+  xcbeautify_args = List("--renderer", "github-actions")
+}
+```
+
+`xcodebuild` comes with Xcode, so the step needs macOS.
+
 ## Utilities included with hk
 
 Steps such as `Builtins.trailing_whitespace`, `Builtins.newlines`, and `Builtins.check_merge_conflict` invoke [`hk util`](/cli/util) commands. These need no separate linter executable.

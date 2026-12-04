@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 description: Meet the standing crew who come with the ship. Browse reusable linter and formatter definitions, refit them to yer needs, and learn which tools ye must bring aboard yerself.
-sourceHash: 52c450195590
+sourceHash: 13f3da078ab1
 ---
 
 # The standing crew: built-in linters
@@ -56,6 +56,30 @@ Use dependencies to set the order the hands work in, and profiles (the ship's wa
 ```
 
 Run the type checker by calling its watch: `hk check --profile types`. See the [configuration charts](/configuration) for groups, workspaces, and command templates.
+
+## Builtins that need their orders {#builtins-that-need-options}
+
+`Builtins.xcodebuild` runs `xcodebuild` and dresses its output with [`xcbeautify`](https://github.com/cpisciotta/xcbeautify). Name the scheme to build; without it the hand fails when it runs:
+
+```pkl
+["xcodebuild"] = (Builtins.xcodebuild) {
+  scheme = "MyApp"
+}
+```
+
+It runs `xcodebuild -scheme MyApp build` when a source or Xcode project file is selected. These options be on hand too:
+
+```pkl
+["xcodebuild"] = (Builtins.xcodebuild) {
+  scheme = "MyApp"
+  action = "test"
+  destination = "platform=iOS Simulator,name=iPhone 16"
+  extra_args = List("-workspace", "MyApp.xcworkspace")
+  xcbeautify_args = List("--renderer", "github-actions")
+}
+```
+
+`xcodebuild` ships with Xcode, so this hand needs macOS aboard.
 
 ## Utilities hk carries aboard {#utilities-included-with-hk}
 
