@@ -8,6 +8,7 @@ setup() {
     mkdir -p "$TEST_TEMP_DIR/xcbin"
     cat <<'SH' >"$TEST_TEMP_DIR/xcbin/xcodebuild"
 #!/bin/sh
+printf '%s\n' "$@" >"$XCODEBUILD_ARGS"
 printf 'arg: %s\n' "$@"
 exit "${FAKE_XCODEBUILD_CODE:-0}"
 SH
@@ -17,6 +18,7 @@ sed 's/^/beautified /'
 SH
     chmod +x "$TEST_TEMP_DIR/xcbin/xcodebuild" "$TEST_TEMP_DIR/xcbin/xcbeautify"
     export PATH="$TEST_TEMP_DIR/xcbin:$PATH"
+    export XCODEBUILD_ARGS="$TEST_TEMP_DIR/xcodebuild-args"
     touch App.swift
 }
 
@@ -45,10 +47,16 @@ PKL
 
     run hk check --all -v
     assert_success
-    assert_output --partial "beautified arg: Bob's App"
-    assert_output --partial "beautified arg: platform=iOS Simulator,name=iPhone 16"
-    assert_output --partial "beautified arg: My App.xcworkspace"
-    assert_output --partial "beautified arg: test"
+    assert_output --partial "beautified arg: -scheme"
+
+    run cat "$XCODEBUILD_ARGS"
+    assert_output "-scheme
+Bob's App
+-destination
+platform=iOS Simulator,name=iPhone 16
+-workspace
+My App.xcworkspace
+test"
 }
 
 @test "xcodebuild builtin fails when xcodebuild fails" {
