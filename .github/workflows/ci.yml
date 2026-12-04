@@ -104,7 +104,7 @@ jobs:
           min_version: 2026.12.0
           cache: false
           cache_save: false
-      - uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
+      - uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
         with:
           backend: github
           cache-generation: ci-v2
