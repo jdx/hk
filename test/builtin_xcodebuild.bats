@@ -24,28 +24,24 @@ teardown() {
     _common_teardown
 }
 
-_write_config() {
+@test "xcodebuild builtin passes its options to xcodebuild" {
     cat <<PKL >hk.pkl
 amends "$PKL_PATH/Config.pkl"
 import "$PKL_PATH/Builtins.pkl" as Builtins
 hooks {
   ["check"] {
     steps {
-      ["xcodebuild"] = $1
+      ["xcodebuild"] = (Builtins.xcodebuild) {
+        scheme = "Bob's App"
+        action = "test"
+        destination = "platform=iOS Simulator,name=iPhone 16"
+        extra_args = List("-workspace", "My App.xcworkspace")
+      }
     }
   }
 }
 PKL
     git add hk.pkl App.swift
-}
-
-@test "xcodebuild builtin passes its options to xcodebuild" {
-    _write_config '(Builtins.xcodebuild) {
-        scheme = "Bob'\''s App"
-        action = "test"
-        destination = "platform=iOS Simulator,name=iPhone 16"
-        extra_args = List("-workspace", "My App.xcworkspace")
-      }'
 
     run hk check --all -v
     assert_success
@@ -56,14 +52,36 @@ PKL
 }
 
 @test "xcodebuild builtin fails when xcodebuild fails" {
-    _write_config '(Builtins.xcodebuild) { scheme = "MyApp" }'
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["xcodebuild"] = (Builtins.xcodebuild) { scheme = "MyApp" }
+    }
+  }
+}
+PKL
+    git add hk.pkl App.swift
 
     FAKE_XCODEBUILD_CODE=65 run hk check --all
     assert_failure 65
 }
 
 @test "xcodebuild builtin requires a scheme" {
-    _write_config 'Builtins.xcodebuild'
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["xcodebuild"] = Builtins.xcodebuild
+    }
+  }
+}
+PKL
+    git add hk.pkl App.swift
 
     run hk check --all
     assert_failure
