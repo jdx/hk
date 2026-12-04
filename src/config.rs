@@ -1362,7 +1362,28 @@ fn handle_pklr_eval_error(error: &str, path: &Path) -> eyre::Report {
     {
         return invalid_module_uri_error(path);
     }
+    // Without `amends` nothing declares hk's types, so evaluation fails on the
+    // first one the config names.
+    if !pkl_file_has_amends(path) && cannot_find_hk_type(error) {
+        return missing_amends_error(path);
+    }
     failed_pkl_config_error(path, error)
+}
+
+/// True when `error` reports an unqualified type that `Config.pkl` declares as
+/// unknown.
+fn cannot_find_hk_type(error: &str) -> bool {
+    const CONFIG_PKL: &str = include_str!("../pkl/Config.pkl");
+    CONFIG_PKL
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("open ").unwrap_or(line);
+            line.strip_prefix("class ")
+                .or_else(|| line.strip_prefix("typealias "))?
+                .split_whitespace()
+                .next()
+        })
+        .any(|name| error.contains(&format!("Cannot find type `{name}`.")))
 }
 
 fn handle_pklr_deserialize_error(error: &str, path: &Path) -> eyre::Report {
@@ -1372,11 +1393,17 @@ fn handle_pklr_deserialize_error(error: &str, path: &Path) -> eyre::Report {
     failed_pkl_config_error(path, error)
 }
 
+/// Looks for the `amends` keyword among the tokens, so a commented-out
+/// declaration does not count and any layout of a real one does.
 fn pkl_file_has_amends(path: &Path) -> bool {
-    xx::file::read_to_string(path).ok().is_some_and(|raw| {
-        raw.lines()
-            .any(|line| line.trim_start().starts_with("amends "))
-    })
+    xx::file::read_to_string(path)
+        .ok()
+        .and_then(|source| pklr::lexer::lex(&source).ok())
+        .is_some_and(|tokens| {
+            tokens
+                .iter()
+                .any(|token| matches!(token.kind, pklr::lexer::TokenKind::KwAmends))
+        })
 }
 
 fn missing_amends_error(path: &Path) -> eyre::Report {
@@ -1960,6 +1987,44 @@ mod tests {
     use crate::hook::{Hook, StepOrGroup};
     use crate::step::Step;
     use crate::step_group::StepGroup;
+
+    #[test]
+    fn eval_error_for_an_unknown_hk_type_hints_at_missing_amends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hk.pkl");
+        let report = |error: &str| handle_pklr_eval_error(error, &path).to_string();
+
+        std::fs::write(&path, "hooks {}\n").unwrap();
+        // A class, an open class and a typealias of Config.pkl.
+        for name in ["Hook", "Step", "StashMethod"] {
+            let message = report(&format!("Eval error: Cannot find type `{name}`."));
+            assert!(
+                message.starts_with("Missing 'amends' declaration"),
+                "{message}"
+            );
+        }
+        for error in [
+            "Eval error: Cannot find type `Hok`.",
+            "Eval error: Cannot find type `Hook` in module `C`.",
+        ] {
+            let message = report(error);
+            assert!(message.starts_with("Failed to evaluate"), "{message}");
+        }
+
+        for source in [
+            "amends \"hk:/Config.pkl\"\n",
+            "amends\n\t\"hk:/Config.pkl\"\n",
+            "module hk amends \"hk:/Config.pkl\"\n",
+        ] {
+            std::fs::write(&path, source).unwrap();
+            let message = report("Eval error: Cannot find type `Hook`.");
+            assert!(message.starts_with("Failed to evaluate"), "{message}");
+        }
+
+        std::fs::write(&path, "/*\namends \"hk:/Config.pkl\"\n*/\n").unwrap();
+        let message = report("Eval error: Cannot find type `Hook`.");
+        assert!(message.starts_with("Missing"), "{message}");
+    }
 
     #[test]
     fn redact_url_credentials_hides_userinfo_only() {
