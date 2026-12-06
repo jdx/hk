@@ -341,7 +341,11 @@ jobs:
           JACTIONLINT_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux' }}
+    # Its own cache tag: msrv builds with another Rust version, so its store
+    # shares nothing with build and ci-other. Jobs on one tag each save their
+    # own copy of the volume and Namespace does not merge them, so on a shared
+    # tag msrv is handed the other jobs' copy and they are handed its copy.
+    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux-msrv' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
