@@ -162,7 +162,7 @@ jobs:
         shell: pwsh
         run: '[System.Diagnostics.Stopwatch]::GetTimestamp() | Set-Content "$env:RUNNER_TEMP/cache-benchmark-start"'
       # Restore-only: the cache benchmark's main-branch pushes seed this entry.
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           version: ${{ inputs.mbx_ref == '' && '1.30.0' || '' }}
           cache-generation: ci-v2

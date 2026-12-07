@@ -95,7 +95,7 @@ jobs:
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           backend: ${{ inputs.trusted && 'local' || 'github' }}
           cache-generation: ci-v2
@@ -117,7 +117,7 @@ jobs:
         with:
           min_version: 2026.12.0
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           cache-generation: ci-v2
       - name: Build
@@ -320,7 +320,7 @@ jobs:
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           backend: ${{ inputs.trusted && 'local' || 'github' }}
           cache-generation: ci-v2
@@ -364,7 +364,7 @@ jobs:
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           backend: ${{ inputs.trusted && 'local' || 'github' }}
           cache-generation: ci-v2
@@ -383,7 +383,7 @@ jobs:
         with:
           min_version: 2026.12.0
           cache_save: false
-      - uses: jdx/mr-boxington-action@87c1aaa3751b4ee46f509e9052477c38a6a51002 # v1.8.0
+      - uses: jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d # feat/empty-volume-fallback
         with:
           cache-generation: ci-v2
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
