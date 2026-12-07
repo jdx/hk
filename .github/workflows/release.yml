@@ -602,7 +602,7 @@ jobs:
       pull-requests: read
       issues: write
       discussions: write
-    uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@3ef9553bb2838b0346ff91173fd80bd115449c59 # v1.3.0
+    uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@5b19a61a1d7ef89cd1f66e08d3578fd78827e463 # v1.3.1
     with:
       tag: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
       marker_prefix: hk-fixed-in

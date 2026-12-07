@@ -62,7 +62,7 @@ jobs:
           min_version: 2026.12.0
           cache_save: false
       - name: Install JavaScript dependencies
-        uses: jdx/workflows/retry@3ef9553bb2838b0346ff91173fd80bd115449c59 # v1.3.0
+        uses: jdx/workflows/retry@5b19a61a1d7ef89cd1f66e08d3578fd78827e463 # v1.3.1
         with:
           timeout_minutes: 5
           max_attempts: 3
@@ -197,7 +197,7 @@ jobs:
           path: ~/.local/share/mise/installs
           key: ${{ steps.bats-mise-tools.outputs.cache-primary-key }}
       - name: mise run test:bats:libgit2
-        uses: jdx/workflows/retry@3ef9553bb2838b0346ff91173fd80bd115449c59 # v1.3.0
+        uses: jdx/workflows/retry@5b19a61a1d7ef89cd1f66e08d3578fd78827e463 # v1.3.1
         with:
           # Hosted macOS needs headroom for slow builtin tests. The job limit
           # allows setup and two full attempts at the selected timeout.
@@ -208,7 +208,7 @@ jobs:
       # failure still reports the other configuration before the job fails.
       - name: mise run test:bats:nogit
         if: always()
-        uses: jdx/workflows/retry@3ef9553bb2838b0346ff91173fd80bd115449c59 # v1.3.0
+        uses: jdx/workflows/retry@5b19a61a1d7ef89cd1f66e08d3578fd78827e463 # v1.3.1
         with:
           timeout_minutes: 10
           max_attempts: 2
@@ -266,7 +266,7 @@ jobs:
           mise run pkl:gen
           mise run test:bats:setup
       - name: mise run test:bats:nolibgit2
-        uses: jdx/workflows/retry@3ef9553bb2838b0346ff91173fd80bd115449c59 # v1.3.0
+        uses: jdx/workflows/retry@5b19a61a1d7ef89cd1f66e08d3578fd78827e463 # v1.3.1
         with:
           # Hosted macOS needs headroom for slow builtin tests. The job limit
           # allows setup and two full attempts at the selected timeout.
