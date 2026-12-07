@@ -307,18 +307,24 @@ working directory rather than failing in some murky way; for now, use a literal
 
 When hk sails from a git hook, the hands inherit the environment git gives the hook, `GIT_DIR` among it. A hand with `dir` also gets `GIT_WORK_TREE` set to the root of the ship, so git commands run from that directory still find the work tree. hk sets it only when the root of the ship holds a `.git` entry and `GIT_WORK_TREE` is not already set; otherwise hk does not set it, and an existing value is kept.
 
-Mind this, matey: `GIT_DIR` points at the ship being committed or pushed, so a `git init` in a hand, such as `git -C "$tmp" init` in a test that builds a scratch repository, re-initializes that very ship instead of launching a new one. In a linked worktree that config is shared with the main checkout and every other worktree, so the damage reaches them all. Plain git hooks behave the same way. Clear the repository-local variables before running git on another ship:
+Mind this, matey: `GIT_DIR` points at the ship being committed or pushed, so a `git init` in a hand, such as `git -C "$tmp" init` in a test that builds a scratch repository, re-initializes that very ship instead of launching a new one. In a linked worktree that config is shared with the main checkout and every other worktree, so the damage reaches them all. Plain git hooks behave the same way. Set `clean_git_env = true` on a hand that runs git on another ship:
 
 ```pkl
 ["scratch-repo-test"] {
-    check = """
-    unset $(git rev-parse --local-env-vars)
-    tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
-    git -C "$tmp" init -q
-    """
+    clean_git_env = true
+    check = "pytest tests/"
 }
 ```
+
+That hand's commands then start without the variables listed by `git rev-parse --local-env-vars`, plus `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`. Everything the command launches inherits that environment. Variables set in the hand's `env` are still passed, and a hand with `dir` gets no `GIT_WORK_TREE`.
+
+Git in a clean hand finds the ship from the working directory, with her usual index. Mind what follows, matey:
+
+- `git commit -a` and `git commit <path>` give hooks a temporary index through `GIT_INDEX_FILE`. A clean hand does not see it, so leave the option off for hands that inspect the cargo bound for this voyage.
+- A ship that can only be found through `GIT_DIR`, such as a bare dotfiles repository, is not found.
+- Settings passed with `git -c` do not reach the hand.
+
+To clear the variables for only part of a command, run `unset $(git rev-parse --local-env-vars)` in it instead.
 
 ### Focus the lookouts on failing files {#focus-checks-on-failing-files}
 

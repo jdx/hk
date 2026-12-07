@@ -28,6 +28,7 @@ pub struct Inputs<'a> {
     pub command: &'a str,
     pub dir: &'a Path,
     pub env: &'a [(String, String)],
+    pub clean_git_env: bool,
     pub shell: Option<String>,
     pub stdin: Option<&'a str>,
     /// Files the check reads when the step lists no `cache_inputs`.
@@ -97,6 +98,7 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     for (k, v) in inputs.env {
         add(&mut buf, &format!("env:{k}"), v.as_bytes());
     }
+    add(&mut buf, "clean_git_env", &[u8::from(inputs.clean_git_env)]);
     add(
         &mut buf,
         "shell",
@@ -201,6 +203,7 @@ mod tests {
             command,
             dir: Path::new("/repo"),
             env: &[],
+            clean_git_env: false,
             shell: None,
             stdin: None,
             files,

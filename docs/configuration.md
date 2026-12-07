@@ -304,18 +304,24 @@ now.
 
 When hk runs from a git hook, steps inherit the environment git gives the hook, including `GIT_DIR`. A step with `dir` also gets `GIT_WORK_TREE` set to the repository root, so git commands run from the subdirectory still find the work tree. hk sets it only when the root contains a `.git` entry and `GIT_WORK_TREE` is not already set; otherwise hk does not set it, and an existing value is kept.
 
-Because `GIT_DIR` points at the repository being committed or pushed, a `git init` in a step, such as `git -C "$tmp" init` in a test that builds a scratch repository, re-initializes that repository instead of creating a new one. In a linked worktree, that config is shared with the main checkout and every other worktree, so the damage reaches all of them. Plain git hooks behave the same way. Clear the repository-local variables before running git on another repository:
+Because `GIT_DIR` points at the repository being committed or pushed, a `git init` in a step, such as `git -C "$tmp" init` in a test that builds a scratch repository, re-initializes that repository instead of creating a new one. In a linked worktree, that config is shared with the main checkout and every other worktree, so the damage reaches all of them. Plain git hooks behave the same way. Set `clean_git_env = true` on a step that runs git on another repository:
 
 ```pkl
 ["scratch-repo-test"] {
-    check = """
-    unset $(git rev-parse --local-env-vars)
-    tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
-    git -C "$tmp" init -q
-    """
+    clean_git_env = true
+    check = "pytest tests/"
 }
 ```
+
+The step's commands then start without the variables listed by `git rev-parse --local-env-vars`, plus `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`. Everything the command runs inherits that environment. Variables set in the step's `env` are still passed, and a step with `dir` does not get `GIT_WORK_TREE`.
+
+Git in a clean step finds the repository from the working directory, with its usual index. This has consequences:
+
+- `git commit -a` and `git commit <path>` give hooks a temporary index through `GIT_INDEX_FILE`. A clean step does not see it, so leave the option off for steps that inspect what is being committed.
+- A repository that can only be found through `GIT_DIR`, such as a bare dotfiles repository, is not found.
+- Settings passed with `git -c` do not reach the step.
+
+To clear the variables for only part of a command, run `unset $(git rev-parse --local-env-vars)` in it instead.
 
 ### Focus checks on failing files
 

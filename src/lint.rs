@@ -98,6 +98,7 @@ const STEP_KEYS: &[&str] = &[
     "batch_min_files",
     "stomp",
     "env",
+    "clean_git_env",
     "stage",
     "exclude",
     "exclusive",
