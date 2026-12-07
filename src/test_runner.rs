@@ -84,6 +84,9 @@ async fn execute_cmd_combined(
             runner.arg(cmd_str)
         }
     };
+    if step.clean_git_env {
+        runner = crate::step::without_local_git_env(runner);
+    }
     if let Some(stdin) = stdin {
         let rendered_stdin = tera::render(stdin, tctx)?;
         runner = runner.stdin_string(rendered_stdin);

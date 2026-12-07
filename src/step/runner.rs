@@ -451,6 +451,7 @@ impl Step {
                 command: &run,
                 dir: &command_dir,
                 env: &rendered_env,
+                clean_git_env: self.clean_git_env,
                 shell: self.shell.as_ref().map(|s| s.to_string()),
                 stdin: stdin.as_deref(),
                 files: &job.files,
@@ -514,6 +515,10 @@ impl Step {
                 }
             }
         };
+        // Before any `cmd.env` below: this discards variables already set.
+        if self.clean_git_env {
+            cmd = super::git_env::without_local_git_env(cmd);
+        }
         cmd = cmd
             .with_pr(job.progress.as_ref().unwrap().clone())
             .with_cancel_token(ctx.hook_ctx.failed.clone())
@@ -538,7 +543,10 @@ impl Step {
         // shared by workers. Unscoped steps keep the environment git gave the
         // hook: with GIT_WORK_TREE set, a `git init` elsewhere in a step would
         // re-initialize the repository at GIT_DIR and write core.worktree.
-        if rendered_dir.is_some()
+        // A clean step finds the repository from its own directory, and git
+        // rejects `init` with a GIT_WORK_TREE and no GIT_DIR.
+        if !self.clean_git_env
+            && rendered_dir.is_some()
             && std::env::var_os("GIT_DIR").is_some()
             && std::env::var_os("GIT_WORK_TREE").is_none()
         {

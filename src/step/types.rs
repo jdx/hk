@@ -180,6 +180,10 @@ pub struct Step {
     /// Content to pipe to the command's stdin
     pub stdin: Option<String>,
 
+    /// Whether to remove git's repository-local variables from the environment
+    #[serde(default)]
+    pub clean_git_env: bool,
+
     /// Environment variables that must be set for this step to run
     #[serde(default)]
     pub required: Vec<String>,

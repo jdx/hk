@@ -1035,6 +1035,26 @@ open class Step {
   /// ```
   interactive: Boolean = false
 
+  /// Default: `false`
+  ///
+  /// If true, the step's commands start without git's repository-local
+  /// variables: those listed by `git rev-parse --local-env-vars`, such as
+  /// `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, plus
+  /// `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*`.
+  /// Use it for a command that runs git on another repository, such as a test
+  /// suite that creates scratch repositories.
+  /// Variables set in `env` are still passed.
+  ///
+  /// ```pkl
+  /// local linters = new Mapping {
+  ///     ["scratch-repo-test"] {
+  ///         clean_git_env = true
+  ///         check = "pytest tests/"
+  ///     }
+  /// }
+  /// ```
+  clean_git_env: Boolean = false
+
   /// If set, sends the template-expanded string to the command's stdin (mutually exclusive with `interactive`).
   /// Supports variable `file_list` (`list[str]`) and Tera builtins: https://keats.github.io/tera/docs/#built-ins.
   ///

@@ -154,6 +154,78 @@ EOF
     assert_failure
 }
 
+@test "clean_git_env keeps git init and git config in a step out of the shared config" {
+    cd "$WORKTREE_DIR"
+    mkdir -p sub
+    echo "tracked" > sub/tracked.txt
+
+    # Builds a scratch repository the way a test fixture would.
+    cat <<'EOF' > "$TEST_TEMP_DIR/scratch.sh"
+set -e
+test -z "$GIT_DIR$GIT_WORK_TREE$GIT_INDEX_FILE$GIT_CONFIG_COUNT$GIT_CONFIG_KEY_0"
+test "$KEPT" = yes
+mkdir -p "$1"
+cd "$1"
+git init -q
+git config user.name fixture
+EOF
+
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["pre-commit"] {
+        steps {
+            ["root"] {
+                clean_git_env = true
+                env { ["KEPT"] = "yes" }
+                check = "sh '$TEST_TEMP_DIR/scratch.sh' '$TEST_TEMP_DIR/scratch-root'"
+            }
+            ["scoped"] {
+                clean_git_env = true
+                dir = "sub"
+                env { ["KEPT"] = "yes" }
+                check = "sh '$TEST_TEMP_DIR/scratch.sh' '$TEST_TEMP_DIR/scratch-scoped'"
+            }
+        }
+    }
+}
+EOF
+    git add hk.pkl sub
+    git commit -m "add hk config"
+    hk install
+
+    echo "modified" > sub/tracked.txt
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.abbrev GIT_CONFIG_VALUE_0=12 \
+        run git commit -am "trigger hook"
+    assert_success
+
+    assert_dir_exists "$TEST_TEMP_DIR/scratch-root/.git"
+    assert_dir_exists "$TEST_TEMP_DIR/scratch-scoped/.git"
+    run git -C "$TEST_TEMP_DIR/src/proj" config user.name
+    refute_output "fixture"
+    run git -C "$TEST_TEMP_DIR/src/proj" config --bool core.bare
+    assert_output "false"
+}
+
+@test "hk test honors clean_git_env" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["clean"] {
+                clean_git_env = true
+                check = "test -z \"\$GIT_DIR\""
+                tests { ["no GIT_DIR"] { run = "check" } }
+            }
+        }
+    }
+}
+EOF
+    GIT_DIR="$PWD/.git" run hk test --step clean
+    assert_success
+}
+
 @test "hk run pre-commit works in a git worktree" {
     cd "$WORKTREE_DIR"
 
