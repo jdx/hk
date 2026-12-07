@@ -1342,36 +1342,38 @@ impl Git {
         let patch_path = patches_dir.join(&patch_filename);
 
         // Generate patch using git stash show
-        let cmd = if let Some((index_tree, worktree_tree)) = trees {
-            git_cmd_silent([
+        let args: Vec<OsString> = if let Some((index_tree, worktree_tree)) = trees {
+            [
                 "diff",
                 "--binary",
                 "--no-ext-diff",
                 "--no-color",
                 index_tree,
                 worktree_tree,
-            ])
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect()
         } else {
-            let mut cmd = git_cmd_silent(["stash", "show", "-p"]);
+            let mut args: Vec<OsString> = vec!["stash".into(), "show".into(), "-p".into()];
             if *env::HK_STASH_UNTRACKED {
-                cmd = cmd.arg("--include-untracked");
+                args.push("--include-untracked".into());
             }
-            cmd.arg(stash_ref)
+            args.push(stash_ref.into());
+            args
         };
 
-        // Read patch content from git
-        let mut patch_content = match cmd.read() {
-            Ok(content) => content,
+        // Read the patch as bytes: a file git diffs as text can hold bytes
+        // that are not valid UTF-8, and a line reader stops at the first such
+        // line, leaving git blocked on a full pipe. Capture stderr to keep it
+        // quiet.
+        let patch_content = match git_expr(args).stdout_capture().stderr_capture().run() {
+            Ok(output) => output.stdout,
             Err(e) => {
                 warn!("Failed to generate stash patch: {}", e);
                 return;
             }
         };
-        // read() strips the trailing newline, but git apply rejects a patch
-        // without one as corrupt, so restore it
-        if !patch_content.is_empty() && !patch_content.ends_with('\n') {
-            patch_content.push('\n');
-        }
 
         // Write patch file
         if let Err(e) = std::fs::write(&patch_path, patch_content) {
