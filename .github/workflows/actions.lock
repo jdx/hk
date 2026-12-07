@@ -13,7 +13,7 @@ workflows:
         - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/cache-benchmark.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        - 'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/cargo-deny.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -24,13 +24,13 @@ workflows:
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
-        - 'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        - 'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597'
         - 'jdx/workflows@5b19a61a1d7ef89cd1f66e08d3578fd78827e463'
         - 'namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9'
     '.github/workflows/ci.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
-        - 'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        - 'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597'
     '.github/workflows/comment-release-fixes.yml': []
     '.github/workflows/deny-advisories.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -42,7 +42,7 @@ workflows:
         - 'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346'
         - 'actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9'
         - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
-        - 'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        - 'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597'
         - 'namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9'
     '.github/workflows/docs-showreel.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -79,7 +79,7 @@ workflows:
         - 'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6'
     '.github/workflows/warm-cache-benchmark.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        - 'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
 dependencies:
     'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8':
@@ -146,9 +146,9 @@ dependencies:
         commit: 'sha1-7e2b3c3d1450331892809a84e22e30e3f52c1e92'
         owner_id: 216188
         repo_id: 738284564
-    'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d':
+    'jdx/mr-boxington-action@558cfe5d24fcea54b9776d56f8df6cf498aca597':
         ref: 'feat/empty-volume-fallback'
-        commit: 'sha1-a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
+        commit: 'sha1-558cfe5d24fcea54b9776d56f8df6cf498aca597'
         owner_id: 216188
         repo_id: 1345301886
     'jdx/packslip@9d5b1c469ba90d26b6dbd0a0162e84a95da524d5':
