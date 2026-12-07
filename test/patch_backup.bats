@@ -367,10 +367,10 @@ PKL
     run bash -c "ls -1 $HK_STATE_DIR/patches/*.patch | wc -l | xargs"
     assert_output "1"
     patch=$(ls $HK_STATE_DIR/patches/*.patch)
-    # The whole file made it into the patch, invalid bytes included
-    run grep -c '^+some line of text$' "$patch"
+    # The whole file made it into the patch, invalid bytes included. The
+    # patch is not valid UTF-8, which BSD grep rejects unless the locale is C.
+    run env LC_ALL=C grep -c '^+some line of text$' "$patch"
     assert_output "6000"
-    # BSD grep rejects bytes that are not valid UTF-8 unless the locale is C
     run bash -c "LC_ALL=C grep -c \$'\\323\\353\\351\\341' '$patch'"
     assert_output "1"
 
