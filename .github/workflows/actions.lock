@@ -147,7 +147,7 @@ dependencies:
         owner_id: 216188
         repo_id: 738284564
     'jdx/mr-boxington-action@a766c9a7ecd297753abe1e2f56fe4e5870dec76d':
-        ref: 'v1.8.0'
+        ref: 'feat/empty-volume-fallback'
         commit: 'sha1-a766c9a7ecd297753abe1e2f56fe4e5870dec76d'
         owner_id: 216188
         repo_id: 1345301886
