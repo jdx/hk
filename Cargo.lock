@@ -944,7 +944,7 @@ dependencies = [
  "url",
  "usage-rs",
  "winapi-util",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "xx",
  "zip",
 ]
