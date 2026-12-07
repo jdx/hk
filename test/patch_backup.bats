@@ -370,7 +370,8 @@ PKL
     # The whole file made it into the patch, invalid bytes included
     run grep -c '^+some line of text$' "$patch"
     assert_output "6000"
-    run bash -c "grep -c \$'\\323\\353\\351\\341' '$patch'"
+    # BSD grep rejects bytes that are not valid UTF-8 unless the locale is C
+    run bash -c "LC_ALL=C grep -c \$'\\323\\353\\351\\341' '$patch'"
     assert_output "1"
 
     # The patch recreates the file exactly
