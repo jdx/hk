@@ -10,49 +10,9 @@ import tempfile
 
 COMMAND_FIELDS = ("check", "check_list_files", "check_diff", "fix")
 
-HEADER = """\
-// THIS FILE IS GENERATED: Run 'mise run pkl:gen' to generate.
-
-import "Config.pkl" as Config
-
-/// Indicator for detecting if a builtin is relevant to a project
-class ProjectIndicator {
-  /// Exact file path to check for existence
-  file: String?
-
-  /// Glob pattern to match any file
-  glob: String?
-
-  /// Whether the glob should match files below the project root
-  recursive: Boolean?
-
-  /// Content pattern to grep for (requires file to be set)
-  contains: String?
-
-  /// Regular expression matched against each line of the file (requires file to be set)
-  contains_regex: String?
-}
-
-/// Internal class for annotating hk builtins for documentation generation
-class meta extends Annotation {
-  /// Category for documentation grouping (e.g., "JavaScript/TypeScript", "Python", "Rust")
-  category: String?
-
-  /// Human-readable description of the step for documentation
-  description: String?
-
-  /// Project indicators for auto-detection
-  project_indicators: Listing<ProjectIndicator>?
-
-  /// mise tools that install the executables the step runs, as `mise use` arguments
-  /// (e.g. `shfmt` or `npm:eslint`). Omitted for steps that need nothing installed.
-  mise_tools: List<String>?
-
-  /// Project or documentation URL for tools mise cannot install
-  homepage: String?
-}
-
-"""
+# build/embed_pkl_package.rs writes the same module for a build that did not
+# run this script, so the two share the header and the layout below it.
+HEADER_PATH = "build/Builtins.header.pkl"
 
 
 def validate_effect_coverage():
@@ -94,7 +54,8 @@ def main():
     # glob import evaluates every module it matches, so a config using one
     # builtin used to pay for all of them.
     with open("pkl/Builtins.pkl", "w", newline="\n") as f:
-        f.write(HEADER)
+        with open(HEADER_PATH) as header:
+            f.write(header.read() + "\n")
         for filepath in sorted(glob.glob("pkl/builtins/*.pkl")):
             filename = os.path.splitext(os.path.basename(filepath))[0]
             identifier = filename.replace("-", "_")
