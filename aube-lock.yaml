@@ -51,17 +51,17 @@ importers:
         version: 2.0.4(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/core@2.4.0)(zod@4.6.7)
       preact:
         specifier: ^11.0.0
-        version: 11.2.0
+        version: 11.3.0
     devDependencies:
       '@preact/preset-vite':
         specifier: ^2.10.2
-        version: 2.10.6(@babel/core@7.29.17)(preact@11.2.0)(rollup@4.70.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+        version: 2.10.6(@babel/core@7.29.17)(preact@11.3.0)(rollup@4.70.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
       '@testing-library/jest-dom':
         specifier: 8.0.0
         version: 8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
       '@testing-library/preact':
         specifier: ^3.2.4
-        version: 3.2.6(preact@11.2.0)
+        version: 3.2.6(preact@11.3.0)
       jsdom:
         specifier: ^31.0.0
         version: 31.0.1
@@ -1766,8 +1766,8 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  jose@6.2.19:
-    resolution: {integrity: sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==}
+  jose@6.3.0:
+    resolution: {integrity: sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -2032,8 +2032,8 @@ packages:
       preact-render-to-string:
         optional: true
 
-  preact@11.2.0:
-    resolution: {integrity: sha512-/HfHI/7N84e6GrWBJ3J280z3mLaRJiDcSvj/A+y/4AbLnND/1UlGHe1sR6oYuTGwId0nP7dqDU9OnLxMPZ7xBg==}
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
       preact-render-to-string: '>=6.7.0'
     peerDependenciesMeta:
@@ -2146,26 +2146,26 @@ packages:
     resolution: {integrity: sha512-QK/H+tosbovdRvIuGqcWn8g3IxPZY7B8ZPowCAmWsV8bPvCk+bGMlZt90C4AxZjnzMO2WBRDacr1+0i1AOy/5g==}
     engines: {node: '>=16'}
 
-  tabbable@6.5.2:
-    resolution: {integrity: sha512-XgdnB1nGU6KU4VgMnZPaZCx7M1hBrLyEiZYau2G2gq9UT0d7d4FUBlNX7vvPlm/B1vk1PjrzJBx9Lbv4fsqS9g==}
+  tabbable@6.5.3:
+    resolution: {integrity: sha512-j4SIctxVKG30ZFqT+NETm1f6NS5fiE6WGCXvwvwnUTKB1GptoRzY1oHbBroG2B7aAalbCOVwXZouUXqgbwnEAQ==}
 
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
     engines: {node: '>=20.0.0'}
 
-  tinyexec@1.4.0:
-    resolution: {integrity: sha512-PV6lIcJQh57aFeJDwx16JNHmgFRh5xguzallrDW1qe8nAghYgr5MKz2K5k7wEyV/ygZhdnIAP8+HZSarHPBCsg==}
+  tinyexec@1.5.0:
+    resolution: {integrity: sha512-3ceVRkbEofk74zXCqiwhSlbxt62E8qveDnmC7Fn1d9FZ1cIgk1/fcZWzq+vBpWg+GRpQ8jbzDCFS/ZasEbkp6w==}
     engines: {node: '>=18'}
 
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  tldts-core@7.6.4:
-    resolution: {integrity: sha512-QywQ9lgQyZMuc3NVlqmuxHOhlwirSdvgD/vDLvX8dZYcYgy1cdri5rY/TXDHcF4J3VBSdJLcJNIJI6zGJ7jE+w==}
+  tldts-core@7.6.6:
+    resolution: {integrity: sha512-WcgEuYSUY9eVtmGxUBFaKiTsjagUcZnyJJQMcP8db+s4jVItviIr6xScEoXHYrncORvePkWp+1r2jINTAJ/v4g==}
 
-  tldts@7.6.4:
-    resolution: {integrity: sha512-wp+ZdvQyov404xynNcjbXoJyeGM28W/aCwMmry/rJ+Y0SsObukJYkWwuxWGbNpIjeqMaEbNUtXPNtPPfI5cTFA==}
+  tldts@7.6.6:
+    resolution: {integrity: sha512-adv1gIMp9hXM1LDU2qSVPNvU40sORbc3GFqxN8cyc/dIqEIyOyCrdUu/rTRtnajqbIJtOHcq7To5roZvMymKxw==}
     hasBin: true
 
   tough-cookie@6.1.0:
@@ -2235,8 +2235,8 @@ packages:
       rollup:
         optional: true
 
-  vite-prerender-plugin@0.5.14:
-    resolution: {integrity: sha512-X2w9AS1OhwEUec9HSryGAmEnEQJGhW6eFoiCVJv8BfOTVpM8SOjk75cEw/IC28APDHZudeIRbP8Sp7wfABq+Aw==}
+  vite-prerender-plugin@0.5.15:
+    resolution: {integrity: sha512-PpYg+jr4MRFD3SEcY5ei7HFPsLscwoEuR10kg8VBuJzUlVidPY53GINlc5erPukI7+cE4QL6RcT6Z9kSGS8t3w==}
     peerDependencies:
       vite: 5.x || 6.x || 7.x || 8.x
 
@@ -2948,7 +2948,7 @@ snapshots:
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
-      jose: 6.2.19
+      jose: 6.3.0
       pkce-challenge: 5.0.2
       zod: 4.6.7
 
@@ -2965,19 +2965,19 @@ snapshots:
 
   '@oxc-project/types@0.160.0': {}
 
-  '@preact/preset-vite@2.10.6(@babel/core@7.29.17)(preact@11.2.0)(rollup@4.70.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
+  '@preact/preset-vite@2.10.6(@babel/core@7.29.17)(preact@11.3.0)(rollup@4.70.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
     dependencies:
       '@babel/core': 7.29.17
       '@babel/plugin-transform-react-jsx': 7.29.17(@babel/core@7.29.17)
       '@babel/plugin-transform-react-jsx-development': 7.29.17(@babel/core@7.29.17)
-      '@prefresh/vite': 2.4.12(preact@11.2.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      '@prefresh/vite': 2.4.12(preact@11.3.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
       '@rollup/pluginutils': 5.6.0(rollup@4.70.0)
       babel-plugin-transform-hook-names: 1.0.2(@babel/core@7.29.17)
       debug: 4.4.3
       magic-string: 0.30.21
       picocolors: 1.1.1
       vite: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)
-      vite-prerender-plugin: 0.5.14(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      vite-prerender-plugin: 0.5.15(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
       zimmerframe: 1.1.5
     transitivePeerDependencies:
       - preact
@@ -2988,20 +2988,20 @@ snapshots:
     dependencies:
       '@babel/core': 7.29.17
 
-  '@prefresh/core@1.5.11(preact@11.2.0)':
+  '@prefresh/core@1.5.11(preact@11.3.0)':
     dependencies:
-      preact: 11.2.0
+      preact: 11.3.0
 
   '@prefresh/utils@1.2.1': {}
 
-  '@prefresh/vite@2.4.12(preact@11.2.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
+  '@prefresh/vite@2.4.12(preact@11.3.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
     dependencies:
       '@babel/core': 7.29.17
       '@prefresh/babel-plugin': 0.5.4(@babel/core@7.29.17)
-      '@prefresh/core': 1.5.11(preact@11.2.0)
+      '@prefresh/core': 1.5.11(preact@11.3.0)
       '@prefresh/utils': 1.2.1
       '@rollup/pluginutils': 4.2.1
-      preact: 11.2.0
+      preact: 11.3.0
       vite: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)
     transitivePeerDependencies:
       - supports-color
@@ -3265,10 +3265,10 @@ snapshots:
     optionalDependencies:
       vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
 
-  '@testing-library/preact@3.2.6(preact@11.2.0)':
+  '@testing-library/preact@3.2.6(preact@11.3.0)':
     dependencies:
       '@testing-library/dom': 10.4.2
-      preact: 11.2.0
+      preact: 11.3.0
 
   '@types/aria-query@5.0.4': {}
 
@@ -3828,7 +3828,7 @@ snapshots:
 
   focus-trap@7.8.0:
     dependencies:
-      tabbable: 6.5.2
+      tabbable: 6.5.3
 
   fsevents@2.3.3:
     optional: true
@@ -3904,7 +3904,7 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  jose@6.2.19: {}
+  jose@6.3.0: {}
 
   js-tokens@4.0.0: {}
 
@@ -4138,7 +4138,7 @@ snapshots:
 
   preact@10.29.8: {}
 
-  preact@11.2.0: {}
+  preact@11.3.0: {}
 
   prelude-ls@1.2.1: {}
 
@@ -4283,26 +4283,26 @@ snapshots:
     dependencies:
       copy-anything: 4.1.5
 
-  tabbable@6.5.2: {}
+  tabbable@6.5.3: {}
 
   tinybench@6.2.5: {}
 
-  tinyexec@1.4.0: {}
+  tinyexec@1.5.0: {}
 
   tinyglobby@0.2.17:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
 
-  tldts-core@7.6.4: {}
+  tldts-core@7.6.6: {}
 
-  tldts@7.6.4:
+  tldts@7.6.6:
     dependencies:
-      tldts-core: 7.6.4
+      tldts-core: 7.6.6
 
   tough-cookie@6.1.0:
     dependencies:
-      tldts: 7.6.4
+      tldts: 7.6.6
 
   tr46@7.0.0:
     dependencies:
@@ -4391,7 +4391,7 @@ snapshots:
     optionalDependencies:
       rollup: 4.70.0
 
-  vite-prerender-plugin@0.5.14(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)):
+  vite-prerender-plugin@0.5.15(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)):
     dependencies:
       kolorist: 1.8.0
       magic-string: 0.30.21
@@ -4486,7 +4486,7 @@ snapshots:
       picomatch: 4.0.7
       std-env: 4.3.0
       tinybench: 6.2.5
-      tinyexec: 1.4.0
+      tinyexec: 1.5.0
       tinyglobby: 0.2.17
       vite: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)
       why-is-node-running: 3.2.1
