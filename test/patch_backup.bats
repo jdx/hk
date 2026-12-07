@@ -337,3 +337,46 @@ PKL
     run bash -c "ls -1 .git/hk/patches/*.patch | wc -l | xargs"
     assert_output "2"
 }
+
+@test "patch backup keeps a text file that is not valid UTF-8" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps {
+            ["noop"] { check = "true" }
+        }
+    }
+}
+PKL
+    echo one > a.txt
+    git add hk.pkl a.txt
+    git commit -m "init"
+
+    # No NUL byte, so git diffs it as text, but its second line is not valid
+    # UTF-8, and it is larger than a pipe buffer
+    { printf '%%PDF-1.4\n%%\323\353\351\341\n'; yes 'some line of text' | head -n 6000; } > print.pdf
+    echo two > a.txt
+    git add a.txt
+
+    run hk run pre-commit
+    assert_success
+
+    run bash -c "ls -1 $HK_STATE_DIR/patches/*.patch | wc -l | xargs"
+    assert_output "1"
+    patch=$(ls $HK_STATE_DIR/patches/*.patch)
+    # The whole file made it into the patch, invalid bytes included. The
+    # patch is not valid UTF-8, which BSD grep rejects unless the locale is C.
+    run env LC_ALL=C grep -c '^+some line of text$' "$patch"
+    assert_output "6000"
+    run bash -c "LC_ALL=C grep -c \$'\\323\\353\\351\\341' '$patch'"
+    assert_output "1"
+
+    # The patch recreates the file exactly
+    cp print.pdf "$BATS_TEST_TMPDIR/print.pdf"
+    rm print.pdf
+    git apply --include=print.pdf "$patch"
+    cmp print.pdf "$BATS_TEST_TMPDIR/print.pdf"
+}
