@@ -77,9 +77,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
+            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-verify-macos
           - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
+            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-verify-linux
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -300,9 +300,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
+            runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-verify-macos
           - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
+            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-verify-linux
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -349,7 +349,7 @@ jobs:
     # shares nothing with build and ci-other. Jobs on one tag each save their
     # own copy of the volume and Namespace does not merge them, so on a shared
     # tag msrv is handed the other jobs' copy and they are handed its copy.
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux-msrv' }}
+    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-verify-linux-msrv' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
