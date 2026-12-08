@@ -3170,15 +3170,15 @@ dependencies = [
 
 [[package]]
 name = "usage-argv"
-version = "7.5.0"
+version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0f188d44766f653bd4b97770ffa2c74ed6b92ce68f347d1f979384b5fdbe277"
+checksum = "326e499eaf97fc7e509e4a3219fec88966bf60444b30e826d6dd6c2eddc78e98"
 
 [[package]]
 name = "usage-derive"
-version = "7.5.0"
+version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d19abd6999d698bcb7ab26550ce9b7acb0a8753903e494a89c931dc257b31319"
+checksum = "b6362e5edef953f51a3db40215d57866429f607f79e85a3b769d2ab063c0f77d"
 dependencies = [
  "proc-macro2",
  "quote",
