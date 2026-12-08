@@ -3187,9 +3187,9 @@ dependencies = [
 
 [[package]]
 name = "usage-rs"
-version = "7.5.0"
+version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0583dcaf723c923d6ff15dc024531bfe23690ba431bdbe840dd733796f4a9888"
+checksum = "1de2663e6c91f52a6f6370eb42a3c949aa18734d39b987136536a11e891bab3d"
 dependencies = [
  "usage-argv",
  "usage-derive",
@@ -3198,9 +3198,9 @@ dependencies = [
 
 [[package]]
 name = "usage-test"
-version = "7.5.0"
+version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "697547de5612cb2985d7abe890ec67e99705de5ea6f5ac94a5fc05497b026adf"
+checksum = "ed36d6941d3c9798453878257225cee8ed348cb84ee0b1509db91b646e69bd68"
 dependencies = [
  "usage-argv",
 ]
