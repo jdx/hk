@@ -139,6 +139,10 @@ const BUILTINS: &[(&str, &[(&str, &str)])] = &[
             ("ruff-format", "ruff_format"),
         ],
     ),
+    (
+        "astral-sh/uv-pre-commit",
+        &[("uv-export", "uv_export"), ("uv-lock", "uv_lock")],
+    ),
     ("biomejs/pre-commit", &[("biome-check", "biome")]),
     (
         "comppwa/taplo-pre-commit",
@@ -1028,6 +1032,11 @@ repos:
   - id: ruff
     args: [--fix]
   - id: ruff-format
+- repo: https://github.com/astral-sh/uv-pre-commit
+  rev: 0.11.32
+  hooks:
+  - id: uv-lock
+  - id: uv-export
 - repo: git@github.com:pre-commit/pre-commit-hooks
   rev: v5.0.0
   hooks:
@@ -1042,6 +1051,14 @@ repos:
         assert!(matches!(
             step(&m, "pre-commit", "ruff-format").action,
             Action::Builtin("ruff_format")
+        ));
+        assert!(matches!(
+            step(&m, "pre-commit", "uv-lock").action,
+            Action::Builtin("uv_lock")
+        ));
+        assert!(matches!(
+            step(&m, "pre-commit", "uv-export").action,
+            Action::Builtin("uv_export")
         ));
         let ws = step(&m, "pre-commit", "trailing-whitespace");
         assert!(matches!(ws.action, Action::Builtin("trailing_whitespace")));
