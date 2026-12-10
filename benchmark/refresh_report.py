@@ -387,10 +387,15 @@ def body(published, refreshed, run_url, unreadable=False):
             "No row was compared: the published results have none of this run's scenarios, "
             "so every row is new."
         )
-    elif all(verdict in ("new", "not compared") for verdict in reads):
+    elif all(verdict == "not compared" for verdict in reads):
         # The rows were there. Calling them new would contradict the table.
         uncompared = (
             "No row was compared: the published rows for this run's scenarios could not be read."
+        )
+    elif all(verdict in ("new", "not compared") for verdict in reads):
+        uncompared = (
+            "No row was compared: each of this run's scenarios is either new or has "
+            "published numbers that could not be read."
         )
     if uncompared:
         lines.append(uncompared)

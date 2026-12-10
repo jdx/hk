@@ -324,6 +324,24 @@ class BodyTest(unittest.TestCase):
         )
         self.assertNotIn("The site has no earlier number", look)
 
+    def test_a_mix_of_new_and_unreadable_rows_is_described_as_both(self):
+        broken = scenario((10.0, 10.0, 10.1))
+        del broken["lefthook"]["median"]
+        refreshed = results(scenario((10.0, 10.0, 10.1)))
+        refreshed["scenarios"].append(
+            {"key": "check-all", "title": "Check every file", "results": scenario((3.0, 3.0, 3.1))}
+        )
+
+        body = refresh_report.body(results(broken), refreshed, "https://example.test/runs/1")
+
+        self.assertIn(
+            "No row was compared: each of this run's scenarios is either new or has "
+            "published numbers that could not be read.",
+            body,
+        )
+        self.assertIn("\n1 not compared, 1 new.\n", body)
+        self.assertNotIn("Nothing stands out", body)
+
     def test_a_published_file_without_its_hk_version_is_still_compared(self):
         published = results(scenario((10.0, 10.0, 10.1)))
         del published["versions"]["hk"]
