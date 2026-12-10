@@ -139,6 +139,10 @@ const BUILTINS: &[(&str, &[(&str, &str)])] = &[
             ("ruff-format", "ruff_format"),
         ],
     ),
+    (
+        "astral-sh/uv-pre-commit",
+        &[("uv-export", "uv_export"), ("uv-lock", "uv_lock")],
+    ),
     ("biomejs/pre-commit", &[("biome-check", "biome")]),
     (
         "comppwa/taplo-pre-commit",
@@ -574,21 +578,44 @@ impl PreCommit {
     }
 }
 
+/// Builtins whose `depends` names another builtin's step. Migrated steps are
+/// named after their pre-commit hook ids, so the generated config points the
+/// dependency at the step that runs that builtin.
+const BUILTIN_DEPENDS: &[(&str, &str)] = &[("uv_export", "uv_lock")];
+
 fn render_steps(out: &mut String, steps: &IndexMap<String, Step>, stage: &str, depth: usize) {
     let pad = "  ".repeat(depth);
     for (name, step) in steps {
         let key = format!("{pad}[{}]", pkl_str(name));
-        let exclude = step.exclude.as_ref().map(|e| match e {
+        let mut exclude = step.exclude.as_ref().map(|e| match e {
             Exclude::Global => format!("{pad}  exclude = excluded\n"),
             Exclude::Regex(re) => format!("{pad}  exclude = {}\n", pkl_regex(re)),
         });
         match &step.action {
-            Action::Builtin(builtin) => match exclude {
-                None => writeln!(out, "{key} = Builtins.{builtin}").unwrap(),
-                Some(exclude) => {
-                    write!(out, "{key} = (Builtins.{builtin}) {{\n{exclude}{pad}}}\n").unwrap()
+            Action::Builtin(builtin) => {
+                let depends: Vec<String> = BUILTIN_DEPENDS
+                    .iter()
+                    .filter(|(b, _)| b == builtin)
+                    .flat_map(|(_, dep)| {
+                        steps
+                            .iter()
+                            .filter(
+                                move |(_, s)| matches!(s.action, Action::Builtin(b) if b == *dep),
+                            )
+                            .map(|(n, _)| pkl_str(n))
+                    })
+                    .collect();
+                if !depends.is_empty() {
+                    let line = format!("{pad}  depends = List({})\n", depends.join(", "));
+                    exclude = Some(line + exclude.as_deref().unwrap_or(""));
                 }
-            },
+                match exclude {
+                    None => writeln!(out, "{key} = Builtins.{builtin}").unwrap(),
+                    Some(body) => {
+                        write!(out, "{key} = (Builtins.{builtin}) {{\n{body}{pad}}}\n").unwrap()
+                    }
+                }
+            }
             Action::Command { glob, types, check } => {
                 writeln!(out, "{key} {{").unwrap();
                 if let Some(glob) = glob {
@@ -1028,6 +1055,11 @@ repos:
   - id: ruff
     args: [--fix]
   - id: ruff-format
+- repo: https://github.com/astral-sh/uv-pre-commit
+  rev: 0.11.32
+  hooks:
+  - id: uv-lock
+  - id: uv-export
 - repo: git@github.com:pre-commit/pre-commit-hooks
   rev: v5.0.0
   hooks:
@@ -1043,9 +1075,40 @@ repos:
             step(&m, "pre-commit", "ruff-format").action,
             Action::Builtin("ruff_format")
         ));
+        assert!(matches!(
+            step(&m, "pre-commit", "uv-lock").action,
+            Action::Builtin("uv_lock")
+        ));
+        assert!(matches!(
+            step(&m, "pre-commit", "uv-export").action,
+            Action::Builtin("uv_export")
+        ));
         let ws = step(&m, "pre-commit", "trailing-whitespace");
         assert!(matches!(ws.action, Action::Builtin("trailing_whitespace")));
         assert!(matches!(&ws.exclude, Some(Exclude::Regex(re)) if re == "^docs/"));
+    }
+
+    #[test]
+    fn uv_export_depends_on_the_migrated_uv_lock_step() {
+        let m = migrate(
+            r#"
+repos:
+- repo: https://github.com/astral-sh/uv-pre-commit
+  rev: 0.11.32
+  hooks:
+  - id: uv-lock
+  - id: uv-export
+"#,
+        );
+        let mut out = String::new();
+        render_steps(&mut out, &m.stages["pre-commit"], "pre-commit", 0);
+        assert!(out.contains("[\"uv-lock\"] = Builtins.uv_lock\n"), "{out}");
+        assert!(
+            out.contains(
+                "[\"uv-export\"] = (Builtins.uv_export) {\n  depends = List(\"uv-lock\")\n}"
+            ),
+            "{out}"
+        );
     }
 
     #[test]
