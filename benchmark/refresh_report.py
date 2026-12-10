@@ -364,6 +364,12 @@ def compare(published, refreshed, unreadable=False):
 
 def body(published, refreshed, run_url, unreadable=False):
     release = refreshed["versions"][HK]
+    # The refreshed file is this run's own output, so a fault in it is fatal.
+    # It has to be caught here: below, an error while comparing is taken to
+    # be the published file's.
+    for scenario in refreshed["scenarios"]:
+        if not readable(scenario["results"]):
+            raise ValueError(f"the refreshed results for {scenario['key']} cannot be read")
     # A results file from another benchmark configuration measured something
     # else; the docs page refuses to render it for the same reason.
     stale = published is not None and published.get("schema") != refreshed.get("schema")

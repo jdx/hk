@@ -481,6 +481,17 @@ class BodyTest(unittest.TestCase):
             self.assertIn("\n1 not compared.\n", text)
             self.assertNotIn("Nothing stands out", text)
 
+    def test_a_refreshed_timing_that_is_not_a_usable_number_is_fatal(self):
+        published = results(scenario((10.0, 10.0, 10.1)))
+        for value in (float("inf"), float("nan"), 0, "10.0", None):
+            broken = scenario((10.0, 10.0, 10.1))
+            broken["hk"]["median"] = value
+
+            # Not blamed on the published file, with or without one to compare.
+            for old in (published, None):
+                with self.assertRaisesRegex(ValueError, "the refreshed results for fix-all cannot be read"):
+                    refresh_report.body(old, results(broken), "https://example.test/runs/1")
+
     def test_a_malformed_refreshed_file_is_still_fatal(self):
         with tempfile.TemporaryDirectory() as directory:
             malformed = Path(directory) / "results.json"
