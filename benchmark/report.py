@@ -42,12 +42,15 @@ SANITY = {"check-detects"}
 # docs/.vitepress/theme/showreel/facts.ts).
 SUBJECTS = {
     "hk": {"tool": "hk", "label": "hk", "mode": "parallel, file locks"},
-    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "disjoint fixers in parallel, parallel checks",
+    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "disjoint fixers in parallel",
                  "modes": {"check-all": "parallel: true"}},
     "pre-commit": {"tool": "pre-commit", "label": "pre-commit", "mode": "sequential hooks, batched files"},
-    "prek": {"tool": "prek", "label": "prek", "mode": "disjoint fixers in parallel, parallel checks, batched",
+    "prek": {"tool": "prek", "label": "prek", "mode": "disjoint fixers in parallel, batched",
              "modes": {"check-all": "shared priority, batched files"}},
 }
+for _meta in SUBJECTS.values():
+    for _mode in (_meta["mode"], *_meta.get("modes", {}).values()):
+        assert len(_mode) <= 40, f'mode "{_mode}" is over 40 characters'
 
 SCENARIOS = {
     "fix-all": {
