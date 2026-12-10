@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     ffi::{CString, OsString},
     path::PathBuf,
     process::Command,
@@ -1972,6 +1972,20 @@ impl Git {
         } else {
             vec![]
         };
+
+        // Before anything is written: the checkout below must not delete a
+        // file that the stash does not hold
+        let removed_first: HashSet<PathBuf> =
+            untracked_files.iter().map(|f| path_from_raw(f)).collect();
+        for path in &tracked {
+            if let Some(lost) = file_in_the_way(path, &removed_first)? {
+                return Err(eyre!(
+                    "cannot stash unstaged changes: restoring {} would delete {}, which is not stashed. Move it out of the way and try again",
+                    display_path(path),
+                    display_path(&lost),
+                ));
+            }
+        }
 
         let tmp = tempfile::tempdir()?;
         let tmp_index = tmp.path().join("index");
@@ -4647,6 +4661,40 @@ pub(crate) fn warn_non_utf8_paths(paths: impl IntoIterator<Item = (Vec<u8>, Stri
 
 /// Whether `path` exists, counting broken symlinks, which
 /// [`std::path::Path::exists`] does not.
+/// A file that checking out the tracked `path` would delete: one inside a
+/// directory that took its place, or one that took the place of a parent
+/// directory. Files in `removed_first` do not count.
+fn file_in_the_way(
+    path: &std::path::Path,
+    removed_first: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>> {
+    for parent in path.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() {
+            continue;
+        }
+        if std::fs::symlink_metadata(parent).is_ok_and(|m| !m.is_dir()) {
+            return Ok((!removed_first.contains(parent)).then(|| parent.to_path_buf()));
+        }
+    }
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Ok(None);
+    }
+    let mut dirs = vec![path.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .wrap_err_with(|| format!("failed to read {}", display_path(&dir)))?;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                dirs.push(entry.path());
+            } else if !removed_first.contains(&entry.path()) {
+                return Ok(Some(entry.path()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn path_exists(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }

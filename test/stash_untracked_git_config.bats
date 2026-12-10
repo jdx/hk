@@ -71,3 +71,35 @@ _commit_with_untracked() {
     HK_STASH_UNTRACKED=off run hk run pre-commit
     assert_success
 }
+
+@test "stash refuses to delete files in a directory that replaced a tracked file" {
+    _write_config
+    echo a > tracked
+    git add tracked
+    _commit_with_untracked
+    git config hk.stashUntracked false
+    rm tracked
+    mkdir tracked
+    echo precious > tracked/file
+    for libgit2 in 0 1; do
+        HK_LIBGIT2=$libgit2 run hk run pre-commit
+        assert_failure
+        assert_output --partial "would delete tracked/file"
+        assert_file_contains tracked/file precious
+    done
+}
+
+@test "stash refuses to delete a file that replaced a tracked directory" {
+    _write_config
+    mkdir dir
+    echo a > dir/tracked
+    git add dir
+    _commit_with_untracked
+    git config hk.stashUntracked false
+    rm -r dir
+    echo precious > dir
+    run hk run pre-commit
+    assert_failure
+    assert_output --partial "would delete dir"
+    assert_file_contains dir precious
+}
