@@ -250,7 +250,7 @@ def context(published, refreshed):
 
 def compare(published, refreshed):
     """hk's table, every tool's table, the findings that go above both, the
-    count of each verdict, and how many rows had a published one to compare."""
+    count of each verdict, and each row's verdict."""
     before_scenarios = {}
     if published is not None:
         before_scenarios = {scenario["key"]: scenario["results"] for scenario in published["scenarios"]}
@@ -303,6 +303,8 @@ def compare(published, refreshed):
                 if ahead(before[name], hk_before):
                     continue  # Already behind this tool on the site.
                 since = "On the site now it is not."
+            elif lost:
+                since = "The published row could not be read, so this may not be new."
             else:
                 since = "The site has no earlier number for this pair."
             findings.append(
@@ -324,8 +326,7 @@ def compare(published, refreshed):
             )
 
     counts = ", ".join(f"{reads.count(verdict)} {verdict}" for verdict in VERDICTS if verdict in reads)
-    matched = sum(verdict not in ("new", "not compared") for verdict in reads)
-    return rows, detail, findings, counts, matched
+    return rows, detail, findings, counts, reads
 
 
 def body(published, refreshed, run_url, unreadable=False):
@@ -345,7 +346,7 @@ def body(published, refreshed, run_url, unreadable=False):
             baseline, unreadable = None, True
     if baseline is None:
         compared = compare(None, refreshed)
-    rows, detail, findings, counts, matched = compared
+    rows, detail, findings, counts, reads = compared
 
     if unreadable:
         heading = f"### hk {release}, nothing to compare with"
@@ -381,10 +382,15 @@ def body(published, refreshed, run_url, unreadable=False):
     uncompared = None
     if baseline is None:
         uncompared = note[0]
-    elif not matched:
+    elif all(verdict == "new" for verdict in reads):
         uncompared = (
             "No row was compared: the published results have none of this run's scenarios, "
             "so every row is new."
+        )
+    elif all(verdict in ("new", "not compared") for verdict in reads):
+        # The rows were there. Calling them new would contradict the table.
+        uncompared = (
+            "No row was compared: the published rows for this run's scenarios could not be read."
         )
     if uncompared:
         lines.append(uncompared)

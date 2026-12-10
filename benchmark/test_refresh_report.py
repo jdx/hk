@@ -301,6 +301,29 @@ class BodyTest(unittest.TestCase):
         )
         self.assertIn("| Check every file | - | 3.00 s | - | - | - | not compared |", body)
 
+    def test_unreadable_rows_are_not_called_new(self):
+        broken = scenario((10.0, 10.0, 10.1))
+        del broken["lefthook"]["median"]
+        published = results(broken)
+        refreshed = results(scenario((10.0, 10.2, 10.4), prek=(9.0, 9.1, 9.2)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+        look = body[body.index("### Needs a look") : body.index("### hk 2.0.0")]
+
+        self.assertIn(
+            "No row was compared: the published rows for this run's scenarios could not be read.",
+            look,
+        )
+        self.assertNotIn("every row is new", look)
+        self.assertNotIn("Nothing stands out", look)
+        # prek's published numbers were there, so this is not called a first.
+        self.assertIn(
+            "prek beat hk in every timed run (9.10 s against 10.20 s). "
+            "The published row could not be read, so this may not be new.",
+            look,
+        )
+        self.assertNotIn("The site has no earlier number", look)
+
     def test_a_published_file_without_its_hk_version_is_still_compared(self):
         published = results(scenario((10.0, 10.0, 10.1)))
         del published["versions"]["hk"]
