@@ -75,6 +75,60 @@ EOF
     assert_failure
 }
 
+@test "check_diff applies one patch to several files without a final newline" {
+    # `diff -u` marks each file's removed last line with
+    # "\ No newline at end of file", and the next file's header follows it.
+    cat <<'SCRIPT' > formatter.sh
+#!/bin/sh
+status=0
+for file in "$@"; do
+    if [ -n "$(tail -c1 "$file")" ]; then
+        { cat "$file"; echo; } | diff -u -L "a/$file" -L "b/$file" "$file" - && continue
+        status=1
+    fi
+done
+exit $status
+SCRIPT
+    chmod +x formatter.sh
+
+    # A fixer that does something else shows which of the two ran.
+    cat <<'SCRIPT' > fixer.sh
+#!/bin/sh
+for file in "$@"; do
+    echo "FIXED:$(cat "$file")" > "$file"
+done
+SCRIPT
+    chmod +x fixer.sh
+
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["fmt"] {
+                glob = List("*.txt")
+                check_diff = "./formatter.sh {{files}}"
+                fix = "./fixer.sh {{files}}"
+            }
+        }
+    }
+}
+EOF
+
+    printf 'one' > a.txt
+    printf 'two\nlines' > b.txt
+    printf 'three' > c.txt
+
+    run hk fix a.txt b.txt c.txt
+    assert_success
+    refute_output --partial "doesn't apply"
+
+    assert_equal "$(cat a.txt; echo .)" "$(printf 'one\n.')"
+    assert_equal "$(cat b.txt; echo .)" "$(printf 'two\nlines\n.')"
+    assert_equal "$(cat c.txt; echo .)" "$(printf 'three\n.')"
+}
+
 @test "check_diff falls back to fixer when apply fails" {
     # Create a "formatter" that outputs invalid diff
     cat <<'SCRIPT' > formatter.sh
