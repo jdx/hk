@@ -266,7 +266,12 @@ def compare(published, refreshed, unreadable=False):
     its rows are not new, and the report says once why none is compared.
     """
     before_scenarios, malformed = {}, 0
-    for entry in published["scenarios"] if published is not None else []:
+    entries = published["scenarios"] if published is not None else []
+    if not isinstance(entries, list):
+        # Text or a mapping would iterate, one character or key at a time.
+        # That is not a list with bad entries; the whole file is unreadable.
+        raise TypeError("the published scenarios are not a list")
+    for entry in entries:
         # One malformed entry costs its own row, not the others.
         try:
             before_scenarios[entry["key"]] = entry["results"]

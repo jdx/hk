@@ -443,7 +443,13 @@ class BodyTest(unittest.TestCase):
             {"schema": 4, "versions": {}}, refreshed, "https://example.test/runs/1"
         )
 
-        for text in (body, wrong_shape):
+        not_a_list = refresh_report.body(
+            {"schema": 4, "versions": {"hk": "1.9.0"}, "scenarios": "broken"},
+            refreshed,
+            "https://example.test/runs/1",
+        )
+
+        for text in (body, wrong_shape, not_a_list):
             self.assertIn("The published results could not be read, so no row is compared.", text)
             # A row of a file that was there is not new.
             self.assertIn("| Fix every file | - | 10.00 s | - | - | - | not compared |", text)
