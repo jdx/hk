@@ -326,10 +326,12 @@ jobs:
       - name: mise run test:cargo
         run: mise run test:cargo
       # The script that writes the benchmark refresh pull request's
-      # description. It only ever runs on Linux.
+      # description. It only ever runs on Linux. -B, because the bytecode
+      # Python would leave in benchmark/__pycache__ is not ignored, and the
+      # check below fails on any untracked file.
       - name: Test the benchmark scripts
         if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: python3 -m unittest discover -s benchmark -p 'test_*.py'
+        run: python3 -B -m unittest discover -s benchmark -p 'test_*.py'
       - name: mise run render
         run: mise run render
       - name: assert render produces no diff

@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import refresh_report
 
@@ -63,6 +66,36 @@ class ReadTest(unittest.TestCase):
         now = scenario((10.2, 10.2, 10.3), lefthook=(15.0, 15.1, 15.2), prek=(11.0, 11.1, 11.2))
 
         self.assertEqual(refresh_report.read(before, now)[0], "within noise")
+
+    def test_a_move_of_exactly_the_threshold_is_noise(self):
+        before = scenario((10.0, 10.0, 10.0))
+
+        self.assertEqual(refresh_report.read(before, scenario((11.0, 11.0, 11.0)))[0], "within noise")
+        self.assertEqual(refresh_report.read(before, scenario((9.0, 9.0, 9.0)))[0], "within noise")
+
+    def test_a_move_just_past_the_threshold_is_named(self):
+        before = scenario((10.0, 10.0, 10.0))
+
+        self.assertEqual(refresh_report.read(before, scenario((11.0001, 11.0001, 11.0001)))[0], "slower")
+        self.assertEqual(refresh_report.read(before, scenario((8.9999, 8.9999, 8.9999)))[0], "faster")
+
+    def test_a_slowdown_the_others_made_further_is_not_called_slower(self):
+        before = scenario((10.0, 10.0, 10.1))
+        now = scenario((12.0, 12.0, 12.1), lefthook=(30.0, 30.1, 30.2), prek=(22.5, 22.6, 22.7))
+
+        verdict, relative = refresh_report.read(before, now)
+
+        self.assertEqual(verdict, "slower, less than the others")
+        self.assertLess(relative, -0.1)
+
+    def test_a_speedup_the_others_made_further_is_not_called_faster(self):
+        before = scenario((12.0, 12.0, 12.1), lefthook=(30.0, 30.1, 30.2), prek=(22.5, 22.6, 22.7))
+        now = scenario((10.0, 10.0, 10.1))
+
+        verdict, relative = refresh_report.read(before, now)
+
+        self.assertEqual(verdict, "faster, less than the others")
+        self.assertGreater(relative, 0.1)
 
     def test_a_scenario_with_nothing_published_is_new(self):
         self.assertEqual(refresh_report.read(None, scenario((1.0,))), ("new", None))
@@ -145,6 +178,27 @@ class ContextTest(unittest.TestCase):
             ],
         )
 
+    def test_names_entries_added_and_removed(self):
+        published = results(scenario((10.0,)))
+        published["versions"]["black"] = "26.5.1"
+        published["subjects"]["pre-commit"] = {}
+        published["versions"]["pre-commit"] = "4.6.2"
+        published["workload"].update(fixers=["ruff", "black"], checkers=["mypy"])
+        refreshed = results(scenario((10.0,)))
+        refreshed["versions"]["eslint"] = "10.16.0"
+        refreshed["workload"]["checkers"] = ["mypy", "tsc"]
+
+        self.assertEqual(
+            refresh_report.context(published, refreshed),
+            [
+                "Also different from the published run:",
+                "",
+                "- Other tools: pre-commit 4.6.2 removed.",
+                "- Linters: eslint 10.16.0 added, black 26.5.1 removed.",
+                "- Workload: fixers removed black, checkers added tsc.",
+            ],
+        )
+
     def test_says_so_when_only_hk_changed(self):
         same = results(scenario((10.0,)))
 
@@ -182,11 +236,19 @@ class BodyTest(unittest.TestCase):
         body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
 
         self.assertIn("| Fix every file | 10.00 s | 13.00 s | +30% | 0% | +30% | within noise |", body)
-        self.assertIn(
-            "in no scenario did hk slow by more than 10% against the other tools "
-            "with its timed runs clear of the published ones",
-            body,
+        self.assertIn("no hk row met the conditions for slower under", body)
+        self.assertIn("- **Read** says faster or slower only when all three hold", body)
+
+    def test_lists_a_slowdown_the_others_made_further_without_flagging_it(self):
+        published = results(scenario((10.0, 10.0, 10.1)))
+        refreshed = results(
+            scenario((12.0, 12.0, 12.1), lefthook=(30.0, 30.1, 30.2), prek=(22.5, 22.6, 22.7))
         )
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("| +20% | +50% | -20% | slower, less than the others |", body)
+        self.assertIn("Nothing stands out", body)
 
     def test_compares_nothing_across_a_benchmark_change_or_a_first_run(self):
         refreshed = results(scenario((10.0, 10.0, 10.1)))
@@ -197,7 +259,51 @@ class BodyTest(unittest.TestCase):
 
         self.assertIn("(schema 3, now 4), so nothing is compared", changed)
         self.assertIn("| Fix every file | - | 10.00 s | - | - | - | new |", changed)
-        self.assertIn("Nothing is published yet, so every row is new.", first)
+        self.assertIn("Nothing is published yet, so nothing is compared and every row is new.", first)
+        # No comparison was made, so there is no all-clear to give.
+        self.assertNotIn("Nothing stands out", changed)
+        self.assertNotIn("Nothing stands out", first)
+        look = first[first.index("### Needs a look") : first.index("### hk 2.0.0, first measurement")]
+        self.assertIn("Nothing is published yet", look)
+
+    def test_a_first_run_still_names_a_tool_that_beats_hk(self):
+        refreshed = results(scenario((10.0, 10.2, 10.4), prek=(9.0, 9.1, 9.2)))
+
+        body = refresh_report.body(None, refreshed, "https://example.test/runs/1")
+
+        self.assertIn(
+            "- **Fix every file**: prek beat hk in every timed run (9.10 s against 10.20 s). "
+            "The site has no earlier number for this pair.",
+            body,
+        )
+
+    def test_reports_without_a_comparison_when_the_published_file_is_unreadable(self):
+        refreshed = results(scenario((10.0, 10.0, 10.1)))
+        with tempfile.TemporaryDirectory() as directory:
+            malformed = Path(directory) / "results.json"
+            malformed.write_text("{not json", encoding="utf-8")
+            published, unreadable = refresh_report.load_published(malformed)
+            absent = refresh_report.load_published(Path(directory) / "missing.json")
+        self.assertEqual((published, unreadable), (None, True))
+        self.assertEqual(absent, (None, False))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1", unreadable)
+        # Valid JSON that is not a results file is no more comparable.
+        wrong_shape = refresh_report.body(
+            {"schema": 4, "versions": {}}, refreshed, "https://example.test/runs/1"
+        )
+
+        for text in (body, wrong_shape):
+            self.assertIn("The published results could not be read, so nothing is compared", text)
+            self.assertIn("| Fix every file | - | 10.00 s | - | - | - | new |", text)
+            self.assertNotIn("Nothing stands out", text)
+
+    def test_a_malformed_refreshed_file_is_still_fatal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            malformed = Path(directory) / "results.json"
+            malformed.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(json.JSONDecodeError):
+                refresh_report.load(malformed)
 
 
 if __name__ == "__main__":

@@ -11,8 +11,8 @@ rows that need a look first, then hk's rows before and after with a word for
 each, then every tool's numbers, folded away.
 
 A row is only called faster or slower when its median moved by more than
-`NOISE`, no timed run of one refresh landed in the other's range, and hk moved
-against the other tools rather than with them.
+`NOISE_PERCENT`, no timed run of one refresh landed in the other's range, and
+hk moved the same way, by more than that again, against the other tools.
 
 Usage: refresh_report.py --refreshed PATH [--published PATH] --run-url URL
 """
@@ -21,6 +21,7 @@ import argparse
 import json
 import statistics
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 SITE = "https://hk.jdx.dev/benchmarks"
@@ -29,25 +30,51 @@ SITE = "https://hk.jdx.dev/benchmarks"
 # run the same fixture and linters on the same runner in the same job.
 HK = "hk"
 
-# Below this a change in a median is not reported as one. Across the refreshes
-# for hk 2.3.1, 2.5.0 and 2.6.0, a competitor whose version had not changed
-# moved 7% or less in 27 of 28 rows, and 12% in the other.
-NOISE = 0.10
+# A change in a median of this much or less is not reported as one. Across the
+# refreshes for hk 2.3.1, 2.5.0 and 2.6.0, a competitor whose version had not
+# changed moved 7% or less in 27 of 28 rows, and 12% in the other.
+NOISE_PERCENT = 10
 
 # Version keys that are not a measured tool, the harness, or the fixture's
 # linters, which are reported apart from each other.
 RUNTIMES = ("node", "python", "git")
 HARNESS = ("tak",)
 
+VERDICTS = (
+    "slower",
+    "faster",
+    "slower, less than the others",
+    "faster, less than the others",
+    "follows the others",
+    "within noise",
+    "new",
+)
+
 
 def load(path):
-    """A results file, or None when nothing has been published yet."""
+    """A results file, or None when there is none at `path`."""
     if path is None:
         return None
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+
+
+def load_published(path):
+    """The published results, and whether a file was there but unreadable.
+
+    The refresh re-measures when main's results.json does not parse, so its
+    pull request is how a broken file gets replaced. Failing here would leave
+    it broken; the report says nothing was compared instead.
+    """
+    try:
+        published = load(path)
+    except ValueError:
+        return None, True
+    if published is not None and not isinstance(published, dict):
+        return None, True
+    return published, False
 
 
 def seconds(value):
@@ -58,8 +85,22 @@ def percent(value):
     return "0%" if round(value * 100) == 0 else f"{value:+.0%}"
 
 
+def ratio(before, now):
+    """A median over an earlier one, exactly.
+
+    As floats, 11 s over 10 s is a hair more than 1.1, and a change of exactly
+    the threshold would read as past it.
+    """
+    return Fraction(str(now["median"])) / Fraction(str(before["median"]))
+
+
 def change(before, now):
-    return now["median"] / before["median"] - 1
+    return float(ratio(before, now) - 1)
+
+
+def beyond_noise(moved):
+    """Whether a ratio is further from 1 than the noise threshold."""
+    return abs(moved - 1) * 100 > NOISE_PERCENT
 
 
 def disjoint(first, second):
@@ -85,16 +126,22 @@ def read(before, now):
     """What hk's movement in one scenario amounts to, and hk against the field."""
     if before is None or HK not in before:
         return "new", None
-    delta = change(before[HK], now[HK])
-    field = others(before, now)
-    relative = None
-    if field:
-        relative = (1 + delta) / (1 + statistics.median(field.values())) - 1
-    if abs(delta) < NOISE or not disjoint(before[HK], now[HK]):
+    moved = ratio(before[HK], now[HK])
+    field = [ratio(before[name], result) for name, result in now.items() if name != HK and name in before]
+    against = moved / statistics.median(field) if field else None
+    relative = float(against - 1) if against is not None else None
+    if not beyond_noise(moved) or not disjoint(before[HK], now[HK]):
         return "within noise", relative
-    if relative is not None and abs(relative) < NOISE:
+    verdict = "slower" if moved > 1 else "faster"
+    if against is None:
+        return verdict, relative
+    if not beyond_noise(against):
         return "follows the others", relative
-    return ("slower" if delta > 0 else "faster"), relative
+    if (against > 1) != (moved > 1):
+        # hk moved, and the other tools moved further the same way: hk slowed
+        # while gaining on them, or sped up while losing ground.
+        return f"{verdict}, less than the others", relative
+    return verdict, relative
 
 
 def span(field):
@@ -104,22 +151,53 @@ def span(field):
     return percent(low) if percent(low) == percent(high) else f"{percent(low)} to {percent(high)}"
 
 
-def moved(published, refreshed, key, names):
-    """`name old to new` for each of `names` whose entry under `key` differs."""
-    old, new = published.get(key) or {}, refreshed.get(key) or {}
-    return [
-        f"{name} {old[name]} to {new[name]}"
-        for name in names
-        if name in old and name in new and old[name] != new[name]
-    ]
+def union(first, second):
+    """The keys of both, the first one's order kept."""
+    return [*first, *(name for name in second if name not in first)]
+
+
+def moved_entries(old, new, names):
+    """What happened to each of `names` between two mappings, where anything did."""
+    notes = []
+    for name in names:
+        if name in old and name in new:
+            if old[name] != new[name]:
+                notes.append(f"{name} {old[name]} to {new[name]}")
+        elif name in new:
+            notes.append(f"{name} {new[name]} added")
+        elif name in old:
+            notes.append(f"{name} {old[name]} removed")
+    return notes
+
+
+def moved_lists(old, new, names):
+    """Entries added to or removed from each list-valued one of `names`."""
+    notes = []
+    for name in names:
+        was, now = old.get(name) or [], new.get(name) or []
+        added = [entry for entry in now if entry not in was]
+        removed = [entry for entry in was if entry not in now]
+        parts = []
+        if added:
+            parts.append(f"added {', '.join(map(str, added))}")
+        if removed:
+            parts.append(f"removed {', '.join(map(str, removed))}")
+        if parts:
+            notes.append(f"{name} {' and '.join(parts)}")
+    return notes
 
 
 def context(published, refreshed):
     """What differs between the two refreshes besides hk."""
-    subjects = [name for name in refreshed.get("subjects", {}) if name != HK]
+    old_versions, new_versions = published.get("versions") or {}, refreshed.get("versions") or {}
+    subjects = [
+        name
+        for name in union(refreshed.get("subjects") or {}, published.get("subjects") or {})
+        if name != HK
+    ]
     linters = [
         name
-        for name in refreshed.get("versions", {})
+        for name in union(new_versions, old_versions)
         if name != HK and name not in subjects and name not in RUNTIMES + HARNESS
     ]
     notes = []
@@ -129,16 +207,19 @@ def context(published, refreshed):
         ("Runtimes", RUNTIMES),
         ("Harness", HARNESS),
     ):
-        changes = moved(published, refreshed, "versions", names)
+        changes = moved_entries(old_versions, new_versions, names)
         if changes:
             notes.append(f"- {label}: {', '.join(changes)}.")
     for label, key in (("Workload", "workload"), ("Runner", "machine")):
-        names = [
+        old, new = published.get(key) or {}, refreshed.get(key) or {}
+        names = union(new, old)
+        lists = [name for name in names if isinstance(new.get(name, old.get(name)), list)]
+        scalars = [
             name
-            for name, value in (refreshed.get(key) or {}).items()
-            if not isinstance(value, (list, dict))
+            for name in names
+            if not isinstance(new.get(name, old.get(name)), (list, dict))
         ]
-        changes = moved(published, refreshed, key, names)
+        changes = moved_entries(old, new, scalars) + moved_lists(old, new, lists)
         if changes:
             notes.append(f"- {label}: {', '.join(changes)}.")
     if not notes:
@@ -205,21 +286,45 @@ def compare(published, refreshed):
                 f"| {runs} |"
             )
 
-    counts = ", ".join(
-        f"{reads.count(verdict)} {verdict}"
-        for verdict in ("slower", "faster", "follows the others", "within noise", "new")
-        if verdict in reads
-    )
+    counts = ", ".join(f"{reads.count(verdict)} {verdict}" for verdict in VERDICTS if verdict in reads)
     return rows, detail, findings, counts
 
 
-def body(published, refreshed, run_url):
+def body(published, refreshed, run_url, unreadable=False):
     release = refreshed["versions"][HK]
     # A results file from another benchmark configuration measured something
     # else; the docs page refuses to render it for the same reason.
     stale = published is not None and published.get("schema") != refreshed.get("schema")
     baseline = None if stale else published
-    rows, detail, findings, counts = compare(baseline, refreshed)
+    if baseline is not None:
+        try:
+            compared = compare(baseline, refreshed)
+            note = context(baseline, refreshed)
+            was = baseline["versions"][HK]
+        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
+            # It parsed, but is not a results file this can read.
+            baseline, unreadable = None, True
+    if baseline is None:
+        compared = compare(None, refreshed)
+    rows, detail, findings, counts = compared
+
+    if unreadable:
+        heading = f"### hk {release}, nothing to compare with"
+        note = ["The published results could not be read, so nothing is compared and every row is new."]
+    elif published is None:
+        heading = f"### hk {release}, first measurement"
+        note = ["Nothing is published yet, so nothing is compared and every row is new."]
+    elif stale:
+        heading = f"### hk {release}, first measurement of this benchmark"
+        note = [
+            f"The published results are from an earlier version of the benchmark (schema "
+            f"{published.get('schema')}, now {refreshed.get('schema')}), so nothing is compared "
+            "and every row is new."
+        ]
+    elif was == release:
+        heading = f"### hk {release}, measured again"
+    else:
+        heading = f"### hk {was} to {release}"
 
     names = [name for name in refreshed.get("subjects", {}) if name != HK]
     against = ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else "".join(names)
@@ -231,28 +336,18 @@ def body(published, refreshed, run_url):
         "### Needs a look",
         "",
     ]
+    if baseline is None:
+        # An all-clear would claim a comparison that was not made.
+        lines.append(note[0])
+        if findings:
+            lines.append("")
     if findings:
         lines += [f"- {finding}" for finding in findings]
-    else:
+    elif baseline is not None:
         lines.append(
-            f"Nothing stands out: in no scenario did hk slow by more than {NOISE:.0%} against "
-            "the other tools with its timed runs clear of the published ones, and no tool newly "
-            "beat hk in every timed run."
+            "Nothing stands out: no hk row met the conditions for slower under "
+            '"How to read the table", and no tool newly beat hk in every timed run.'
         )
-
-    if published is None:
-        heading, note = f"### hk {release}, first measurement", ["Nothing is published yet, so every row is new."]
-    elif stale:
-        heading = f"### hk {release}, first measurement of this benchmark"
-        note = [
-            f"The published results are from an earlier version of the benchmark (schema "
-            f"{published.get('schema')}, now {refreshed.get('schema')}), so nothing is compared."
-        ]
-    elif published["versions"][HK] == release:
-        heading, note = f"### hk {release}, measured again", context(published, refreshed)
-    else:
-        heading = f"### hk {published['versions'][HK]} to {release}"
-        note = context(published, refreshed)
 
     lines += [
         "",
@@ -272,11 +367,12 @@ def body(published, refreshed, run_url):
         "- **Other tools** is how far the other tools' medians moved between the same two runs. "
         "They share the runner, the fixture and the linters with hk, so a move they all made "
         "is not hk's. **hk against them** is hk's change measured against the middle one.",
-        f"- **Read** says faster or slower only when hk's median moved by more than {NOISE:.0%}, "
-        "no timed run of one refresh landed in the other's range, and hk moved by more than "
-        f"{NOISE:.0%} against the other tools. A move it shares with them follows the others. "
-        "Between earlier refreshes, a tool whose version had not changed moved 7% or less in "
-        "27 of 28 rows.",
+        f"- **Read** says faster or slower only when all three hold: hk's median moved by more "
+        f"than {NOISE_PERCENT}%, no timed run of one refresh landed in the other's range, and "
+        f"hk moved the same way by more than {NOISE_PERCENT}% against the other tools. "
+        f"A move within {NOISE_PERCENT}% of theirs follows the others, and one they made further "
+        "than hk is marked less than the others. Between earlier refreshes, a tool whose "
+        "version had not changed moved 7% or less in 27 of 28 rows.",
         "",
         "<details>",
         "<summary>Every tool in every scenario</summary>",
@@ -306,7 +402,10 @@ def main():
     refreshed = load(args.refreshed)
     if refreshed is None:
         sys.exit(f"no refreshed results at {args.refreshed}")
-    sys.stdout.write(body(load(args.published), refreshed, args.run_url))
+    published, unreadable = load_published(args.published)
+    if unreadable:
+        print(f"::warning::the published results at {args.published} could not be read; nothing is compared", file=sys.stderr)
+    sys.stdout.write(body(published, refreshed, args.run_url, unreadable))
 
 
 if __name__ == "__main__":
