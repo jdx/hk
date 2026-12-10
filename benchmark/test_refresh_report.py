@@ -301,6 +301,21 @@ class BodyTest(unittest.TestCase):
         )
         self.assertIn("| Check every file | - | 3.00 s | - | - | - | not compared |", body)
 
+    def test_published_bounds_that_are_text_make_the_row_unreadable(self):
+        texted = scenario((3.0, 3.0, 3.1))
+        texted["hk"].update(min="3.0", max="3.1")
+        published = results(scenario((10.0, 10.0, 10.1)), hk="1.9.0")
+        published["scenarios"].append({"key": "check-all", "title": "Check every file", "results": texted})
+        refreshed = results(scenario((13.0, 13.0, 13.1)))
+        refreshed["scenarios"].append(
+            {"key": "check-all", "title": "Check every file", "results": scenario((4.0, 4.0, 4.1))}
+        )
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("| Check every file | - | 4.00 s | - | - | - | not compared |", body)
+        self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
+
     def test_unreadable_rows_are_not_called_new(self):
         broken = scenario((10.0, 10.0, 10.1))
         del broken["lefthook"]["median"]

@@ -106,11 +106,21 @@ def change(before, now):
     return float(ratio(before, now) - 1)
 
 
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def readable(results):
-    """Whether one published scenario's results can be compared with."""
+    """Whether one published scenario's results can be compared with.
+
+    Numbers, not text that looks like them: "3.0" orders against "3.1" here
+    and then fails against a refreshed float.
+    """
     try:
         return all(
-            Fraction(str(result["median"])) > 0 and result["min"] <= result["max"]
+            all(number(result[key]) for key in ("median", "min", "max"))
+            and result["median"] > 0
+            and result["min"] <= result["max"]
             for result in results.values()
         )
     except UNREADABLE:
