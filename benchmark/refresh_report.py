@@ -19,6 +19,7 @@ Usage: refresh_report.py --refreshed PATH [--published PATH] --run-url URL
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from fractions import Fraction
@@ -56,7 +57,7 @@ VERDICTS = (
 
 
 # What reading a malformed results file raises.
-UNREADABLE = (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError)
+UNREADABLE = (AttributeError, KeyError, TypeError, ValueError, ArithmeticError)
 
 
 def load(path):
@@ -107,7 +108,8 @@ def change(before, now):
 
 
 def number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A finite number: JSON's 1e400 parses as infinity."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def readable(results):
@@ -289,8 +291,9 @@ def compare(published, refreshed, unreadable=False):
         before = before_scenarios.get(scenario["key"])
         title = scenario["title"]
         # One published row that cannot be read costs that row its
-        # comparison, not every other row its findings.
-        broken = before is not None and not readable(before)
+        # comparison, not every other row its findings. A published scenario
+        # whose results are null was published, so it is unreadable, not new.
+        broken = scenario["key"] in before_scenarios and not readable(before)
         lost = broken or unreadable
         if lost:
             before = None

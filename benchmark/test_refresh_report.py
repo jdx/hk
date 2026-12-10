@@ -316,6 +316,31 @@ class BodyTest(unittest.TestCase):
         self.assertIn("| Check every file | - | 4.00 s | - | - | - | not compared |", body)
         self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
 
+    def test_infinite_or_null_published_results_make_the_row_unreadable(self):
+        infinite = scenario((3.0, 3.0, 3.1))
+        infinite["prek"].update(median=float("inf"), min=float("inf"), max=float("inf"))
+        for broken in (infinite, None):
+            published = results(scenario((10.0, 10.0, 10.1)), hk="1.9.0")
+            published["scenarios"].append({"key": "check-all", "title": "Check every file", "results": broken})
+            refreshed = results(scenario((13.0, 13.0, 13.1)))
+            refreshed["scenarios"].append(
+                {"key": "check-all", "title": "Check every file", "results": scenario((4.0, 4.0, 4.1))}
+            )
+
+            body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+            self.assertIn("| Check every file | - | 4.00 s | - | - | - | not compared |", body)
+            self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
+
+    def test_a_lone_null_published_result_is_not_called_new(self):
+        published = results(None)
+        refreshed = results(scenario((10.0, 10.0, 10.1)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("No row was compared: the published rows for this run's scenarios could not be read.", body)
+        self.assertNotIn("every row is new", body)
+
     def test_unreadable_rows_are_not_called_new(self):
         broken = scenario((10.0, 10.0, 10.1))
         del broken["lefthook"]["median"]
