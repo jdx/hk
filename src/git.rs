@@ -1973,19 +1973,10 @@ impl Git {
             vec![]
         };
 
-        // Before anything is written: the checkout below must not delete a
-        // file that the stash does not hold
+        // Before anything is written
         let removed_first: HashSet<PathBuf> =
             untracked_files.iter().map(|f| path_from_raw(f)).collect();
-        for path in &tracked {
-            if let Some(lost) = file_in_the_way(path, &removed_first)? {
-                return Err(eyre!(
-                    "cannot stash unstaged changes: restoring {} would delete {}, which is not stashed. Move it out of the way and try again",
-                    display_path(path),
-                    display_path(&lost),
-                ));
-            }
-        }
+        ensure_checkout_keeps_files(&tracked, &removed_first)?;
 
         let tmp = tempfile::tempdir()?;
         let tmp_index = tmp.path().join("index");
@@ -2309,6 +2300,7 @@ impl Git {
         if reverted.is_empty() {
             return Ok(None);
         }
+        ensure_checkout_keeps_files(&reverted, &HashSet::new())?;
 
         let tmp = tempfile::tempdir()?;
         let tmp_index = tmp.path().join("index");
@@ -4661,6 +4653,39 @@ pub(crate) fn warn_non_utf8_paths(paths: impl IntoIterator<Item = (Vec<u8>, Stri
 
 /// Whether `path` exists, counting broken symlinks, which
 /// [`std::path::Path::exists`] does not.
+/// Fails when checking out `paths` from the index would delete a file that is
+/// not stashed. Files in `removed_first` are stashed and gone by then.
+fn ensure_checkout_keeps_files(paths: &[PathBuf], removed_first: &HashSet<PathBuf>) -> Result<()> {
+    for path in paths {
+        let Some(lost) = file_in_the_way(path, removed_first)? else {
+            continue;
+        };
+        // Checkout leaves the contents of a submodule's directory alone
+        if lost.starts_with(path) && is_gitlink(path)? {
+            continue;
+        }
+        return Err(eyre!(
+            "cannot stash unstaged changes: restoring {} would delete {}, which is not stashed. Move it out of the way and try again",
+            display_path(path),
+            display_path(&lost),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the index records `path` as a submodule
+fn is_gitlink(path: &std::path::Path) -> Result<bool> {
+    let entry = git_read_bytes([
+        OsString::from("ls-files"),
+        "--stage".into(),
+        "-z".into(),
+        "--".into(),
+        literal_pathspec(path),
+    ])
+    .wrap_err("failed to read the index")?;
+    Ok(entry.starts_with(b"160000 "))
+}
+
 /// A file that checking out the tracked `path` would delete: one inside a
 /// directory that took its place, or one that took the place of a parent
 /// directory. Files in `removed_first` do not count.

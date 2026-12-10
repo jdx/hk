@@ -103,3 +103,42 @@ _commit_with_untracked() {
     assert_output --partial "would delete dir"
     assert_file_contains dir precious
 }
+
+@test "stash refuses to delete files in a directory that replaced a newly staged file" {
+    _write_config
+    _commit_with_untracked
+    git config hk.stashUntracked false
+    # Only `added` may differ from HEAD, which takes the other stash path
+    git checkout -q hk.pkl
+    echo a > added
+    git add added
+    rm added
+    mkdir added
+    echo precious > added/file
+    run hk run pre-commit
+    assert_failure
+    assert_output --partial "would delete added/file"
+    assert_file_contains added/file precious
+}
+
+@test "stash does not treat a dirty submodule as in the way" {
+    git init -q "$BATS_TEST_TMPDIR/sub"
+    git -C "$BATS_TEST_TMPDIR/sub" commit -q --allow-empty -m sub
+    git -c protocol.file.allow=always submodule add -q "$BATS_TEST_TMPDIR/sub" sub
+    _write_config
+    echo a > tracked
+    git add tracked
+    _commit_with_untracked
+    git config hk.stashUntracked false
+    echo b > tracked
+    git add tracked
+    echo c > tracked
+    git -C sub commit -q --allow-empty -m moved
+    echo dirty > sub/file
+    for libgit2 in 0 1; do
+        HK_LIBGIT2=$libgit2 run hk run pre-commit
+        assert_success
+        assert_file_contains sub/file dirty
+        assert_file_contains tracked c
+    done
+}
