@@ -61,7 +61,8 @@ fn name_problems(name: &str) -> Vec<String> {
     let mut reasons = vec![];
 
     // Windows opens the device for a reserved name with any extension, so `aux.txt` is AUX.
-    let base = name.split('.').next().unwrap_or(name);
+    // It also drops spaces before the extension, so `aux .txt` is AUX too.
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
     if is_reserved_device_name(base) {
         reasons.push(format!("\"{base}\" is a reserved device name on Windows"));
     }
@@ -191,6 +192,19 @@ mod tests {
             name_problems("NUL.tar.gz"),
             vec!["\"NUL\" is a reserved device name on Windows"]
         );
+    }
+
+    #[test]
+    fn reserved_device_names_with_spaces_before_the_extension() {
+        assert_eq!(
+            name_problems("aux .txt"),
+            vec!["\"aux\" is a reserved device name on Windows"]
+        );
+        assert_eq!(
+            name_problems("COM1  .log"),
+            vec!["\"COM1\" is a reserved device name on Windows"]
+        );
+        assert!(name_problems("auxiliary .txt").is_empty());
     }
 
     #[test]
