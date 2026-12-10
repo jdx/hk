@@ -23,6 +23,10 @@ yq = new Config.Step {
   // (`tostring`); with an older yq, or if any file fails to parse, the run
   // fails and every file is checked on its own. yq takes the format of every
   // file from the first one's extension, so only .yaml and .yml files go in.
+  // yq 4.54.3 and later write split files only under the working directory
+  // unless given `--security-allow-write-any-path`, which earlier versions
+  // reject, so the run is tried with the flag and then without. The paths
+  // come from the expression below, never from a file's contents.
   // `-N` leaves out document separators, since yq would start every file but
   // the first with one. A file with one document whose output matches it is
   // formatted. The rest go through yq and diff one at a time, including files
@@ -43,9 +47,14 @@ yq = new Config.Step {
       esac
       done
       fast=0
-      if [ $# -gt 1 ] && YQ_SPLIT="$split/" yq -P -N -s 'strenv(YQ_SPLIT) +
+      if [ $# -gt 1 ]; then
+      for allow in --security-allow-write-any-path ""; do
+      if YQ_SPLIT="$split/" yq $allow -P -N -s 'strenv(YQ_SPLIT) +
       (file_index | tostring) + "-" + (document_index | tostring)' "$@" > /dev/null 2>&1; then
       fast=1
+      break
+      fi
+      done
       fi
       i=0
       for f in {{ files }}; do
