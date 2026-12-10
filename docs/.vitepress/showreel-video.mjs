@@ -132,26 +132,21 @@ function parseArgs(argv) {
 const opts = parseArgs(process.argv.slice(2));
 const draft = Boolean(opts.out || opts.audioOnly);
 
-// The same published run the benchmarks page reads. factsFromBenchmarks
-// applies the page's validity rules and the reel's own, so a failed,
-// unverified or inconclusive run leaves every number out.
-function benchmarkResults() {
-  try {
-    return JSON.parse(readFileSync(resolve(here, "../../benchmark/results.json"), "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-/** A facts variant other than the live run, built in node by the tests' own helpers. */
-async function variantFacts(variant) {
+/**
+ * The tests' own helpers, bundled for node: `factsFor` builds a facts variant,
+ * and `live` reads benchmark/results.json through the benchmarks page's check,
+ * so the video shows no run the page rejects, such as one from another schema.
+ * factsFromBenchmarks then applies the reel's own rules, so a failed,
+ * unverified or inconclusive run leaves every number out.
+ */
+async function publishedHelpers() {
   const work = mkdtempSync(join(tmpdir(), "showreel-facts-"));
   // test/repo.ts finds the checkout from the working directory.
   const cwd = process.cwd();
   process.chdir(here);
   try {
     const bundled = await build({
-      stdin: { contents: `export { factsFor } from "./theme/showreel/test/published.ts";`, resolveDir: here, loader: "ts" },
+      stdin: { contents: `export { factsFor, live } from "./theme/showreel/test/published.ts";`, resolveDir: here, loader: "ts" },
       bundle: true,
       platform: "node",
       format: "esm",
@@ -161,8 +156,9 @@ async function variantFacts(variant) {
     });
     const file = join(work, "facts.mjs");
     writeFileSync(file, bundled.outputFiles[0].text);
-    const { factsFor } = await import(pathToFileURL(file).href);
-    return factsFor(variant);
+    const { factsFor, live } = await import(pathToFileURL(file).href);
+    // Both read the checkout's files, so call them before leaving `here`.
+    return opts.facts === "live" ? { results: live() } : { facts: factsFor(opts.facts) };
   } finally {
     process.chdir(cwd);
     rmSync(work, { recursive: true, force: true });
@@ -205,7 +201,7 @@ function wavFile(pcm) {
 
 // The live run is reduced to facts inside the page, by the bundle the reel
 // draws with; a variant arrives already built.
-const input = opts.facts === "live" ? { results: benchmarkResults() } : { facts: await variantFacts(opts.facts) };
+const input = await publishedHelpers();
 const fps = opts.fps ?? 60;
 const FPS = opts.out ? fps : 120;
 const encoders = opts.audioOnly

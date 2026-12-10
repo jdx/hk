@@ -20,15 +20,16 @@
 # subject failed a single check.
 #
 # Every subject is a configuration that is safe by design. lefthook's
-# `parallel: true` and prek's shared `priority` run overlapping fixers at once
-# with nothing to stop two of them writing the same file, so their timings
-# would be for output nobody can rely on.
+# `parallel: true` and prek's shared `priority` do nothing to stop two fixers
+# writing the same file, and timings for output nobody can rely on would mean
+# nothing. So those modes run together only fixers that share no file, which
+# setup.sh checks against the fixture (lib/check-disjoint.py), and hooks that
+# write nothing: the check hooks run everything at once, and the fix hooks run
+# the two type checkers together after the fixers. Fixers of the same files
+# run in turn.
 #
 # Whether a race corrupts a run depends on timing, so a racing mode that
-# happens to pass on one machine is still left out. Hooks that write nothing
-# do use those modes: lefthook's and prek's check hooks run everything at
-# once, and their fix hooks run the two type checkers together after the
-# fixers.
+# happens to pass on one machine is still left out.
 #
 # The type checkers change no files, so a failure shows only in the exit
 # code. hk and lefthook must exit 0 in every scenario. pre-commit and prek exit

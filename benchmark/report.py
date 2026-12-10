@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent
 # Bump when results from an older configuration should stop rendering: the docs
 # page and benchmark-refresh.yml accept only this schema, and the refresh
 # re-measures when the published results.json has another.
-SCHEMA = 4
+SCHEMA = 5
 
 # Benchmarks in tak.toml that guard the run but aren't shown as scenarios.
 SANITY = {"check-detects"}
@@ -42,12 +42,15 @@ SANITY = {"check-detects"}
 # docs/.vitepress/theme/showreel/facts.ts).
 SUBJECTS = {
     "hk": {"tool": "hk", "label": "hk", "mode": "parallel, file locks"},
-    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "fixers in turn, parallel checks",
+    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "disjoint fixers in parallel",
                  "modes": {"check-all": "parallel: true"}},
     "pre-commit": {"tool": "pre-commit", "label": "pre-commit", "mode": "sequential hooks, batched files"},
-    "prek": {"tool": "prek", "label": "prek", "mode": "fixers in turn, parallel checks, batched",
+    "prek": {"tool": "prek", "label": "prek", "mode": "disjoint fixers in parallel, batched",
              "modes": {"check-all": "shared priority, batched files"}},
 }
+for _meta in SUBJECTS.values():
+    for _mode in (_meta["mode"], *_meta.get("modes", {}).values()):
+        assert len(_mode) <= 40, f'mode "{_mode}" is over 40 characters'
 
 SCENARIOS = {
     "fix-all": {
