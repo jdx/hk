@@ -42,6 +42,7 @@ HARNESS = ("tak",)
 
 # No name holds a comma: the line above the table joins the counts with them.
 VERDICTS = (
+    "not compared",
     "slower",
     "faster",
     "slower (no other tool)",
@@ -52,6 +53,10 @@ VERDICTS = (
     "within noise",
     "new",
 )
+
+
+# What reading a malformed results file raises.
+UNREADABLE = (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError)
 
 
 def load(path):
@@ -99,6 +104,17 @@ def ratio(before, now):
 
 def change(before, now):
     return float(ratio(before, now) - 1)
+
+
+def readable(results):
+    """Whether one published scenario's results can be compared with."""
+    try:
+        return all(
+            Fraction(str(result["median"])) > 0 and result["min"] <= result["max"]
+            for result in results.values()
+        )
+    except UNREADABLE:
+        return False
 
 
 def beyond_noise(moved):
@@ -244,7 +260,17 @@ def compare(published, refreshed):
         now = scenario["results"]
         before = before_scenarios.get(scenario["key"])
         title = scenario["title"]
+        # One published row that cannot be read costs that row its
+        # comparison, not every other row its findings.
+        lost = before is not None and not readable(before)
+        if lost:
+            before = None
         verdict, relative = read(before, now)
+        if lost:
+            verdict = "not compared"
+            findings.append(
+                f"**{title}**: the published row could not be read, so this row was not compared."
+            )
         reads.append(verdict)
         hk_before = before.get(HK) if before else None
         field = others(before, now) if before else {}
@@ -298,7 +324,8 @@ def compare(published, refreshed):
             )
 
     counts = ", ".join(f"{reads.count(verdict)} {verdict}" for verdict in VERDICTS if verdict in reads)
-    return rows, detail, findings, counts, sum(verdict != "new" for verdict in reads)
+    matched = sum(verdict not in ("new", "not compared") for verdict in reads)
+    return rows, detail, findings, counts, matched
 
 
 def body(published, refreshed, run_url, unreadable=False):
@@ -311,9 +338,10 @@ def body(published, refreshed, run_url, unreadable=False):
         try:
             compared = compare(baseline, refreshed)
             note = context(baseline, refreshed)
-            was = baseline["versions"][HK]
-        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
-            # It parsed, but is not a results file this can read.
+            was = (baseline.get("versions") or {}).get(HK)
+        except UNREADABLE:
+            # It parsed, but is not a results file at all: a row that cannot
+            # be read is handled in `compare`, and costs only that row.
             baseline, unreadable = None, True
     if baseline is None:
         compared = compare(None, refreshed)
@@ -332,6 +360,8 @@ def body(published, refreshed, run_url, unreadable=False):
             f"{published.get('schema')}, now {refreshed.get('schema')}), so nothing is compared "
             "and every row is new."
         ]
+    elif was is None:
+        heading = f"### hk {release}, published version not recorded"
     elif was == release:
         heading = f"### hk {release}, measured again"
     else:

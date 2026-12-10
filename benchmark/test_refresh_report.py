@@ -280,6 +280,37 @@ class BodyTest(unittest.TestCase):
         self.assertIn("| Fix every file | - | 10.00 s | - | - | - | new |", body)
         self.assertNotIn("Nothing stands out", body)
 
+    def test_one_unreadable_published_row_costs_only_that_row(self):
+        broken = scenario((3.0, 3.0, 3.1))
+        del broken["prek"]["median"]
+        published = results(scenario((10.0, 10.0, 10.1)), hk="1.9.0")
+        published["scenarios"].append({"key": "check-all", "title": "Check every file", "results": broken})
+        refreshed = results(scenario((13.0, 13.0, 13.1)))
+        refreshed["scenarios"].append(
+            {"key": "check-all", "title": "Check every file", "results": scenario((3.0, 3.0, 3.1))}
+        )
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("### hk 1.9.0 to 2.0.0", body)
+        self.assertIn("\n1 not compared, 1 slower.\n", body)
+        self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
+        self.assertIn(
+            "- **Check every file**: the published row could not be read, so this row was not compared.",
+            body,
+        )
+        self.assertIn("| Check every file | - | 3.00 s | - | - | - | not compared |", body)
+
+    def test_a_published_file_without_its_hk_version_is_still_compared(self):
+        published = results(scenario((10.0, 10.0, 10.1)))
+        del published["versions"]["hk"]
+        refreshed = results(scenario((13.0, 13.0, 13.1)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("### hk 2.0.0, published version not recorded", body)
+        self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
+
     def test_no_verdict_name_holds_the_comma_that_separates_the_counts(self):
         for verdict in refresh_report.VERDICTS:
             self.assertNotIn(",", verdict)
