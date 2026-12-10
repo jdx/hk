@@ -140,6 +140,46 @@ EOF_CONFIG
     assert_file_contains pkg/pkg/a.in '^B$'
 }
 
+@test "patches that reach a job input under another name wait for ordinary commands" {
+    _setup_isolation
+    mkdir pkg
+    ln -s pkg alias
+    printf 'before\n' > pkg/a.in
+    # A's input is alias/a.in and its patch names pkg/a.in, the same file. File
+    # locks go by the path as written, so A's lock does not hold B off.
+    cat > a.patch <<'PATCH'
+--- pkg/a.in
++++ pkg/a.in
+@@ -1 +1 @@
+-before
++after
+PATCH
+    cat > hk.pkl <<EOF_CONFIG
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+                glob = "alias/a.in"
+                check_diff = "python3 wait.py b-started && cat a.patch; exit 1"
+                fix = "touch a-fixer-ran"
+            }
+            ["b"] {
+                glob = "pkg/a.in"
+                check = "touch b-started; if python3 wait.py pkg/a.in after; then touch overlapped; fi"
+            }
+        }
+    }
+}
+EOF_CONFIG
+    _run_isolated_fix alias/a.in pkg/a.in
+    assert_success
+    assert_file_not_exists overlapped
+    assert_file_not_exists a-fixer-ran
+    assert_file_contains pkg/a.in '^after$'
+}
+
 @test "ordinary fixers on disjoint inputs still run concurrently" {
     _setup_isolation
     cat > hk.pkl <<EOF_CONFIG

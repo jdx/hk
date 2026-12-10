@@ -8,7 +8,7 @@
 
 use indexmap::IndexSet;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use xx::file::display_path;
 
 use super::types::Step;
@@ -18,10 +18,11 @@ pub(crate) struct DiffFiles {
     pub files: Vec<PathBuf>,
     pub created: Vec<PathBuf>,
     pub extras: Vec<PathBuf>,
-    /// Paths in the step's `dir`, where the patch is applied, that are not job
-    /// files although the same path read from the root is one, or that do not
-    /// exist yet. Applying the patch can change them, and the job holds no
-    /// lock on them.
+    /// Paths the patch changes that the job holds no lock on. A path in the
+    /// step's `dir`, where the patch is applied, that is not a job file
+    /// although the same path read from the root is one, or that does not
+    /// exist yet. Or a path that names a job file only once resolved, as
+    /// through a symlink: file locks go by the path as written.
     pub outside_job: Vec<PathBuf>,
 }
 
@@ -206,8 +207,10 @@ impl Step {
 /// every file up front stats each component of each path, which takes tens of
 /// milliseconds for a job of a few thousand files.
 ///
-/// The third list holds the readings in `dir` that exist and name no job file
-/// although the same path read from the root names one.
+/// The third list holds the paths a patch would change without a lock of the
+/// job's on them: the readings in `dir` that exist and name no job file
+/// although the same path read from the root names one, and the paths that
+/// name a job file only once resolved.
 fn match_listed_files(
     original_files: &[PathBuf],
     listed: &[Vec<PathBuf>],
@@ -265,7 +268,7 @@ fn match_listed_files(
                     }
                 }
             }
-            if !names_job_file {
+            if !names_job_file || !spelled_as_job_file(in_dir, &originals) {
                 strays.push(in_dir.clone());
             }
         }
@@ -290,8 +293,8 @@ fn match_listed_files(
             if hits.is_empty() {
                 extras.extend(canonical.into_iter().next());
             } else {
-                if let [in_dir, _] = canonical.as_slice()
-                    && !by_canonical.contains_key(in_dir)
+                if matches!(canonical.as_slice(), [in_dir, _] if !by_canonical.contains_key(in_dir))
+                    || !spelled_as_job_file(&readings[0], &originals)
                 {
                     strays.push(readings[0].clone());
                 }
@@ -309,6 +312,32 @@ fn match_listed_files(
         extras.into_iter().collect(),
         strays,
     )
+}
+
+/// Whether `path` is one of the job's files as the job spells it, resolving no
+/// symlink: without `.` components, and relative to where hk runs or absolute.
+/// A job's file locks cover a path only under that spelling.
+fn spelled_as_job_file(path: &Path, originals: &HashSet<&Path>) -> bool {
+    let mut plain = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            // What `..` names depends on whether the component before it is a
+            // symlink.
+            Component::ParentDir => return false,
+            component => plain.push(component),
+        }
+    }
+    if originals.contains(plain.as_path()) {
+        return true;
+    }
+    let Ok(cwd) = std::env::current_dir() else {
+        return false;
+    };
+    match plain.strip_prefix(&cwd) {
+        Ok(relative) => originals.contains(relative),
+        Err(_) => plain.is_relative() && originals.contains(cwd.join(&plain).as_path()),
+    }
 }
 
 #[cfg(test)]
@@ -474,6 +503,50 @@ mod tests {
         let parsed = step.filter_files_from_check_diff(std::slice::from_ref(&in_pkg), &diff, None);
         assert_eq!(parsed.files, vec![in_pkg]);
         assert!(parsed.outside_job.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_diff_reports_a_path_that_names_a_job_file_only_once_resolved() {
+        // `alias` links to `pkg`: `alias/x` and `pkg/x` are one file with two
+        // lock keys.
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().canonicalize().unwrap().join("pkg");
+        std::fs::create_dir(&pkg).unwrap();
+        std::fs::write(pkg.join("x"), "x\n").unwrap();
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&pkg, &alias).unwrap();
+        let job_file = alias.join("x");
+        let step = Step::default();
+        let diff_for =
+            |path: &Path| format!("--- {0}\n+++ {0}\n@@ -1 +1 @@\n-x\n+y\n", path.display());
+
+        let parsed = step.filter_files_from_check_diff(
+            std::slice::from_ref(&job_file),
+            &diff_for(&pkg.join("x")),
+            None,
+        );
+        assert_eq!(parsed.files, vec![job_file.clone()]);
+        assert!(parsed.extras.is_empty());
+        assert_eq!(parsed.outside_job, vec![pkg.join("x")]);
+
+        // Another spelling of the job file's own path is the same lock key.
+        // Tests run from the crate root, so `Cargo.toml` is a file here.
+        let relative = PathBuf::from("Cargo.toml");
+        let absolute = std::env::current_dir().unwrap().join(&relative);
+        for (job_file, listed) in [
+            (&relative, &absolute),
+            (&absolute, &relative),
+            (&relative, &PathBuf::from("./Cargo.toml")),
+        ] {
+            let parsed = step.filter_files_from_check_diff(
+                std::slice::from_ref(job_file),
+                &diff_for(listed),
+                None,
+            );
+            assert_eq!(parsed.files, vec![job_file.clone()]);
+            assert!(parsed.outside_job.is_empty(), "{}", listed.display());
+        }
     }
 
     #[cfg(unix)]
