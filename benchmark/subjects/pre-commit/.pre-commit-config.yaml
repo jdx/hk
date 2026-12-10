@@ -2,6 +2,10 @@
 # files into batches across CPUs. ../prek/.pre-commit-config.yaml is this file
 # plus prek's `priority` settings, and setup.sh checks that nothing else differs.
 #
+# black and ruff use every CPU themselves, so `require_serial` gives each of
+# them all its files in one process. A process per batch would start several
+# times more workers than there are CPUs.
+#
 # Fix hooks run at the pre-commit stage. The check hooks are the same tools in
 # read-only mode, run with `--hook-stage manual`.
 repos:
@@ -13,6 +17,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - pre-commit
       - id: ruff-format
@@ -21,6 +26,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - pre-commit
       - id: ruff
@@ -29,6 +35,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - pre-commit
       - id: prettier
@@ -72,6 +79,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - manual
       - id: ruff-format-check
@@ -80,6 +88,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - manual
       - id: ruff-check
@@ -88,6 +97,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         stages:
           - manual
       - id: prettier-check

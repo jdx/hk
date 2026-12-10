@@ -17,6 +17,10 @@
 # Every check hook (`--hook-stage manual`) has priority 0, prek's equivalent of
 # lefthook's `parallel: true`: they write nothing, except that the whitespace
 # ones write on the dirty tree, where only the exit code counts (see below).
+#
+# black and ruff use every CPU themselves, so `require_serial` gives each of
+# them all its files in one process. A process per batch would start several
+# times more workers than there are CPUs.
 repos:
   - repo: local
     hooks:
@@ -26,6 +30,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 10
         stages:
           - pre-commit
@@ -35,6 +40,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 20
         stages:
           - pre-commit
@@ -44,6 +50,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 30
         stages:
           - pre-commit
@@ -93,6 +100,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 0
         stages:
           - manual
@@ -102,6 +110,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 0
         stages:
           - manual
@@ -111,6 +120,7 @@ repos:
         language: system
         types:
           - python
+        require_serial: true
         priority: 0
         stages:
           - manual

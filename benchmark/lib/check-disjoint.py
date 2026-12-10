@@ -37,7 +37,11 @@ def prek_groups(config, files):
     groups = {}
     for repo in config["repos"]:
         for hook in repo["hooks"]:
-            if PREK_STAGE in hook.get("stages", [PREK_STAGE]) and "priority" in hook:
+            if PREK_STAGE in hook.get("stages", [PREK_STAGE]):
+                # Without one, prek uses the hook's position in the file, which
+                # can equal a priority another hook sets.
+                if "priority" not in hook:
+                    sys.exit(f"error: prek hook {hook['id']} needs a `priority` for check-disjoint.py to group it")
                 matches = prek_matcher(hook)
                 groups.setdefault(hook["priority"], []).append((hook["id"], {f for f in files if matches(f)}))
     for priority, members in sorted(groups.items()):
