@@ -325,6 +325,11 @@ jobs:
       - run: mise x -- aube install
       - name: mise run test:cargo
         run: mise run test:cargo
+      # The script that writes the benchmark refresh pull request's
+      # description. It only ever runs on Linux.
+      - name: Test the benchmark scripts
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: python3 -m unittest discover -s benchmark -p 'test_*.py'
       - name: mise run render
         run: mise run render
       - name: assert render produces no diff

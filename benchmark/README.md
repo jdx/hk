@@ -55,3 +55,10 @@ released hk on the pinned `jdx-perf-v1` runner. It then opens a pull request
 that changes only `benchmark/results.json`, from a new `benchmark-refresh-…`
 branch, and closes the pull request of any earlier refresh. Review the numbers
 before merging, because the docs page is rebuilt from that file.
+
+`refresh_report.py` writes that pull request's description. It compares hk's
+refreshed rows with the published ones and lists what needs a look first: a row
+that slowed by more than 10% when the other tools did not, and a tool that newly
+beat hk in every timed run. The other tools share the runner, the fixture and
+the linters with hk, so a change they all made is not reported as hk's. Run its
+tests with `python3 -m unittest discover -s benchmark -p 'test_*.py'`.
