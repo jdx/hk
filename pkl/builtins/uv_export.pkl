@@ -29,39 +29,37 @@ uv_export = new Config.Step {
   // requirements.txt, which is not among the step's files, so hk would warn that it names a
   // file outside the job before applying it.
   check = new Config.CommandSpec {
-    command =
-      new Config.Command {
-        argv =
-          List(
-            "hk",
-            "util",
-            "format-diff",
-            "--no-stdin",
-            "requirements.txt",
-            "--",
-            "uv",
-            "export",
-            "--frozen",
-            "--no-header",
-            "--quiet",
-          )
-      }
+    command = new Config.Command {
+      argv =
+        List(
+          "hk",
+          "util",
+          "format-diff",
+          "--no-stdin",
+          "requirements.txt",
+          "--",
+          "uv",
+          "export",
+          "--frozen",
+          "--no-header",
+          "--quiet",
+        )
+    }
     effect = "read"
   }
   fix = new Config.CommandSpec {
-    command =
-      new Config.Command {
-        argv =
-          List(
-            "uv",
-            "export",
-            "--frozen",
-            "--no-header",
-            "--quiet",
-            "--output-file",
-            "requirements.txt",
-          )
-      }
+    command = new Config.Command {
+      argv =
+        List(
+          "uv",
+          "export",
+          "--frozen",
+          "--no-header",
+          "--quiet",
+          "--output-file",
+          "requirements.txt",
+        )
+    }
     effect = "write"
   }
   tests {
