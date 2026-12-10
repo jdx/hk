@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.16.1](https://github.com/jdx/hk/compare/v2.16.0..v2.16.1) - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- **(init)** generate hk.pkl with top-level steps as the docs show by [@jdx](https://github.com/jdx) in [#2047](https://github.com/jdx/hk/pull/2047)
+- **(step)** apply check_diff patches for several files without a final newline by [@jdx](https://github.com/jdx) in [#2044](https://github.com/jdx/hk/pull/2044)
+
+### 📚 Documentation
+
+- refresh competitor benchmark for v2.16.0 by [@jdx](https://github.com/jdx) in [#2036](https://github.com/jdx/hk/pull/2036)
+
+### 🛡️ Security
+
+- **(builtins)** format YAML batches in one yq run with yq 4.54.3 by [@jdx](https://github.com/jdx) in [#2045](https://github.com/jdx/hk/pull/2045)
+
+### 🔍 Other Changes
+
+- **(benchmark)** lead refresh pull requests with what changed by [@jdx](https://github.com/jdx) in [#2040](https://github.com/jdx/hk/pull/2040)
+- **(ci)** update mbx action to v1.10.0 so empty cache volumes restore from the GitHub cache by [@jdx](https://github.com/jdx) in [#2046](https://github.com/jdx/hk/pull/2046)
+
+### 📦️ Dependency Updates
+
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2031](https://github.com/jdx/hk/pull/2031)
+- update jdx/packslip action to v1.11.6 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2033](https://github.com/jdx/hk/pull/2033)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2035](https://github.com/jdx/hk/pull/2035)
+- update dependency communique to latest by [@renovate[bot]](https://github.com/renovate[bot]) in [#2034](https://github.com/jdx/hk/pull/2034)
+- update rust crate usage-rs to v7.6.0 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2037](https://github.com/jdx/hk/pull/2037)
+
 ## [2.16.0](https://github.com/jdx/hk/compare/v2.15.0..v2.16.0) - 2026-12-07
 
 ### 🚀 Features
