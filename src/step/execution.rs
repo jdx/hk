@@ -574,7 +574,7 @@ impl Step {
                                     // Parse according to the check-first command that actually ran.
                                     // Platform-specific Script values can be empty, in which case
                                     // check_first_cmd falls back to the next available command.
-                                    let (files, created, extras) = if matches!(
+                                    let (files, created, extras, applies_outside_job) = if matches!(
                                         check_first_cmd,
                                         Some(CheckFirstCmd::Diff(_))
                                     ) {
@@ -598,7 +598,7 @@ impl Step {
                                             };
                                             path.strip_prefix(&root).unwrap_or(&path).to_path_buf()
                                         }).collect::<Vec<_>>();
-                                        (parsed.files, created, parsed.extras)
+                                        (parsed.files, created, parsed.extras, parsed.applies_outside_job)
                                     } else if matches!(
                                         check_first_cmd,
                                         Some(CheckFirstCmd::ListFiles(_))
@@ -609,9 +609,9 @@ impl Step {
                                             stdout,
                                             dir.as_deref(),
                                         );
-                                        (files, Vec::new(), extras)
+                                        (files, Vec::new(), extras, false)
                                     } else {
-                                        (job.files.clone(), Vec::new(), Vec::new())
+                                        (job.files.clone(), Vec::new(), Vec::new(), false)
                                     };
                                     // Files the output names outside this job, which it
                                     // holds no locks on.
@@ -738,8 +738,11 @@ impl Step {
                                             // this job holds write locks on changes nothing
                                             // another command or staging can reach, exactly as a
                                             // fixer writing them, so it keeps shared access. A
-                                            // stomp step holds no file locks.
+                                            // stomp step holds no file locks, and a path that
+                                            // names a job file from the root can name another
+                                            // file in the step's `dir`, where the patch applies.
                                             let confined = !names_other_files
+                                                && !applies_outside_job
                                                 && newly_created.is_empty()
                                                 && job.holds_write_locks();
                                             let _diff_guard = if confined {

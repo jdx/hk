@@ -18,6 +18,10 @@ pub(crate) struct DiffFiles {
     pub files: Vec<PathBuf>,
     pub created: Vec<PathBuf>,
     pub extras: Vec<PathBuf>,
+    /// A path that names a job file read from the root names another file, or
+    /// none, in the step's `dir`, which is where the patch is applied. Applying
+    /// the patch can then change a file the job holds no lock on.
+    pub applies_outside_job: bool,
 }
 
 /// Attempt to canonicalize a path, falling back to the original if it fails.
@@ -159,22 +163,30 @@ impl Step {
         // reading that names a job file matches: an extra file only means the
         // fixer or staging touches one it didn't need to, while picking one
         // reading could lose the fix to the other.
+        // A path with no file in `dir` has only its root reading, yet `dir` is
+        // where the patch looks for it.
+        let mut missing_in_dir = false;
         let readings: Vec<Vec<PathBuf>> = listed
             .into_iter()
             .map(|path| {
                 let path = Path::new(&path);
                 let in_dir = dir
                     .filter(|_| path.is_relative())
-                    .map(|dir| Path::new(dir).join(path))
-                    .filter(|in_dir| in_dir.symlink_metadata().is_ok());
+                    .map(|dir| Path::new(dir).join(path));
+                let in_dir = in_dir.filter(|in_dir| {
+                    let exists = in_dir.symlink_metadata().is_ok();
+                    missing_in_dir |= !exists;
+                    exists
+                });
                 in_dir.into_iter().chain([path.to_path_buf()]).collect()
             })
             .collect();
-        let (files, extras) = match_listed_files(original_files, &readings);
+        let (files, extras, strays) = match_listed_files(original_files, &readings);
         DiffFiles {
             files,
             created: created.into_iter().map(PathBuf::from).collect(),
             extras,
+            applies_outside_job: missing_in_dir || !strays.is_empty(),
         }
     }
 }
@@ -190,10 +202,13 @@ impl Step {
 /// canonicalized and compared with every file canonicalized. Canonicalizing
 /// every file up front stats each component of each path, which takes tens of
 /// milliseconds for a job of a few thousand files.
+///
+/// The third list holds the readings in `dir` that exist and name no job file
+/// although the same path read from the root names one.
 fn match_listed_files(
     original_files: &[PathBuf],
     listed: &[Vec<PathBuf>],
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
+) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let originals: HashSet<&Path> = original_files.iter().map(PathBuf::as_path).collect();
     let mut matched: HashSet<&Path> = HashSet::new();
     let mut unmatched: Vec<&[PathBuf]> = Vec::new();
@@ -201,6 +216,7 @@ fn match_listed_files(
     // did: `dir` may be a symlink, so its reading can name a job file only once
     // canonicalized. A root reading that doesn't match is just not a job file.
     let mut unmatched_in_dir: Vec<&PathBuf> = Vec::new();
+    let mut strays: Vec<PathBuf> = Vec::new();
     for readings in listed {
         let direct: Vec<&Path> = readings
             .iter()
@@ -225,6 +241,7 @@ fn match_listed_files(
             .ok()
             .and_then(|cwd| cwd.canonicalize().ok());
         for in_dir in unmatched_in_dir {
+            let mut names_job_file = false;
             // With the whole path resolved, and with only its directory
             // resolved: a job file can itself be a symlink, which the job names
             // by its own path rather than its target's.
@@ -241,8 +258,12 @@ fn match_listed_files(
                 for candidate in [Some(path.as_path()), relative].into_iter().flatten() {
                     if let Some(&original) = originals.get(candidate) {
                         matched.insert(original);
+                        names_job_file = true;
                     }
                 }
+            }
+            if !names_job_file {
+                strays.push(in_dir.clone());
             }
         }
     }
@@ -266,6 +287,11 @@ fn match_listed_files(
             if hits.is_empty() {
                 extras.extend(canonical.into_iter().next());
             } else {
+                if let [in_dir, _] = canonical.as_slice()
+                    && !by_canonical.contains_key(in_dir)
+                {
+                    strays.push(readings[0].clone());
+                }
                 matched.extend(hits);
             }
         }
@@ -275,7 +301,11 @@ fn match_listed_files(
         .filter(|f| matched.contains(f.as_path()))
         .cloned()
         .collect();
-    (files.into_iter().collect(), extras.into_iter().collect())
+    (
+        files.into_iter().collect(),
+        extras.into_iter().collect(),
+        strays,
+    )
 }
 
 #[cfg(test)]
@@ -332,6 +362,7 @@ mod tests {
             files,
             created,
             extras,
+            ..
         } = step.filter_files_from_check_diff(&[c.clone(), b.clone(), a.clone()], &diff, None);
         // Job order is kept; `./b.txt` names `b.txt` once canonicalized.
         assert_eq!(files, vec![b, a]);
@@ -350,6 +381,7 @@ mod tests {
             files: matched,
             created,
             extras,
+            ..
         } = step.filter_files_from_check_diff(&files, stdout, None);
         assert_eq!(matched, vec![tabbed]);
         assert!(created.is_empty());
@@ -401,6 +433,44 @@ mod tests {
             step.filter_files_from_check_diff(std::slice::from_ref(&in_pkg), diff, pkg.to_str());
         assert_eq!(files, vec![in_pkg]);
         assert!(extras.is_empty());
+    }
+
+    #[test]
+    fn check_diff_reports_a_path_that_names_another_file_in_the_steps_dir() {
+        // The patch is applied in `pkg`, so it changes `pkg/x` whichever file
+        // `a/x` matched.
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().join("pkg");
+        std::fs::create_dir(&pkg).unwrap();
+        let in_pkg = pkg.join("x");
+        let at_root = PathBuf::from("x");
+        let step = Step::default();
+        let diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-x\n+y\n";
+        let parse =
+            |files: &[PathBuf]| step.filter_files_from_check_diff(files, diff, pkg.to_str());
+
+        // No `pkg/x`: the patch finds no file there now, but one can appear.
+        let parsed = parse(std::slice::from_ref(&at_root));
+        assert_eq!(parsed.files, vec![at_root.clone()]);
+        assert!(parsed.extras.is_empty());
+        assert!(parsed.applies_outside_job);
+
+        // `pkg/x` exists and only the root `x` is a job file.
+        std::fs::write(&in_pkg, "x\n").unwrap();
+        let parsed = parse(std::slice::from_ref(&at_root));
+        assert_eq!(parsed.files, vec![at_root.clone()]);
+        assert!(parsed.extras.is_empty());
+        assert!(parsed.applies_outside_job);
+
+        // `pkg/x` is a job file, alone or with the root `x`.
+        assert!(!parse(std::slice::from_ref(&in_pkg)).applies_outside_job);
+        assert!(!parse(&[at_root, in_pkg.clone()]).applies_outside_job);
+
+        // Without a `dir` the path has one reading.
+        let diff = format!("--- {0}\n+++ {0}\n@@ -1 +1 @@\n-x\n+y\n", in_pkg.display());
+        let parsed = step.filter_files_from_check_diff(std::slice::from_ref(&in_pkg), &diff, None);
+        assert_eq!(parsed.files, vec![in_pkg]);
+        assert!(!parsed.applies_outside_job);
     }
 
     #[cfg(unix)]

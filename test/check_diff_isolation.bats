@@ -99,6 +99,47 @@ EOF_CONFIG
     _assert_command_excludes_patch read
 }
 
+@test "patches applied in the step dir to files outside job inputs wait for ordinary commands" {
+    _setup_isolation
+    mkdir -p pkg/pkg
+    printf 'input\n' > pkg/a.in
+    printf 'before\n' > pkg/pkg/a.in
+    # A runs in pkg and prints a path relative to the root. That path names
+    # A's input, but the patch applies in pkg, where it names pkg/pkg/a.in.
+    cat > a.patch <<'PATCH'
+--- pkg/a.in
++++ pkg/a.in
+@@ -1 +1 @@
+-before
++after
+PATCH
+    cat > hk.pkl <<EOF_CONFIG
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+                dir = "pkg"
+                glob = "a.in"
+                check_diff = "python3 ../wait.py ../b-started && cat ../a.patch; exit 1"
+                fix = "touch ../a-fixer-ran"
+            }
+            ["b"] {
+                glob = "b.in"
+                fix = "touch b-started; if python3 wait.py pkg/pkg/a.in after; then touch overlapped; fi; echo B > pkg/pkg/a.in"
+            }
+        }
+    }
+}
+EOF_CONFIG
+    _run_isolated_fix pkg/a.in
+    assert_success
+    assert_file_not_exists overlapped
+    assert_file_exists a-fixer-ran
+    assert_file_contains pkg/pkg/a.in '^B$'
+}
+
 @test "ordinary fixers on disjoint inputs still run concurrently" {
     _setup_isolation
     cat > hk.pkl <<EOF_CONFIG
