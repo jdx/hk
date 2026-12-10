@@ -7791,6 +7791,48 @@
             "examples": [],
             "headings": []
           },
+          "check-portable-filenames": {
+            "full_cmd": ["util", "check-portable-filenames"],
+            "usage": "util check-portable-filenames <FILES>…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "FILES",
+                "usage": "<FILES>…",
+                "help": "Files to check for names that are not portable across Windows, macOS and Linux",
+                "help_first_line": "Files to check for names that are not portable across Windows, macOS and Linux",
+                "required": true,
+                "double_dash": "Optional",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Check for filenames that can't be checked out on Windows, macOS and Linux alike",
+            "name": "check-portable-filenames",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "check-shebang-scripts-are-executable": {
             "full_cmd": ["util", "check-shebang-scripts-are-executable"],
             "usage": "util check-shebang-scripts-are-executable <FILES>…",
