@@ -105,6 +105,7 @@ const BUILTINS: &[(&str, &[(&str, &str)])] = &[
                 "check-executables-have-shebangs",
                 "check_executables_have_shebangs",
             ),
+            ("check-illegal-windows-names", "check_portable_filenames"),
             ("check-merge-conflict", "check_merge_conflict"),
             (
                 "check-shebang-scripts-are-executable",
@@ -1062,6 +1063,23 @@ repos:
         assert!(matches!(
             step(&m, "pre-commit", "black").action,
             Action::Delegate(_)
+        ));
+    }
+
+    #[test]
+    fn illegal_windows_names_become_portable_filenames() {
+        let m = migrate(
+            r#"
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v5.0.0
+  hooks:
+  - id: check-illegal-windows-names
+"#,
+        );
+        assert!(matches!(
+            step(&m, "pre-commit", "check-illegal-windows-names").action,
+            Action::Builtin("check_portable_filenames")
         ));
     }
 

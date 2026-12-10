@@ -617,6 +617,10 @@ By default, any scope is accepted. An empty list allows only unscoped commits.
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <FILES>... help="Files to check"
     }
+    cmd check-portable-filenames help="Check for filenames that can't be checked out on Windows, macOS and Linux alike" effect=read {
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <FILES>... help="Files to check for names that are not portable across Windows, macOS and Linux"
+    }
     cmd check-shebang-scripts-are-executable help="Check that files with shebangs are executable" effect=read {
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <FILES>... help="Files to check"

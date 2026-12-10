@@ -72,6 +72,7 @@
 - [util check-conventional-commit](https://hk.jdx.dev/cli/util/check-conventional-commit.html): Check that a commit message follows the Conventional Commits format
 - [util check-executables-have-shebangs](https://hk.jdx.dev/cli/util/check-executables-have-shebangs.html): Check that executable files have shebangs
 - [util check-merge-conflict](https://hk.jdx.dev/cli/util/check-merge-conflict.html): Check for merge conflict markers
+- [util check-portable-filenames](https://hk.jdx.dev/cli/util/check-portable-filenames.html): Check for filenames that can't be checked out on Windows, macOS and Linux alike
 - [util check-shebang-scripts-are-executable](https://hk.jdx.dev/cli/util/check-shebang-scripts-are-executable.html): Check that files with shebangs are executable
 - [util check-symlinks](https://hk.jdx.dev/cli/util/check-symlinks.html): Check for broken symlinks
 - [util destroyed-symlinks](https://hk.jdx.dev/cli/util/destroyed-symlinks.html): Check for symlinks replaced by regular files containing their target path

@@ -1,0 +1,49 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+
+@Builtins.meta {
+  category = "Special Purpose"
+  description = "Detect filenames that can't be checked out on Windows, macOS and Linux alike"
+}
+check_portable_filenames = new Config.Step {
+  glob = "**/*"
+  // Only file names matter, never contents, so the default filters would wrongly
+  // skip the step when a changeset holds only binary files or symlinks, whose
+  // names can be just as unportable.
+  allow_binary = true
+  allow_symlinks = true
+  check = new Config.CommandSpec {
+    command = new Config.Command { argv = List("hk", "util", "check-portable-filenames", "{{files}}") }
+    effect = "read"
+  }
+  tests {
+    ["detects reserved device names"] {
+      run = "check"
+      write = new Mapping<String, String> {
+        ["{{tmp}}/aux.txt"] = "content\n"
+      }
+      expect {
+        code = 1
+        stdout = "\"aux\" is a reserved device name on Windows"
+      }
+    }
+    ["detects characters Windows does not allow"] {
+      run = "check"
+      write = new Mapping<String, String> {
+        ["{{tmp}}/notes:draft.md"] = "content\n"
+      }
+      expect {
+        code = 1
+        stdout = "contains ':', which Windows does not allow"
+      }
+    }
+    ["passes portable names"] {
+      run = "check"
+      write = new Mapping<String, String> {
+        ["{{tmp}}/console.log"] = "content\n"
+        ["{{tmp}}/src/main.rs"] = "content\n"
+      }
+      expect { code = 0 }
+    }
+  }
+}
