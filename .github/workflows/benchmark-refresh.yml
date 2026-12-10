@@ -42,7 +42,6 @@ jobs:
     outputs:
       drift: ${{ steps.drift.outputs.drift }}
       release: ${{ steps.drift.outputs.release }}
-      measured: ${{ steps.drift.outputs.measured }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +60,6 @@ jobs:
           PUBLISHED=$(jq -r '.schema // empty' benchmark/results.json 2>/dev/null || true)
           echo "latest release: $RELEASE, measured: ${MEASURED:-<none>}, schema: ${PUBLISHED:-<none>} (want $SCHEMA), force: $FORCE"
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
-          echo "measured=$MEASURED" >> "$GITHUB_OUTPUT"
           if [ "$FORCE" = "true" ] || [ "$RELEASE" != "$MEASURED" ] || [ "$PUBLISHED" != "$SCHEMA" ]; then
             echo "drift=true" >> "$GITHUB_OUTPUT"
           else
@@ -192,7 +190,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.HK_GH_TOKEN }}
           GH_TOKEN: ${{ secrets.HK_GH_TOKEN }}
           RELEASE: ${{ needs.check.outputs.release }}
-          MEASURED: ${{ needs.check.outputs.measured }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -o pipefail
@@ -206,22 +203,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config core.hooksPath /dev/null
-          table=$(jq -r '
-            .scenarios[] as $s
-            | "| \($s.title) | " + ([ $s.results | to_entries[]
-                | "\(.key) \(.value.median * 1000 | round) ms\(if .value.correct.passed < .value.correct.total then " (wrong \(.value.correct.total - .value.correct.passed)/\(.value.correct.total))" else "" end)"
-              ] | join("<br>")) + " |"' benchmark/results.json)
-          cat > "$RUNNER_TEMP/body.md" <<EOF
-          Re-measured hk against lefthook, pre-commit and prek for hk v${RELEASE} (previously ${MEASURED:-none}) on the jdx-perf-v1 runner. Merging updates the numbers on https://hk.jdx.dev/benchmarks.
-
-          | Scenario | Median wall time |
-          | --- | --- |
-          ${table}
-
-          Every tool produced the right files in every timed sample; otherwise this pull request would not exist. Check the numbers against the previous release before merging.
-
-          Workflow run: ${RUN_URL}
-          EOF
+          # What the site shows now. The staged file is this run's, and HEAD
+          # is still main, so the published one is read from there. The first
+          # refresh has none, and every row then reads as new.
+          if ! git show HEAD:benchmark/results.json > "$RUNNER_TEMP/published.json" 2>/dev/null; then
+            rm -f "$RUNNER_TEMP/published.json"
+          fi
+          # Leads with what moved since the published numbers and whether the
+          # other tools moved with hk, then lists every tool's numbers. The
+          # script is the one from the commit this workflow runs at, not from
+          # the main checked out above: a run dispatched from a branch gets
+          # that branch's workflow, and main may not have its script yet.
+          git show "$GITHUB_SHA:benchmark/refresh_report.py" > "$RUNNER_TEMP/refresh_report.py"
+          python3 "$RUNNER_TEMP/refresh_report.py" \
+            --published "$RUNNER_TEMP/published.json" \
+            --refreshed benchmark/results.json \
+            --run-url "$RUN_URL" > "$RUNNER_TEMP/body.md"
 
           # Every refresh pushes a new branch. GitHub rejects a push from a
           # token without `workflow` scope that moves a branch across a
