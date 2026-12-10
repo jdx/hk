@@ -99,6 +99,87 @@ EOF_CONFIG
     _assert_command_excludes_patch read
 }
 
+@test "patches applied in the step dir to files outside job inputs wait for ordinary commands" {
+    _setup_isolation
+    mkdir -p pkg/pkg
+    printf 'input\n' > pkg/a.in
+    printf 'before\n' > pkg/pkg/a.in
+    # A runs in pkg and prints a path relative to the root. That path names
+    # A's input, but the patch applies in pkg, where it names pkg/pkg/a.in.
+    cat > a.patch <<'PATCH'
+--- pkg/a.in
++++ pkg/a.in
+@@ -1 +1 @@
+-before
++after
+PATCH
+    cat > hk.pkl <<EOF_CONFIG
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+                dir = "pkg"
+                glob = "a.in"
+                check_diff = "python3 ../wait.py ../b-started && cat ../a.patch; exit 1"
+                fix = "touch ../a-fixer-ran"
+            }
+            ["b"] {
+                glob = "b.in"
+                fix = "touch b-started; if python3 wait.py pkg/pkg/a.in after; then touch overlapped; fi; echo B > pkg/pkg/a.in"
+            }
+        }
+    }
+}
+EOF_CONFIG
+    _run_isolated_fix pkg/a.in
+    assert_success
+    assert_file_not_exists overlapped
+    assert_file_exists a-fixer-ran
+    assert_file_contains pkg/pkg/a.in '^B$'
+}
+
+@test "patches that reach a job input under another name wait for ordinary commands" {
+    _setup_isolation
+    mkdir pkg
+    ln -s pkg alias
+    printf 'before\n' > pkg/a.in
+    # A's input is alias/a.in and its patch names pkg/a.in, the same file. File
+    # locks go by the path as written, so A's lock does not hold B off.
+    cat > a.patch <<'PATCH'
+--- pkg/a.in
++++ pkg/a.in
+@@ -1 +1 @@
+-before
++after
+PATCH
+    cat > hk.pkl <<EOF_CONFIG
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+                glob = "alias/a.in"
+                check_diff = "python3 wait.py b-started && cat a.patch; exit 1"
+                fix = "touch a-fixer-ran"
+            }
+            ["b"] {
+                glob = "pkg/a.in"
+                check = "touch b-started; if python3 wait.py pkg/a.in after; then touch overlapped; fi"
+            }
+        }
+    }
+}
+EOF_CONFIG
+    _run_isolated_fix alias/a.in pkg/a.in
+    assert_success
+    assert_file_not_exists overlapped
+    assert_file_not_exists a-fixer-ran
+    assert_file_contains pkg/a.in '^after$'
+}
+
 @test "ordinary fixers on disjoint inputs still run concurrently" {
     _setup_isolation
     cat > hk.pkl <<EOF_CONFIG
@@ -119,6 +200,41 @@ EOF_CONFIG
     assert_file_contains b.in '^fixed$'
 }
 
+@test "patches confined to job inputs apply alongside ordinary commands" {
+    _setup_isolation
+    cat > a.patch <<'PATCH'
+--- a.in
++++ a.in
+@@ -1 +1 @@
+-input
++after
+PATCH
+    # B fails unless A's patch lands while B is still running: the patch
+    # changes only a file A holds a write lock on, as a fixer would.
+    cat > hk.pkl <<EOF_CONFIG
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+                glob = "a.in"
+                check_diff = "python3 wait.py b-started && cat a.patch; exit 1"
+            }
+            ["b"] {
+                glob = "b.in"
+                fix = "touch b-started; python3 wait.py a.in after && touch overlapped"
+            }
+        }
+    }
+}
+EOF_CONFIG
+    _run_isolated_fix
+    assert_success
+    assert_file_exists overlapped
+    assert_file_contains a.in '^after$'
+}
+
 _assert_followup_isolation() {
     _setup_isolation
     local check_after_diff="$1"
@@ -126,11 +242,13 @@ _assert_followup_isolation() {
         # A rejected patch triggers the fallback fixer without modifying files.
         printf 'different\n' > shared.txt
     fi
+    # B's patch names a file outside its inputs, so it needs exclusive access.
+    printf 'before\n' > other.txt
     cat > b.patch <<'PATCH'
---- b.in
-+++ b.in
+--- other.txt
++++ other.txt
 @@ -1 +1 @@
--input
+-before
 +B
 PATCH
     cat > hk.pkl <<EOF_CONFIG
@@ -161,14 +279,14 @@ hooks {
 EOF_CONFIG
     cat > followup.sh <<'SCRIPT'
 touch followup-started
-if python3 wait.py b.in B; then touch overlapped; fi
+if python3 wait.py other.txt B; then touch overlapped; fi
 touch followup-finished
 SCRIPT
     _run_isolated_fix
     assert_success
     assert_file_not_exists overlapped
     assert_file_exists followup-finished
-    assert_file_contains b.in '^B$'
+    assert_file_contains other.txt '^B$'
 }
 
 @test "fallback fixer reacquires access before another patch applies" {

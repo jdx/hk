@@ -20,7 +20,7 @@ use indexmap::IndexSet;
 use itertools::Itertools;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
@@ -574,7 +574,7 @@ impl Step {
                                     // Parse according to the check-first command that actually ran.
                                     // Platform-specific Script values can be empty, in which case
                                     // check_first_cmd falls back to the next available command.
-                                    let (files, created, extras) = if matches!(
+                                    let (files, created, extras, outside_job, diff_dir) = if matches!(
                                         check_first_cmd,
                                         Some(CheckFirstCmd::Diff(_))
                                     ) {
@@ -598,7 +598,17 @@ impl Step {
                                             };
                                             path.strip_prefix(&root).unwrap_or(&path).to_path_buf()
                                         }).collect::<Vec<_>>();
-                                        (parsed.files, created, parsed.extras)
+                                        // These are paths in `dir` as written, so a symlinked
+                                        // `dir` is resolved for them too.
+                                        let written_dir = Path::new(dir.as_deref().unwrap_or("."));
+                                        let outside_job = parsed.outside_job.into_iter().map(|path| {
+                                            let path = match path.strip_prefix(written_dir) {
+                                                Ok(in_dir) => base.join(in_dir),
+                                                Err(_) => path,
+                                            };
+                                            path.strip_prefix(&root).unwrap_or(&path).to_path_buf()
+                                        }).collect::<Vec<_>>();
+                                        (parsed.files, created, parsed.extras, outside_job, dir)
                                     } else if matches!(
                                         check_first_cmd,
                                         Some(CheckFirstCmd::ListFiles(_))
@@ -609,9 +619,9 @@ impl Step {
                                             stdout,
                                             dir.as_deref(),
                                         );
-                                        (files, Vec::new(), extras)
+                                        (files, Vec::new(), extras, Vec::new(), None)
                                     } else {
-                                        (job.files.clone(), Vec::new(), Vec::new())
+                                        (job.files.clone(), Vec::new(), Vec::new(), Vec::new(), None)
                                     };
                                     // Files the output names outside this job, which it
                                     // holds no locks on.
@@ -619,8 +629,13 @@ impl Step {
                                     // A patch can change these, and a check may
                                     // already have passed on them.
                                     let root = std::env::current_dir()?.canonicalize()?;
+                                    // A path can also name a job file from the root and
+                                    // another file in the step's `dir`, where a patch is
+                                    // applied.
+                                    let applies_outside_job = !outside_job.is_empty();
                                     let other_files: Vec<PathBuf> = extras
                                         .iter()
+                                        .chain(&outside_job)
                                         .map(|f| f.strip_prefix(&root).unwrap_or(f).to_path_buf())
                                         .collect();
                                     for f in extras {
@@ -732,7 +747,28 @@ impl Step {
                                         // Apply where the check_diff command ran.
                                         let dir = step.render_dir(&job.tctx(&ctx.hook_ctx.tctx))?;
                                         let applied = {
-                                            let _diff_guard = job.lock_diff(&ctx).await?;
+                                            // Exclusive access makes the patch wait for every
+                                            // running command and holds back every command that
+                                            // would start meanwhile. A patch confined to files
+                                            // this job holds write locks on changes nothing
+                                            // another command or staging can reach, exactly as a
+                                            // fixer writing them, so it keeps shared access. A
+                                            // stomp step holds no file locks, and a path that
+                                            // names a job file from the root can name another
+                                            // file in the step's `dir`, where the patch applies.
+                                            // The files were matched in `diff_dir`; a `dir`
+                                            // template can render differently for the files
+                                            // the job was narrowed to.
+                                            let confined = !names_other_files
+                                                && !applies_outside_job
+                                                && diff_dir == dir
+                                                && newly_created.is_empty()
+                                                && job.holds_write_locks();
+                                            let _diff_guard = if confined {
+                                                None
+                                            } else {
+                                                Some(job.lock_diff(&ctx).await?)
+                                            };
                                             // The job's own files are watched while
                                             // it holds their locks; watch the others
                                             // the patch changes.
