@@ -40,11 +40,12 @@ NOISE_PERCENT = 10
 RUNTIMES = ("node", "python", "git")
 HARNESS = ("tak",)
 
+# No name holds a comma: the line above the table joins the counts with them.
 VERDICTS = (
     "slower",
     "faster",
-    "slower, less than the others",
-    "faster, less than the others",
+    "slowed less than the others",
+    "sped up less than the others",
     "follows the others",
     "within noise",
     "new",
@@ -140,7 +141,7 @@ def read(before, now):
     if (against > 1) != (moved > 1):
         # hk moved, and the other tools moved further the same way: hk slowed
         # while gaining on them, or sped up while losing ground.
-        return f"{verdict}, less than the others", relative
+        return ("slowed" if moved > 1 else "sped up") + " less than the others", relative
     return verdict, relative
 
 
@@ -371,7 +372,7 @@ def body(published, refreshed, run_url, unreadable=False):
         f"than {NOISE_PERCENT}%, no timed run of one refresh landed in the other's range, and "
         f"hk moved the same way by more than {NOISE_PERCENT}% against the other tools. "
         f"A move within {NOISE_PERCENT}% of theirs follows the others, and one they made further "
-        "than hk is marked less than the others. Between earlier refreshes, a tool whose "
+        "than hk reads as slowed, or sped up, less than the others. Between earlier refreshes, a tool whose "
         "version had not changed moved 7% or less in 27 of 28 rows.",
         "",
         "<details>",

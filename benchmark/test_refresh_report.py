@@ -85,7 +85,7 @@ class ReadTest(unittest.TestCase):
 
         verdict, relative = refresh_report.read(before, now)
 
-        self.assertEqual(verdict, "slower, less than the others")
+        self.assertEqual(verdict, "slowed less than the others")
         self.assertLess(relative, -0.1)
 
     def test_a_speedup_the_others_made_further_is_not_called_faster(self):
@@ -94,7 +94,7 @@ class ReadTest(unittest.TestCase):
 
         verdict, relative = refresh_report.read(before, now)
 
-        self.assertEqual(verdict, "faster, less than the others")
+        self.assertEqual(verdict, "sped up less than the others")
         self.assertGreater(relative, 0.1)
 
     def test_a_scenario_with_nothing_published_is_new(self):
@@ -247,7 +247,12 @@ class BodyTest(unittest.TestCase):
 
         body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
 
-        self.assertIn("| +20% | +50% | -20% | slower, less than the others |", body)
+        self.assertIn("| +20% | +50% | -20% | slowed less than the others |", body)
+        self.assertIn("\n1 slowed less than the others.\n", body)
+
+    def test_no_verdict_name_holds_the_comma_that_separates_the_counts(self):
+        for verdict in refresh_report.VERDICTS:
+            self.assertNotIn(",", verdict)
         self.assertIn("Nothing stands out", body)
 
     def test_compares_nothing_across_a_benchmark_change_or_a_first_run(self):
