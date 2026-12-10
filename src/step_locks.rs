@@ -34,6 +34,10 @@ impl StepLocks {
         self.command_guard.take();
     }
 
+    pub fn holds_write_locks(&self) -> bool {
+        self.flocks.is_write()
+    }
+
     /// Release the file locks, keeping the job slot.
     pub fn into_semaphore(self) -> OwnedSemaphorePermit {
         self.semaphore

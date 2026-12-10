@@ -732,7 +732,21 @@ impl Step {
                                         // Apply where the check_diff command ran.
                                         let dir = step.render_dir(&job.tctx(&ctx.hook_ctx.tctx))?;
                                         let applied = {
-                                            let _diff_guard = job.lock_diff(&ctx).await?;
+                                            // Exclusive access makes the patch wait for every
+                                            // running command and holds back every command that
+                                            // would start meanwhile. A patch confined to files
+                                            // this job holds write locks on changes nothing
+                                            // another command or staging can reach, exactly as a
+                                            // fixer writing them, so it keeps shared access. A
+                                            // stomp step holds no file locks.
+                                            let confined = !names_other_files
+                                                && newly_created.is_empty()
+                                                && job.holds_write_locks();
+                                            let _diff_guard = if confined {
+                                                None
+                                            } else {
+                                                Some(job.lock_diff(&ctx).await?)
+                                            };
                                             // The job's own files are watched while
                                             // it holds their locks; watch the others
                                             // the patch changes.

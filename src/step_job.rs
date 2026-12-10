@@ -257,7 +257,14 @@ impl StepJob {
         Ok(true)
     }
 
-    /// Exclude commands, staging, and other patches through apply and rollback.
+    /// Whether this job holds write locks on its files. A stomp step holds no
+    /// file locks.
+    pub fn holds_write_locks(&self) -> bool {
+        matches!(&self.status, StepJobStatus::Started(locks) if locks.holds_write_locks())
+    }
+
+    /// Exclude commands, staging, and other patches through apply and rollback,
+    /// for a patch that changes files this job holds no write locks on.
     /// Never acquire more file locks while holding this exclusive guard.
     pub async fn lock_diff(&mut self, ctx: &StepContext) -> Result<OwnedRwLockWriteGuard<()>> {
         let StepJobStatus::Started(locks) = &mut self.status else {
