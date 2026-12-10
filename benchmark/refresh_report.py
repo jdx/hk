@@ -44,6 +44,8 @@ HARNESS = ("tak",)
 VERDICTS = (
     "slower",
     "faster",
+    "slower (no other tool)",
+    "faster (no other tool)",
     "slowed less than the others",
     "sped up less than the others",
     "follows the others",
@@ -135,7 +137,9 @@ def read(before, now):
         return "within noise", relative
     verdict = "slower" if moved > 1 else "faster"
     if against is None:
-        return verdict, relative
+        # Nothing else was measured in both refreshes, so the third condition
+        # for slower or faster could not be checked.
+        return f"{verdict} (no other tool)", relative
     if not beyond_noise(against):
         return "follows the others", relative
     if (against > 1) != (moved > 1):
@@ -229,7 +233,8 @@ def context(published, refreshed):
 
 
 def compare(published, refreshed):
-    """hk's table, every tool's table, and the findings that go above both."""
+    """hk's table, every tool's table, the findings that go above both, the
+    count of each verdict, and how many rows had a published one to compare."""
     before_scenarios = {}
     if published is not None:
         before_scenarios = {scenario["key"]: scenario["results"] for scenario in published["scenarios"]}
@@ -251,7 +256,7 @@ def compare(published, refreshed):
             f"| {span(field)} | {percent(relative) if relative is not None else '-'} | {verdict} |"
         )
 
-        if verdict == "slower":
+        if verdict in ("slower", "slower (no other tool)"):
             finding = (
                 f"**{title}**: hk took {seconds(now[HK]['median'])}, up from "
                 f"{seconds(hk_before['median'])} ({percent(change(hk_before, now[HK]))}), "
@@ -259,6 +264,11 @@ def compare(published, refreshed):
             )
             if field:
                 finding += f" The other tools moved {span(field)}."
+            else:
+                finding += (
+                    " No other tool was measured in both refreshes, so this cannot be told "
+                    "apart from a slower runner."
+                )
             findings.append(finding)
         for name, result in now.items():
             if name == HK or not ahead(result, now[HK]):
@@ -288,7 +298,7 @@ def compare(published, refreshed):
             )
 
     counts = ", ".join(f"{reads.count(verdict)} {verdict}" for verdict in VERDICTS if verdict in reads)
-    return rows, detail, findings, counts
+    return rows, detail, findings, counts, sum(verdict != "new" for verdict in reads)
 
 
 def body(published, refreshed, run_url, unreadable=False):
@@ -307,7 +317,7 @@ def body(published, refreshed, run_url, unreadable=False):
             baseline, unreadable = None, True
     if baseline is None:
         compared = compare(None, refreshed)
-    rows, detail, findings, counts = compared
+    rows, detail, findings, counts, matched = compared
 
     if unreadable:
         heading = f"### hk {release}, nothing to compare with"
@@ -337,14 +347,22 @@ def body(published, refreshed, run_url, unreadable=False):
         "### Needs a look",
         "",
     ]
+    # An all-clear would claim a comparison that was not made.
+    uncompared = None
     if baseline is None:
-        # An all-clear would claim a comparison that was not made.
-        lines.append(note[0])
+        uncompared = note[0]
+    elif not matched:
+        uncompared = (
+            "No row was compared: the published results have none of this run's scenarios, "
+            "so every row is new."
+        )
+    if uncompared:
+        lines.append(uncompared)
         if findings:
             lines.append("")
     if findings:
         lines += [f"- {finding}" for finding in findings]
-    elif baseline is not None:
+    elif not uncompared:
         lines.append(
             "Nothing stands out: no hk row met the conditions for slower under "
             '"How to read the table", and no tool newly beat hk in every timed run.'
@@ -372,7 +390,9 @@ def body(published, refreshed, run_url, unreadable=False):
         f"than {NOISE_PERCENT}%, no timed run of one refresh landed in the other's range, and "
         f"hk moved the same way by more than {NOISE_PERCENT}% against the other tools. "
         f"A move within {NOISE_PERCENT}% of theirs follows the others, and one they made further "
-        "than hk reads as slowed, or sped up, less than the others. Between earlier refreshes, a tool whose "
+        "than hk reads as slowed, or sped up, less than the others. A row with no other tool "
+        "measured in both refreshes says so: nothing separates its move from the runner's. "
+        "Between earlier refreshes, a tool whose "
         "version had not changed moved 7% or less in 27 of 28 rows.",
         "",
         "<details>",

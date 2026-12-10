@@ -106,7 +106,7 @@ class CompareTest(unittest.TestCase):
         published = results(scenario((10.0, 10.0, 10.1)))
         refreshed = results(scenario((12.0, 12.0, 12.1), lefthook=(20.4, 20.5, 20.6)))
 
-        rows, _, findings, counts = refresh_report.compare(published, refreshed)
+        rows, _, findings, counts, _ = refresh_report.compare(published, refreshed)
 
         self.assertEqual(
             rows, ["| Fix every file | 10.00 s | 12.00 s | +20% | 0% to +2% | +19% | slower |"]
@@ -124,7 +124,7 @@ class CompareTest(unittest.TestCase):
         published = results(scenario((10.0, 10.2, 10.4), prek=(10.3, 10.5, 10.6)))
         refreshed = results(scenario((10.0, 10.2, 10.4), prek=(9.0, 9.1, 9.2)))
 
-        _, _, findings, _ = refresh_report.compare(published, refreshed)
+        _, _, findings, _, _ = refresh_report.compare(published, refreshed)
 
         self.assertEqual(
             findings,
@@ -145,7 +145,7 @@ class CompareTest(unittest.TestCase):
         refreshed = results(scenario((10.0, 10.2, 10.4)))
         refreshed["scenarios"][0]["results"]["prek"]["correct"]["passed"] = 2
 
-        _, detail, _, _ = refresh_report.compare(results(scenario((10.0, 10.2, 10.4))), refreshed)
+        _, detail, _, _, _ = refresh_report.compare(results(scenario((10.0, 10.2, 10.4))), refreshed)
 
         self.assertEqual(
             detail,
@@ -250,6 +250,35 @@ class BodyTest(unittest.TestCase):
         self.assertIn("| +20% | +50% | -20% | slowed less than the others |", body)
         self.assertIn("\n1 slowed less than the others.\n", body)
         self.assertIn("Nothing stands out", body)
+
+    def test_a_move_with_no_other_tool_in_both_refreshes_says_so(self):
+        alone = {"hk": timing(10.0, 10.0, 10.1)}
+        published = results(alone)
+        refreshed = results(scenario((12.0, 12.0, 12.1)))
+
+        self.assertEqual(
+            refresh_report.read(alone, scenario((8.0, 8.0, 8.1)))[0], "faster (no other tool)"
+        )
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("| +20% | - | - | slower (no other tool) |", body)
+        self.assertIn(
+            "No other tool was measured in both refreshes, so this cannot be told apart "
+            "from a slower runner.",
+            body,
+        )
+        self.assertNotIn("Nothing stands out", body)
+
+    def test_gives_no_all_clear_when_no_scenario_matched(self):
+        published = results(scenario((10.0, 10.0, 10.1)))
+        published["scenarios"] = []
+        refreshed = results(scenario((10.0, 10.0, 10.1)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("No row was compared: the published results have none of this run's scenarios", body)
+        self.assertIn("| Fix every file | - | 10.00 s | - | - | - | new |", body)
+        self.assertNotIn("Nothing stands out", body)
 
     def test_no_verdict_name_holds_the_comma_that_separates_the_counts(self):
         for verdict in refresh_report.VERDICTS:
