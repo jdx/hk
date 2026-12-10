@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     ffi::{CString, OsString},
     path::PathBuf,
     process::Command,
@@ -1356,7 +1356,7 @@ impl Git {
             .collect()
         } else {
             let mut args: Vec<OsString> = vec!["stash".into(), "show".into(), "-p".into()];
-            if *env::HK_STASH_UNTRACKED {
+            if Settings::get().stash_untracked {
                 args.push("--include-untracked".into());
             }
             args.push(stash_ref.into());
@@ -1521,7 +1521,7 @@ impl Git {
     /// whose mtime changed but whose contents did not are not reported as
     /// modified either way.
     pub fn status(&self) -> Result<GitStatus> {
-        self.status_with_untracked(*env::HK_STASH_UNTRACKED, false)
+        self.status_with_untracked(Settings::get().stash_untracked, false)
     }
 
     /// Like [`Git::status`], but only looks for untracked files when
@@ -1689,7 +1689,7 @@ impl Git {
     /// Status from `git status`. Callers mark literal pathspecs themselves
     /// with `:(literal)`.
     fn read_status_cli(&self, pathspec: Option<&[OsString]>) -> Result<GitStatus> {
-        let include_untracked = *env::HK_STASH_UNTRACKED;
+        let include_untracked = Settings::get().stash_untracked;
         let mut args = vec![
             OsString::from("status"),
             "--porcelain=v2".into(),
@@ -1830,7 +1830,7 @@ impl Git {
         // the intent-to-add files aside removes them from the set again.
         files_to_stash.extend(intent_to_add.iter().cloned());
         // When HK_STASH_UNTRACKED=true, also include untracked files
-        if *env::HK_STASH_UNTRACKED {
+        if Settings::get().stash_untracked {
             for p in status.untracked_files.iter() {
                 files_to_stash.insert(p.clone());
             }
@@ -1841,7 +1841,7 @@ impl Git {
         // only the untracked files those paths match, and naming untracked
         // files makes `git stash push` fail after it has stashed them.
         let stash_everything = status.skipped_unstaged
-            || (*env::HK_STASH_UNTRACKED
+            || (Settings::get().stash_untracked
                 && (status.skipped_untracked || !status.untracked_files.is_empty()));
         let files_count = files_to_stash.len();
         job.prop("files", &files_count);
@@ -1972,6 +1972,11 @@ impl Git {
         } else {
             vec![]
         };
+
+        // Before anything is written
+        let removed_first: HashSet<PathBuf> =
+            untracked_files.iter().map(|f| path_from_raw(f)).collect();
+        ensure_checkout_keeps_files(&tracked, &removed_first)?;
 
         let tmp = tempfile::tempdir()?;
         let tmp_index = tmp.path().join("index");
@@ -2201,7 +2206,7 @@ impl Git {
         if let Some(ref ts) = tracked_subset
             && ts.is_empty()
         {
-            if *env::HK_STASH_UNTRACKED {
+            if Settings::get().stash_untracked {
                 // No tracked files to stash, but we want to stash all untracked files
                 // So do a full stash with --include-untracked (no pathspecs)
                 return self.push_stash_inner(None, status);
@@ -2241,7 +2246,7 @@ impl Git {
                 }
             }
         }
-        self.push_private_stash(*env::HK_STASH_UNTRACKED, tracked_subset.as_deref())
+        self.push_private_stash(Settings::get().stash_untracked, tracked_subset.as_deref())
     }
 
     // removed: push_stash_keep_index_no_untracked helper
@@ -2295,6 +2300,7 @@ impl Git {
         if reverted.is_empty() {
             return Ok(None);
         }
+        ensure_checkout_keeps_files(&reverted, &HashSet::new())?;
 
         let tmp = tempfile::tempdir()?;
         let tmp_index = tmp.path().join("index");
@@ -4395,7 +4401,7 @@ fn read_status_libgit2(
     // When stashing untracked files is disabled, skip the untracked-file scan.
     // This avoids catastrophic scans when GIT_WORK_TREE points at a large tree
     // (e.g. YADM dotfile repos where the worktree is $HOME). See #860.
-    let include_untracked = *env::HK_STASH_UNTRACKED;
+    let include_untracked = Settings::get().stash_untracked;
     let mut status_options = StatusOptions::new();
     status_options.include_untracked(include_untracked);
     status_options.recurse_untracked_dirs(include_untracked);
@@ -4647,6 +4653,73 @@ pub(crate) fn warn_non_utf8_paths(paths: impl IntoIterator<Item = (Vec<u8>, Stri
 
 /// Whether `path` exists, counting broken symlinks, which
 /// [`std::path::Path::exists`] does not.
+/// Fails when checking out `paths` from the index would delete a file that is
+/// not stashed. Files in `removed_first` are stashed and gone by then.
+fn ensure_checkout_keeps_files(paths: &[PathBuf], removed_first: &HashSet<PathBuf>) -> Result<()> {
+    for path in paths {
+        let Some(lost) = file_in_the_way(path, removed_first)? else {
+            continue;
+        };
+        // Checkout leaves the contents of a submodule's directory alone
+        if lost.starts_with(path) && is_gitlink(path)? {
+            continue;
+        }
+        return Err(eyre!(
+            "cannot stash unstaged changes: restoring {} would delete {}, which is not stashed. Move it out of the way and try again",
+            display_path(path),
+            display_path(&lost),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the index records `path` as a submodule
+fn is_gitlink(path: &std::path::Path) -> Result<bool> {
+    let entry = git_read_bytes([
+        OsString::from("ls-files"),
+        "--stage".into(),
+        "-z".into(),
+        "--".into(),
+        literal_pathspec(path),
+    ])
+    .wrap_err("failed to read the index")?;
+    Ok(entry.starts_with(b"160000 "))
+}
+
+/// A file that checking out the tracked `path` would delete: one inside a
+/// directory that took its place, or one that took the place of a parent
+/// directory. Files in `removed_first` do not count.
+fn file_in_the_way(
+    path: &std::path::Path,
+    removed_first: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>> {
+    for parent in path.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() {
+            continue;
+        }
+        if std::fs::symlink_metadata(parent).is_ok_and(|m| !m.is_dir()) {
+            return Ok((!removed_first.contains(parent)).then(|| parent.to_path_buf()));
+        }
+    }
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Ok(None);
+    }
+    let mut dirs = vec![path.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .wrap_err_with(|| format!("failed to read {}", display_path(&dir)))?;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                dirs.push(entry.path());
+            } else if !removed_first.contains(&entry.path()) {
+                return Ok(Some(entry.path()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn path_exists(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }

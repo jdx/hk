@@ -69,6 +69,11 @@ fn apply_pinned_quiet(map: &mut SourceMap, pinned: Option<bool>) {
     }
 }
 
+/// How a boolean setting reads its environment variable
+fn parse_env_bool(value: &str) -> bool {
+    matches!(value.to_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
 fn read_git_string_list(config: &git2::Config, key: &str) -> Result<IndexSet<String>, git2::Error> {
     let mut result = IndexSet::new();
     match config.multivar(key, None) {
@@ -237,12 +242,24 @@ impl Settings {
         Ok(map)
     }
 
+    /// Loading `hk.pkl` exports its `env` block, which can set
+    /// `HK_STASH_UNTRACKED`, so call this after the config has loaded.
+    fn apply_exported_env(env_map: &mut SourceMap) {
+        if let Ok(value) = std::env::var("HK_STASH_UNTRACKED") {
+            env_map.insert(
+                "stash_untracked",
+                SettingValue::Bool(parse_env_bool(&value)),
+            );
+        }
+    }
+
     /// Build settings from all sources using the canonical path
     fn build_from_all_sources() -> Result<Settings, eyre::Error> {
         let defaults = generated::settings::Settings::default();
-        let env_map = Self::collect_env_map()?;
+        let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;
         let pkl_map = Self::collect_pkl_and_hook_map()?;
+        Self::apply_exported_env(&mut env_map);
         let cli_map = Self::collect_cli_map();
         Ok(Self::merge_settings_generic(
             &defaults, &env_map, &git_map, &pkl_map, &cli_map,
@@ -429,9 +446,7 @@ impl Settings {
                 if let Ok(val) = std::env::var(env_var) {
                     match meta.typ {
                         "bool" => {
-                            let s = val.to_lowercase();
-                            let parsed = matches!(s.as_str(), "1" | "true" | "yes" | "on");
-                            map.insert(setting_name, SettingValue::Bool(parsed));
+                            map.insert(setting_name, SettingValue::Bool(parse_env_bool(&val)));
                         }
                         "usize" => {
                             let n = val.parse::<usize>().map_err(|_| {
@@ -667,9 +682,10 @@ impl Settings {
             .get(field_name.as_str())
             .ok_or_else(|| eyre::eyre!("Unknown configuration key: {}", key))?;
 
-        let env_map = Self::collect_env_map()?;
+        let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;
         let pkl_map = Self::collect_pkl_and_hook_map()?;
+        Self::apply_exported_env(&mut env_map);
         let cli_map = Self::collect_cli_map();
 
         // Use provenance-aware merge to get sources
