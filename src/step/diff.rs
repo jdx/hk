@@ -7,6 +7,7 @@
 use crate::Result;
 use diffy::patch_set::{FileOperation, ParseOptions, PatchKind, PatchSet};
 use indexmap::IndexMap;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use super::types::Step;
@@ -152,6 +153,46 @@ impl From<String> for PatchError {
     }
 }
 
+/// Put an empty line after each hunk whose removed last line has no final
+/// newline, when the next file's header follows it.
+///
+/// diffy 0.5.2 reads that `--- ` header as one more removed line and rejects
+/// the patch with "expected no more deleted lines", so a patch for two files
+/// that lack a final newline never applied. An empty line ends the hunk for
+/// it, and it skips lines between file patches.
+fn end_hunks_without_final_newline(diff: &str) -> Cow<'_, str> {
+    let mut out: Option<String> = None;
+    // Whether the last hunk line was a removed one, and whether the hunk so
+    // far marks a removed line as lacking its final newline.
+    let (mut removed, mut unterminated) = (false, false);
+    // Where the current line starts, and how much of `diff` is in `out`.
+    let (mut start, mut copied) = (0, 0);
+    for (line, in_hunk) in diff_lines(diff) {
+        if line.starts_with('\\') {
+            // The marker follows a hunk's last line, in the hunk or after it.
+            unterminated |= removed;
+        } else if in_hunk {
+            removed = line.starts_with('-');
+        } else {
+            if unterminated && line.starts_with('-') {
+                let out = out.get_or_insert_with(|| String::with_capacity(diff.len() + 16));
+                out.push_str(&diff[copied..start]);
+                out.push('\n');
+                copied = start;
+            }
+            (removed, unterminated) = (false, false);
+        }
+        start += line.len();
+    }
+    match out {
+        Some(mut out) => {
+            out.push_str(&diff[copied..]);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(diff),
+    }
+}
+
 /// Apply every file patch in `diff` to the files under `base`, stripping
 /// `strip` leading path components, and return how many files changed.
 ///
@@ -192,6 +233,7 @@ fn apply_patch(diff: &str, strip: usize, base: &Path) -> std::result::Result<usi
     // `None` if it didn't exist, to restore if a write fails.
     type Original = (Option<String>, Option<std::fs::Permissions>);
     let mut originals: IndexMap<PathBuf, Original> = IndexMap::new();
+    let diff = &*end_hunks_without_final_newline(diff);
     for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
         let file_patch = file_patch.map_err(|err| err.to_string())?;
         let PatchKind::Text(patch) = file_patch.patch() else {
@@ -630,6 +672,29 @@ mod apply_patch_tests {
         assert_eq!(apply_patch(diff, 1, dir.path()), Ok(2));
         assert_eq!(read(&dir, "a.txt"), "one\r\ntwo\r\n");
         assert_eq!(read(&dir, "b.txt"), "y\n");
+    }
+
+    #[test]
+    fn applies_files_after_one_whose_removed_last_line_has_no_final_newline() {
+        // `diff -u` of files missing their final newline, as a formatter's
+        // `check_diff` prints for every such file in a batch.
+        let dir = dir_with(&[("a.txt", "x"), ("b.txt", "one\ntwo"), ("c.txt", "z\n")]);
+        let diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+x\n\
+                    --- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1 @@\n one\n-two\n\\ No newline at end of file\n\
+                    --- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-z\n+y\n";
+        assert_eq!(apply_patch(diff, 1, dir.path()), Ok(3));
+        assert_eq!(read(&dir, "a.txt"), "x\n");
+        assert_eq!(read(&dir, "b.txt"), "one\n");
+        assert_eq!(read(&dir, "c.txt"), "y\n");
+    }
+
+    #[test]
+    fn keeps_removed_lines_that_look_like_a_file_header() {
+        // `--- b` is removed content here, not the next file's header.
+        let dir = dir_with(&[("a.txt", "-- b\nx")]);
+        let diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1 @@\n--- b\n-x\n\\ No newline at end of file\n+x\n";
+        assert_eq!(apply_patch(diff, 1, dir.path()), Ok(1));
+        assert_eq!(read(&dir, "a.txt"), "x\n");
     }
 
     #[test]
