@@ -69,6 +69,11 @@ fn apply_pinned_quiet(map: &mut SourceMap, pinned: Option<bool>) {
     }
 }
 
+/// How a boolean setting reads its environment variable
+fn parse_env_bool(value: &str) -> bool {
+    matches!(value.to_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
 fn read_git_string_list(config: &git2::Config, key: &str) -> Result<IndexSet<String>, git2::Error> {
     let mut result = IndexSet::new();
     match config.multivar(key, None) {
@@ -240,9 +245,11 @@ impl Settings {
     /// Loading `hk.pkl` exports its `env` block, which can set
     /// `HK_STASH_UNTRACKED`, so call this after the config has loaded.
     fn apply_exported_env(env_map: &mut SourceMap) {
-        if std::env::var_os("HK_STASH_UNTRACKED").is_some() {
-            let value = SettingValue::Bool(*crate::env::HK_STASH_UNTRACKED);
-            env_map.insert("stash_untracked", value);
+        if let Ok(value) = std::env::var("HK_STASH_UNTRACKED") {
+            env_map.insert(
+                "stash_untracked",
+                SettingValue::Bool(parse_env_bool(&value)),
+            );
         }
     }
 
@@ -439,9 +446,7 @@ impl Settings {
                 if let Ok(val) = std::env::var(env_var) {
                     match meta.typ {
                         "bool" => {
-                            let s = val.to_lowercase();
-                            let parsed = matches!(s.as_str(), "1" | "true" | "yes" | "on");
-                            map.insert(setting_name, SettingValue::Bool(parsed));
+                            map.insert(setting_name, SettingValue::Bool(parse_env_bool(&val)));
                         }
                         "usize" => {
                             let n = val.parse::<usize>().map_err(|_| {

@@ -224,7 +224,6 @@ pub fn parse_stash_method(value: &str) -> Result<StashMethod, String> {
         }),
     }
 }
-pub static HK_STASH_UNTRACKED: LazyLock<bool> = LazyLock::new(|| !var_false("HK_STASH_UNTRACKED"));
 pub static HK_MISE: LazyLock<bool> = LazyLock::new(|| var_true("HK_MISE"));
 pub static HK_SKIP_STEPS: LazyLock<IndexSet<String>> = LazyLock::new(|| {
     var_csv("HK_SKIP_STEPS")

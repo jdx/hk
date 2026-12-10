@@ -10,10 +10,9 @@ teardown() {
     _common_teardown
 }
 
-_probe_config() {
+_write_config() {
     cat <<PKL > hk.pkl
 amends "$PKL_PATH/Config.pkl"
-$1
 hooks {
     ["pre-commit"] {
         stash = "git"
@@ -21,6 +20,9 @@ hooks {
     }
 }
 PKL
+}
+
+_commit_with_untracked() {
     git add hk.pkl
     git commit -m init
     echo "// edit" >> hk.pkl
@@ -28,7 +30,8 @@ PKL
 }
 
 @test "git config hk.stashUntracked=false leaves untracked files in place" {
-    _probe_config ""
+    _write_config
+    _commit_with_untracked
     git config hk.stashUntracked false
     for libgit2 in 0 1; do
         HK_LIBGIT2=$libgit2 run hk run pre-commit
@@ -37,21 +40,34 @@ PKL
 }
 
 @test "untracked files are stashed by default" {
-    _probe_config ""
+    _write_config
+    _commit_with_untracked
     run hk run pre-commit
     assert_failure
     assert_file_exists untracked.txt
 }
 
 @test "HK_STASH_UNTRACKED overrides git config" {
-    _probe_config ""
+    _write_config
+    _commit_with_untracked
     git config hk.stashUntracked false
     HK_STASH_UNTRACKED=1 run hk run pre-commit
     assert_failure
 }
 
 @test "hk.pkl env block can set HK_STASH_UNTRACKED" {
-    _probe_config 'env { ["HK_STASH_UNTRACKED"] = "0" }'
+    _write_config
+    echo 'env { ["HK_STASH_UNTRACKED"] = "0" }' >> hk.pkl
+    _commit_with_untracked
     run hk run pre-commit
+    assert_success
+}
+
+@test "HK_STASH_UNTRACKED=off agrees with hk config get" {
+    _write_config
+    _commit_with_untracked
+    HK_STASH_UNTRACKED=off run hk config get stash_untracked
+    assert_output "false"
+    HK_STASH_UNTRACKED=off run hk run pre-commit
     assert_success
 }
