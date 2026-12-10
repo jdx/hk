@@ -6,11 +6,14 @@ import "../Config.pkl"
 ///
 /// `fix` writes `uv export --frozen --no-header` to `requirements.txt` next to the lockfile, and
 /// `check` compares that output with the file and prints the difference. Neither resolves
-/// anything or reaches the network: `--frozen` exports the lockfile as it is (pair this step
-/// with `uv_lock` to keep the lockfile current). The file is written without uv's header comment, because the header
-/// records the command line that wrote the file, which the check could not reproduce exactly.
+/// anything or reaches the network: `--frozen` exports the lockfile as it is. Pair this step
+/// with `uv_lock` to keep the lockfile current: when both are in a hook under those names,
+/// `uv_export` waits for `uv_lock`, so a fix relocks before it exports. The file is written
+/// without uv's header comment, because the header records the command line that wrote the
+/// file, which the check could not reproduce exactly.
 ///
-/// The step runs in each directory above a changed `uv.lock`. To write another file or pass
+/// The step runs in each directory above a changed `uv.lock`, `pyproject.toml` or `uv.toml`, the
+/// files that can make the lockfile, and so the export, change. To write another file or pass
 /// other options, such as `--no-hashes` or `--no-dev`, override `check` and `fix`.
 @Builtins.meta {
   category = "Python"
@@ -21,7 +24,9 @@ import "../Config.pkl"
   mise_tools = List("uv")
 }
 uv_export = new Config.Step {
-  glob = "**/uv.lock"
+  glob = List("**/pyproject.toml", "**/uv.toml", "**/uv.lock")
+  // Export the lockfile only after `uv_lock` has brought it up to date.
+  depends = List("uv_lock")
   workspace_indicator = "uv.lock"
   dir = "{{workspace}}"
   stage = List("requirements.txt")
