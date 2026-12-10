@@ -249,11 +249,11 @@ class BodyTest(unittest.TestCase):
 
         self.assertIn("| +20% | +50% | -20% | slowed less than the others |", body)
         self.assertIn("\n1 slowed less than the others.\n", body)
+        self.assertIn("Nothing stands out", body)
 
     def test_no_verdict_name_holds_the_comma_that_separates_the_counts(self):
         for verdict in refresh_report.VERDICTS:
             self.assertNotIn(",", verdict)
-        self.assertIn("Nothing stands out", body)
 
     def test_compares_nothing_across_a_benchmark_change_or_a_first_run(self):
         refreshed = results(scenario((10.0, 10.0, 10.1)))
