@@ -459,8 +459,12 @@ class BodyTest(unittest.TestCase):
             malformed.write_text("{not json", encoding="utf-8")
             published, unreadable = refresh_report.load_published(malformed)
             absent = refresh_report.load_published(Path(directory) / "missing.json")
+            malformed.write_text("null", encoding="utf-8")
+            null = refresh_report.load_published(malformed)
         self.assertEqual((published, unreadable), (None, True))
         self.assertEqual(absent, (None, False))
+        self.assertEqual(null, (None, True))
+        self.assertEqual(refresh_report.load_published(None), (None, False))
 
         body = refresh_report.body(published, refreshed, "https://example.test/runs/1", unreadable)
         # Valid JSON that is not a results file is no more comparable.

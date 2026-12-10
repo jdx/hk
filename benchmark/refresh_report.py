@@ -81,7 +81,10 @@ def load_published(path):
         published = load(path)
     except ValueError:
         return None, True
-    if published is not None and not isinstance(published, dict):
+    if published is None:
+        # No file, or a file that holds JSON null: only the first is missing.
+        return None, path is not None and Path(path).is_file()
+    if not isinstance(published, dict):
         return None, True
     return published, False
 
