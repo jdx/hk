@@ -20,7 +20,7 @@ use indexmap::IndexSet;
 use itertools::Itertools;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
@@ -598,7 +598,17 @@ impl Step {
                                             };
                                             path.strip_prefix(&root).unwrap_or(&path).to_path_buf()
                                         }).collect::<Vec<_>>();
-                                        (parsed.files, created, parsed.extras, parsed.outside_job, dir)
+                                        // These are paths in `dir` as written, so a symlinked
+                                        // `dir` is resolved for them too.
+                                        let written_dir = Path::new(dir.as_deref().unwrap_or("."));
+                                        let outside_job = parsed.outside_job.into_iter().map(|path| {
+                                            let path = match path.strip_prefix(written_dir) {
+                                                Ok(in_dir) => base.join(in_dir),
+                                                Err(_) => path,
+                                            };
+                                            path.strip_prefix(&root).unwrap_or(&path).to_path_buf()
+                                        }).collect::<Vec<_>>();
+                                        (parsed.files, created, parsed.extras, outside_job, dir)
                                     } else if matches!(
                                         check_first_cmd,
                                         Some(CheckFirstCmd::ListFiles(_))
