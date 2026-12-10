@@ -235,8 +235,9 @@ def body(published, refreshed, run_url):
         lines += [f"- {finding}" for finding in findings]
     else:
         lines.append(
-            f"Nothing stands out: hk did not slow by more than {NOISE:.0%} against the other "
-            "tools in any scenario, and no tool newly beat hk in every timed run."
+            f"Nothing stands out: in no scenario did hk slow by more than {NOISE:.0%} against "
+            "the other tools with its timed runs clear of the published ones, and no tool newly "
+            "beat hk in every timed run."
         )
 
     if published is None:

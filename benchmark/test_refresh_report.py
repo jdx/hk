@@ -175,6 +175,19 @@ class BodyTest(unittest.TestCase):
         self.assertIn("Nothing stands out", body)
         self.assertIn("### hk 2.0.0, measured again", body)
 
+    def test_the_clear_report_does_not_deny_a_slowdown_inside_the_overlap(self):
+        published = results(scenario((9.0, 10.0, 13.0)))
+        refreshed = results(scenario((12.5, 13.0, 14.0)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("| Fix every file | 10.00 s | 13.00 s | +30% | 0% | +30% | within noise |", body)
+        self.assertIn(
+            "in no scenario did hk slow by more than 10% against the other tools "
+            "with its timed runs clear of the published ones",
+            body,
+        )
+
     def test_compares_nothing_across_a_benchmark_change_or_a_first_run(self):
         refreshed = results(scenario((10.0, 10.0, 10.1)))
         older = results(scenario((5.0, 5.0, 5.1)), schema=3)
