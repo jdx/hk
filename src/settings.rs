@@ -237,12 +237,22 @@ impl Settings {
         Ok(map)
     }
 
+    /// Loading `hk.pkl` exports its `env` block, which can set
+    /// `HK_STASH_UNTRACKED`, so call this after the config has loaded.
+    fn apply_exported_env(env_map: &mut SourceMap) {
+        if std::env::var_os("HK_STASH_UNTRACKED").is_some() {
+            let value = SettingValue::Bool(*crate::env::HK_STASH_UNTRACKED);
+            env_map.insert("stash_untracked", value);
+        }
+    }
+
     /// Build settings from all sources using the canonical path
     fn build_from_all_sources() -> Result<Settings, eyre::Error> {
         let defaults = generated::settings::Settings::default();
-        let env_map = Self::collect_env_map()?;
+        let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;
         let pkl_map = Self::collect_pkl_and_hook_map()?;
+        Self::apply_exported_env(&mut env_map);
         let cli_map = Self::collect_cli_map();
         Ok(Self::merge_settings_generic(
             &defaults, &env_map, &git_map, &pkl_map, &cli_map,
@@ -667,9 +677,10 @@ impl Settings {
             .get(field_name.as_str())
             .ok_or_else(|| eyre::eyre!("Unknown configuration key: {}", key))?;
 
-        let env_map = Self::collect_env_map()?;
+        let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;
         let pkl_map = Self::collect_pkl_and_hook_map()?;
+        Self::apply_exported_env(&mut env_map);
         let cli_map = Self::collect_cli_map();
 
         // Use provenance-aware merge to get sources

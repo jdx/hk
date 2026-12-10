@@ -1356,7 +1356,7 @@ impl Git {
             .collect()
         } else {
             let mut args: Vec<OsString> = vec!["stash".into(), "show".into(), "-p".into()];
-            if *env::HK_STASH_UNTRACKED {
+            if Settings::get().stash_untracked {
                 args.push("--include-untracked".into());
             }
             args.push(stash_ref.into());
@@ -1521,7 +1521,7 @@ impl Git {
     /// whose mtime changed but whose contents did not are not reported as
     /// modified either way.
     pub fn status(&self) -> Result<GitStatus> {
-        self.status_with_untracked(*env::HK_STASH_UNTRACKED, false)
+        self.status_with_untracked(Settings::get().stash_untracked, false)
     }
 
     /// Like [`Git::status`], but only looks for untracked files when
@@ -1689,7 +1689,7 @@ impl Git {
     /// Status from `git status`. Callers mark literal pathspecs themselves
     /// with `:(literal)`.
     fn read_status_cli(&self, pathspec: Option<&[OsString]>) -> Result<GitStatus> {
-        let include_untracked = *env::HK_STASH_UNTRACKED;
+        let include_untracked = Settings::get().stash_untracked;
         let mut args = vec![
             OsString::from("status"),
             "--porcelain=v2".into(),
@@ -1830,7 +1830,7 @@ impl Git {
         // the intent-to-add files aside removes them from the set again.
         files_to_stash.extend(intent_to_add.iter().cloned());
         // When HK_STASH_UNTRACKED=true, also include untracked files
-        if *env::HK_STASH_UNTRACKED {
+        if Settings::get().stash_untracked {
             for p in status.untracked_files.iter() {
                 files_to_stash.insert(p.clone());
             }
@@ -1841,7 +1841,7 @@ impl Git {
         // only the untracked files those paths match, and naming untracked
         // files makes `git stash push` fail after it has stashed them.
         let stash_everything = status.skipped_unstaged
-            || (*env::HK_STASH_UNTRACKED
+            || (Settings::get().stash_untracked
                 && (status.skipped_untracked || !status.untracked_files.is_empty()));
         let files_count = files_to_stash.len();
         job.prop("files", &files_count);
@@ -2201,7 +2201,7 @@ impl Git {
         if let Some(ref ts) = tracked_subset
             && ts.is_empty()
         {
-            if *env::HK_STASH_UNTRACKED {
+            if Settings::get().stash_untracked {
                 // No tracked files to stash, but we want to stash all untracked files
                 // So do a full stash with --include-untracked (no pathspecs)
                 return self.push_stash_inner(None, status);
@@ -2241,7 +2241,7 @@ impl Git {
                 }
             }
         }
-        self.push_private_stash(*env::HK_STASH_UNTRACKED, tracked_subset.as_deref())
+        self.push_private_stash(Settings::get().stash_untracked, tracked_subset.as_deref())
     }
 
     // removed: push_stash_keep_index_no_untracked helper
@@ -4395,7 +4395,7 @@ fn read_status_libgit2(
     // When stashing untracked files is disabled, skip the untracked-file scan.
     // This avoids catastrophic scans when GIT_WORK_TREE points at a large tree
     // (e.g. YADM dotfile repos where the worktree is $HOME). See #860.
-    let include_untracked = *env::HK_STASH_UNTRACKED;
+    let include_untracked = Settings::get().stash_untracked;
     let mut status_options = StatusOptions::new();
     status_options.include_untracked(include_untracked);
     status_options.recurse_untracked_dirs(include_untracked);

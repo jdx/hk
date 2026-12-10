@@ -32,7 +32,7 @@ Step patterns, exclusions, ignore rules, and settings further filter this select
 
 For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method controls untracked-file selection: `git` and `patch-file` select tracked files only; `none` also selects discovered untracked files. When `--stash` is omitted, `HK_STASH` overrides the hook setting.
 
-`HK_STASH_UNTRACKED=0` disables discovery and stashing of untracked files. Setting it to `1` allows discovery and stashing, but does not include untracked files in `--all` when stashing is enabled.
+`HK_STASH_UNTRACKED=0`, or `git config hk.stashUntracked false`, disables discovery and stashing of untracked files. Setting the variable to `1` allows discovery and stashing, but does not include untracked files in `--all` when stashing is enabled.
 
 ::: warning Staged paths are not staged contents
 `--staged` does not stash unstaged changes. If a file contains both staged and unstaged edits, the command sees its working-tree contents. Use a hook configured with stashing when the staged version must be isolated. The one exception is the Git hook that `hk install --global` writes, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and ignores `HK_STASH`, so a partial commit stays partial.
@@ -100,7 +100,7 @@ Linters still operate on whole files. Staging one hunk does not restrict a forma
 
 A hook defaults to `"none"`, with one exception: when the configuration has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, including a `pre-commit` hook you define explicitly without a `stash` setting. Set `stash = "none"` on the hook to leave unstaged work in place. Override a run with `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
 
-Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` also disables their discovery, which can help very large worktrees but changes file selection.
+Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection.
 
 Files marked with `git add -N` (intent to add) have no staged content, so hk sets them aside as well, even with `HK_STASH_UNTRACKED=0`. Steps do not receive them, and afterward hk restores them and marks them intent-to-add again.
 
