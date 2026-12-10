@@ -42,10 +42,10 @@ SANITY = {"check-detects"}
 # docs/.vitepress/theme/showreel/facts.ts).
 SUBJECTS = {
     "hk": {"tool": "hk", "label": "hk", "mode": "parallel, file locks"},
-    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "fixers in turn, parallel checks",
+    "lefthook": {"tool": "lefthook", "label": "lefthook", "mode": "disjoint fixers in parallel, parallel checks",
                  "modes": {"check-all": "parallel: true"}},
     "pre-commit": {"tool": "pre-commit", "label": "pre-commit", "mode": "sequential hooks, batched files"},
-    "prek": {"tool": "prek", "label": "prek", "mode": "fixers in turn, parallel checks, batched",
+    "prek": {"tool": "prek", "label": "prek", "mode": "disjoint fixers in parallel, parallel checks, batched",
              "modes": {"check-all": "shared priority, batched files"}},
 }
 

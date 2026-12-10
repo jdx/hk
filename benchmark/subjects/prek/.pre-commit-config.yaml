@@ -1,16 +1,22 @@
 # prek. The same hooks as ../pre-commit/.pre-commit-config.yaml (setup.sh
 # checks that nothing else differs), plus prek's `priority`. Hooks run in
-# ascending priority, and hooks that share one run concurrently. A hook without
-# one gets its position in this file, so those run one at a time, in order.
+# ascending priority, and hooks that share one run concurrently.
 #
-# Only hooks that write nothing share a priority. Every check hook
-# (`--hook-stage manual`) has priority 0, prek's equivalent of lefthook's
-# `parallel: true`; the whitespace ones write only on the dirty tree, where
-# only the exit code counts (see below). In the fix hooks the fixers keep
-# running one at a time:
 # prek's documentation warns that hooks in one priority group that modify the
-# same files give undefined results. mypy and tsc share priority 100, after
-# every fixer, so they run together once no fixer is running.
+# same files give undefined results. So fixers share a priority only when no
+# file matches two of them, which lib/check-disjoint.py verifies against the
+# fixture, and fixers of the same files keep their order:
+#
+#   10   black, prettier, jq, yq, shfmt
+#   20   ruff-format, eslint
+#   30   ruff
+#   40   trailing-whitespace (every file, so it runs alone)
+#   50   end-of-file-fixer (every file, so it runs alone)
+#   100  mypy and tsc, which write nothing and run once no fixer is running
+#
+# Every check hook (`--hook-stage manual`) has priority 0, prek's equivalent of
+# lefthook's `parallel: true`: they write nothing, except that the whitespace
+# ones write on the dirty tree, where only the exit code counts (see below).
 repos:
   - repo: local
     hooks:
@@ -20,6 +26,7 @@ repos:
         language: system
         types:
           - python
+        priority: 10
         stages:
           - pre-commit
       - id: ruff-format
@@ -28,6 +35,7 @@ repos:
         language: system
         types:
           - python
+        priority: 20
         stages:
           - pre-commit
       - id: ruff
@@ -36,6 +44,7 @@ repos:
         language: system
         types:
           - python
+        priority: 30
         stages:
           - pre-commit
       - id: prettier
@@ -43,6 +52,7 @@ repos:
         entry: prettier --write --log-level warn
         language: system
         files: \.(js|ts|css|md)$
+        priority: 10
         stages:
           - pre-commit
       - id: eslint
@@ -50,6 +60,7 @@ repos:
         entry: eslint --fix
         language: system
         files: \.(js|ts)$
+        priority: 20
         stages:
           - pre-commit
       - id: jq
@@ -57,6 +68,7 @@ repos:
         entry: sh -c 'for f; do t=$(mktemp) && jq -S . "$f" >"$t" && mv "$t" "$f"; done' _
         language: system
         files: \.json$
+        priority: 10
         stages:
           - pre-commit
       - id: yq
@@ -64,6 +76,7 @@ repos:
         entry: sh -c 'for f; do yq -iP "$f"; done' _
         language: system
         files: \.ya?ml$
+        priority: 10
         stages:
           - pre-commit
       - id: shfmt
@@ -71,6 +84,7 @@ repos:
         entry: shfmt -w
         language: system
         files: \.sh$
+        priority: 10
         stages:
           - pre-commit
       - id: black-check
@@ -151,9 +165,11 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        priority: 40
         stages:
           - pre-commit
       - id: end-of-file-fixer
+        priority: 50
         stages:
           - pre-commit
       - id: trailing-whitespace
