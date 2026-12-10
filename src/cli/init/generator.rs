@@ -19,17 +19,15 @@ pub fn generate_pkl(builtins: &[&BuiltinMeta], hooks: &[String], root: &str) -> 
     output.push_str(&header(root));
     output.push('\n');
 
-    // Generate linters section (always define, even if empty)
-    output.push_str("local linters = new Mapping {\n");
+    // Top-level `steps`, the layout the docs use (always define, even if empty)
+    output.push_str("steps {\n");
     for meta in builtins {
         output.push_str(&format!(
             "    [\"{}\"] = Builtins.{}\n",
             meta.name, meta.name
         ));
     }
-    output.push_str("}\n\n");
-
-    output.push_str("steps = linters\n");
+    output.push_str("}\n");
 
     let implicit_hooks = ["pre-commit"];
     let disabled_hooks = implicit_hooks
@@ -53,9 +51,11 @@ pub fn generate_pkl(builtins: &[&BuiltinMeta], hooks: &[String], root: &str) -> 
     }
     for hook in explicit_hooks {
         if hook == "pre-push" {
+            // Custom hooks don't inherit top-level steps. A bare `steps` here
+            // would refer to the hook's own, hence `module.steps`.
             output.push_str(
                 r#"    ["pre-push"] {
-        steps = linters
+        steps = module.steps
     }
 "#,
             );
@@ -111,8 +111,16 @@ mod tests {
         let pkl = generate_pkl(&builtins, &hooks, "hk:");
 
         assert!(pkl.contains("Builtins.prettier"));
-        assert!(pkl.contains("steps = linters"));
+        assert!(pkl.contains("steps {\n    [\"prettier\"] = Builtins.prettier\n}\n"));
+        assert!(!pkl.contains("linters"));
         assert!(!pkl.contains("hooks {"));
+    }
+
+    #[test]
+    fn test_generate_pkl_pre_push_shares_top_level_steps() {
+        let hooks = vec!["pre-commit".to_string(), "pre-push".to_string()];
+        let pkl = generate_pkl(&[], &hooks, "hk:");
+        assert!(pkl.contains("[\"pre-push\"] {\n        steps = module.steps\n"));
     }
 
     #[test]
