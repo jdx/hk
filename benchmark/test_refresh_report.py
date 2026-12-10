@@ -342,6 +342,35 @@ class BodyTest(unittest.TestCase):
         self.assertIn("\n1 not compared, 1 new.\n", body)
         self.assertNotIn("Nothing stands out", body)
 
+    def test_an_unreadable_file_does_not_claim_no_earlier_number(self):
+        refreshed = results(scenario((10.0, 10.2, 10.4), prek=(9.0, 9.1, 9.2)))
+
+        unread = refresh_report.body(None, refreshed, "https://example.test/runs/1", True)
+        first = refresh_report.body(None, refreshed, "https://example.test/runs/1")
+
+        self.assertIn(
+            "prek beat hk in every timed run (9.10 s against 10.20 s). "
+            "The published row could not be read, so this may not be new.",
+            unread,
+        )
+        self.assertNotIn("this row was not compared", unread)
+        # With nothing published at all, there is no earlier number.
+        self.assertIn("The site has no earlier number for this pair.", first)
+
+    def test_a_malformed_published_entry_costs_only_itself(self):
+        published = results(scenario((10.0, 10.0, 10.1)), hk="1.9.0")
+        published["scenarios"].insert(0, None)
+        refreshed = results(scenario((13.0, 13.0, 13.1)))
+
+        body = refresh_report.body(published, refreshed, "https://example.test/runs/1")
+
+        self.assertIn("### hk 1.9.0 to 2.0.0", body)
+        self.assertIn(
+            "- 1 published scenario entry could not be read, so a row that was among them reads as new.",
+            body,
+        )
+        self.assertIn("- **Fix every file**: hk took 13.00 s, up from 10.00 s (+30%)", body)
+
     def test_a_published_file_without_its_hk_version_is_still_compared(self):
         published = results(scenario((10.0, 10.0, 10.1)))
         del published["versions"]["hk"]
@@ -400,8 +429,10 @@ class BodyTest(unittest.TestCase):
         )
 
         for text in (body, wrong_shape):
-            self.assertIn("The published results could not be read, so nothing is compared", text)
-            self.assertIn("| Fix every file | - | 10.00 s | - | - | - | new |", text)
+            self.assertIn("The published results could not be read, so no row is compared.", text)
+            # A row of a file that was there is not new.
+            self.assertIn("| Fix every file | - | 10.00 s | - | - | - | not compared |", text)
+            self.assertIn("\n1 not compared.\n", text)
             self.assertNotIn("Nothing stands out", text)
 
     def test_a_malformed_refreshed_file_is_still_fatal(self):

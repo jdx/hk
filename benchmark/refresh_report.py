@@ -248,13 +248,26 @@ def context(published, refreshed):
     return ["Also different from the published run:", "", *notes]
 
 
-def compare(published, refreshed):
+def compare(published, refreshed, unreadable=False):
     """hk's table, every tool's table, the findings that go above both, the
-    count of each verdict, and each row's verdict."""
-    before_scenarios = {}
-    if published is not None:
-        before_scenarios = {scenario["key"]: scenario["results"] for scenario in published["scenarios"]}
+    count of each verdict, and each row's verdict.
+
+    `unreadable` is a published file that was there and could not be read:
+    its rows are not new, and the report says once why none is compared.
+    """
+    before_scenarios, malformed = {}, 0
+    for entry in published["scenarios"] if published is not None else []:
+        # One malformed entry costs its own row, not the others.
+        try:
+            before_scenarios[entry["key"]] = entry["results"]
+        except UNREADABLE:
+            malformed += 1
     rows, detail, findings, reads = [], [], [], []
+    if malformed:
+        findings.append(
+            f"{malformed} published scenario {'entry' if malformed == 1 else 'entries'} could "
+            "not be read, so a row that was among them reads as new."
+        )
 
     for scenario in refreshed["scenarios"]:
         now = scenario["results"]
@@ -262,12 +275,14 @@ def compare(published, refreshed):
         title = scenario["title"]
         # One published row that cannot be read costs that row its
         # comparison, not every other row its findings.
-        lost = before is not None and not readable(before)
+        broken = before is not None and not readable(before)
+        lost = broken or unreadable
         if lost:
             before = None
         verdict, relative = read(before, now)
         if lost:
             verdict = "not compared"
+        if broken:
             findings.append(
                 f"**{title}**: the published row could not be read, so this row was not compared."
             )
@@ -345,12 +360,12 @@ def body(published, refreshed, run_url, unreadable=False):
             # be read is handled in `compare`, and costs only that row.
             baseline, unreadable = None, True
     if baseline is None:
-        compared = compare(None, refreshed)
+        compared = compare(None, refreshed, unreadable)
     rows, detail, findings, counts, reads = compared
 
     if unreadable:
         heading = f"### hk {release}, nothing to compare with"
-        note = ["The published results could not be read, so nothing is compared and every row is new."]
+        note = ["The published results could not be read, so no row is compared."]
     elif published is None:
         heading = f"### hk {release}, first measurement"
         note = ["Nothing is published yet, so nothing is compared and every row is new."]
