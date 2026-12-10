@@ -100,7 +100,7 @@ Linters still operate on whole files. Staging one hunk does not restrict a forma
 
 A hook defaults to `"none"`, with one exception: when the configuration has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, including a `pre-commit` hook you define explicitly without a `stash` setting. Set `stash = "none"` on the hook to leave unstaged work in place. Override a run with `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
 
-Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection.
+Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection. It also means hk does not stage new files that a fixer creates, even ones matching an explicit [`stage`](/configuration) glob; add those with `git add`.
 
 Files marked with `git add -N` (intent to add) have no staged content, so hk sets them aside as well, even with `HK_STASH_UNTRACKED=0`. Steps do not receive them, and afterward hk restores them and marks them intent-to-add again.
 
