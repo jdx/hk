@@ -1,7 +1,7 @@
 ---
 title: "hk run pre-commit"
 description: "Inspect the hook's passage plan first. A real run can fix, stage, and stash files, just as its configuration orders."
-sourceHash: 43c256ec3e98
+sourceHash: 0a042ee992bc
 pirateUntranslated: 2
 ---
 
@@ -49,7 +49,7 @@ Run the pre-commit hook, the bosun's pipe that calls all hands before she sets s
 - **`--staged`** — Run on staged files only, without stashing unstaged changes: just the cargo loaded aboard, with nothing stowed in the hold
 - **`--stash <STASH>`** — Stash method to use for git hooks: how the unstaged cargo is stowed in the hold
 
-  **Choose from:** `git`, `patch-file`, `none`
+  **Choose from:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref

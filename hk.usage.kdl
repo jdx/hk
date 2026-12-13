@@ -68,7 +68,7 @@ flagset hook-options {
     }
     flag --stash help="Stash method to use for git hooks" {
         arg <STASH> {
-            choices git patch-file none
+            choices git git-files patch-file none
         }
     }
     flag --stats help="Display statistics about files matching each step"

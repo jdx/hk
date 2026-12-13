@@ -1,7 +1,7 @@
 ---
 title: "hk check"
 description: "Inspect the cargo of the whole ship, or look one step over before it runs."
-sourceHash: b34723457183
+sourceHash: d5b523f502a6
 pirateUntranslated: 2
 ---
 
@@ -51,7 +51,7 @@ Each step runs its check command, which by convention only reports problems: a l
 - **`--staged`** — Run on staged files only, without stashing unstaged changes: just the cargo loaded aboard, with nothing stowed in the hold
 - **`--stash <STASH>`** — Stash method to use for git hooks: how the unstaged cargo is stowed in the hold
 
-  **Choose from:** `git`, `patch-file`, `none`
+  **Choose from:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref

@@ -443,7 +443,7 @@ This is useful when you want to manually review changes made by auto-fixers befo
 
 [stash]
 type = "enum"
-validate.enum = ["git", "patch-file", "none"]
+validate.enum = ["git", "git-files", "patch-file", "none"]
 sources.cli = ["--stash"]
 sources.env = ["HK_STASH"]
 sources.git = ["hk.stash"]
@@ -451,6 +451,7 @@ docs = """
 Override the hook's strategy for saving unstaged work.
 
 - `git`: Save unstaged changes using Git stashing.
+- `git-files`: Like `git`, but only save the unstaged changes of the files the hook runs on and the files being committed. Other changes and untracked files stay in place.
 - `patch-file`: Currently an alias for the Git stash implementation.
 - `none`: Leave unstaged work in place; fixes may then include unstaged edits in a staged file.
 

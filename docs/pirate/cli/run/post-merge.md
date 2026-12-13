@@ -1,7 +1,7 @@
 ---
 title: "hk run post-merge"
 description: "The cargo it takes and the flags ye can fly with hk run post-merge."
-sourceHash: 2cceca6a3e90
+sourceHash: 33dfbb7d2532
 pirateUntranslated: 2
 ---
 
@@ -49,7 +49,7 @@ Run the post-merge hook, the bosun's pipe that calls all hands after a merge.
 - **`--staged`** — Run on staged files only, without stashing unstaged changes: just the cargo loaded aboard, with nothing stowed in the hold
 - **`--stash <STASH>`** — Stash method to use for git hooks: how the unstaged cargo is stowed in the hold
 
-  **Choose from:** `git`, `patch-file`, `none`
+  **Choose from:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref

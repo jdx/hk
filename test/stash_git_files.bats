@@ -1,0 +1,157 @@
+#!/usr/bin/env bats
+
+# `stash = "git-files"` stashes only the unstaged changes of the hook's files,
+# so other work in a shared checkout stays in place while the hook runs.
+
+setup() {
+    load 'test_helper/common_setup'
+    _common_setup
+}
+
+teardown() {
+    [ -z "${SLEEP_MARK:-}" ] || pkill -f "sleep $SLEEP_MARK\$" 2>/dev/null || true
+    _common_teardown
+}
+
+# The step records what the worktree looks like while it runs.
+write_config() {
+    local fix="${1:-cat mine.txt other.txt untracked.txt > seen.log}"
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git-files"
+    steps {
+      ["record"] {
+        glob = "**/*.txt"
+        stage = "**/*"
+        fix = "$fix"
+      }
+    }
+  }
+}
+PKL
+}
+
+# mine.txt is partially staged; other.txt, gone.txt and untracked.txt belong to
+# someone else.
+prepare_repo() {
+    printf 'base\n' > mine.txt
+    printf 'base\n' > other.txt
+    printf 'base\n' > gone.txt
+    printf 'seen.log\nstarted\n' > .gitignore
+    git add .gitignore hk.pkl mine.txt other.txt gone.txt
+    git commit -m "init"
+    printf 'staged\n' > mine.txt
+    git add mine.txt
+    printf 'staged\nunstaged\n' > mine.txt
+    printf 'other wip\n' > other.txt
+    rm gone.txt
+    printf 'new wip\n' > untracked.txt
+    hk install
+}
+
+assert_worktree_restored() {
+    assert_equal "$(cat mine.txt)" "$(printf 'staged\nunstaged')"
+    assert_equal "$(cat other.txt)" "other wip"
+    assert_equal "$(cat untracked.txt)" "new wip"
+    assert_file_not_exists gone.txt
+    assert_equal "$(git for-each-ref refs/hk/stash)" ""
+}
+
+@test "git-files stashes only the unstaged changes of the hook's files" {
+    write_config
+    prepare_repo
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip\nnew wip')"
+    assert_equal "$(git show --name-status --format= HEAD)" "$(printf 'M\tmine.txt')"
+    assert_worktree_restored
+}
+
+@test "git-files can be chosen with HK_STASH" {
+    write_config
+    sed -i.bak 's/stash = "git-files"/stash = "git"/' hk.pkl
+    rm hk.pkl.bak
+    prepare_repo
+
+    HK_STASH=git-files run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip\nnew wip')"
+    assert_worktree_restored
+}
+
+@test "git-files leaves another file's intent-to-add entry alone" {
+    write_config "cat mine.txt intent.txt > seen.log"
+    prepare_repo
+    printf 'intent wip\n' > intent.txt
+    git add -N intent.txt
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nintent wip')"
+    run git status --porcelain intent.txt
+    assert_output " A intent.txt"
+}
+
+@test "git-files brings back a staged file deleted from the worktree" {
+    write_config "cat added.txt > seen.log"
+    prepare_repo
+    printf 'added\n' > added.txt
+    git add added.txt
+    rm added.txt
+
+    run git commit -m "add"
+    assert_success
+
+    assert_equal "$(git show HEAD:added.txt)" "added"
+    assert_file_not_exists added.txt
+    assert_worktree_restored
+}
+
+@test "git-files restores after a killed run while other changes remain" {
+    SLEEP_MARK="30.$$$RANDOM$RANDOM"
+    write_config "touch started; sleep $SLEEP_MARK"
+    prepare_repo
+
+    hk run pre-commit >hk.out 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 100); do
+        [ -f started ] && break
+        sleep 0.1
+    done
+    assert_file_exists started
+    assert_equal "$(cat mine.txt)" "staged"
+    kill -9 "$pid"
+    wait "$pid" || true
+    pkill -f "sleep $SLEEP_MARK\$" || true
+    rm hk.out
+
+    sed -i.bak "s/touch started; sleep $SLEEP_MARK/true/" hk.pkl
+    rm hk.pkl.bak
+    git add hk.pkl
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "restored the stashed changes"
+    assert_worktree_restored
+}
+
+@test "git-files does not stash when only other files have changes" {
+    write_config
+    prepare_repo
+    printf 'staged\n' > mine.txt
+
+    run git commit -m "change mine"
+    assert_success
+    refute_output --partial "git stash"
+
+    assert_equal "$(git show --name-status --format= HEAD)" "$(printf 'M\tmine.txt')"
+    assert_equal "$(cat other.txt)" "other wip"
+    assert_equal "$(cat untracked.txt)" "new wip"
+    assert_file_not_exists gone.txt
+}

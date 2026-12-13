@@ -203,7 +203,7 @@ pub static HK_TIMING_JSON: LazyLock<Option<PathBuf>> = LazyLock::new(|| var_path
 pub static HK_LIBGIT2: LazyLock<bool> = LazyLock::new(|| !var_false("HK_LIBGIT2"));
 pub static HK_CHECK_FIRST: LazyLock<bool> = LazyLock::new(|| !var_false("HK_CHECK_FIRST"));
 /// `HK_STASH` as set, or an error naming the bad value. The method names are
-/// `git`, `patch-file` and `none`; `true`/`1` mean `git` and `false`/`0` mean `none`.
+/// `git`, `git-files`, `patch-file` and `none`; `true`/`1` mean `git` and `false`/`0` mean `none`.
 pub static HK_STASH: LazyLock<Result<Option<StashMethod>, String>> = LazyLock::new(|| {
     var("HK_STASH")
         .ok()
@@ -219,7 +219,7 @@ pub fn parse_stash_method(value: &str) -> Result<StashMethod, String> {
         "false" | "0" => Ok(StashMethod::None),
         _ => value.parse().map_err(|_| {
             format!(
-                "invalid HK_STASH value {value:?}: expected git, patch-file, none, true or false"
+                "invalid HK_STASH value {value:?}: expected git, git-files, patch-file, none, true or false"
             )
         }),
     }
@@ -338,6 +338,7 @@ mod tests {
         for (value, method) in [
             ("git", StashMethod::Git),
             ("patch-file", StashMethod::PatchFile),
+            ("git-files", StashMethod::GitFiles),
             ("none", StashMethod::None),
             ("true", StashMethod::Git),
             ("1", StashMethod::Git),

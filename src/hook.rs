@@ -10,7 +10,7 @@ use std::{
     fmt,
     path::{Component, Path, PathBuf},
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
@@ -384,6 +384,10 @@ pub struct HookContext {
     /// that is, those hk didn't stash. Staging one of these after a fix would
     /// also stage the user's unstaged changes.
     pub initial_unstaged: StdMutex<BTreeSet<PathBuf>>,
+    /// Unstaged and untracked files outside the hook's files that a
+    /// `git-files` stash left in the worktree. They are someone's work in
+    /// progress, so they are never staged, even when a `stage` glob matches.
+    pub left_in_place: OnceLock<BTreeSet<PathBuf>>,
     /// Files steps have queued for staging under `git`; see `Step::stage_files`.
     pub stage_queue: StageQueue,
     /// Checks that passed in a fix run, rerun if a fixer changes their files.
@@ -455,6 +459,7 @@ impl HookContext {
             should_stage,
             initial_untracked,
             initial_unstaged: StdMutex::new(initial_unstaged),
+            left_in_place: OnceLock::new(),
             stage_queue: StageQueue::default(),
             passed_checks: Default::default(),
             recheck_after_fix: settings.recheck_after_fix,
@@ -1758,9 +1763,10 @@ impl Hook {
                 {
                     let mut r = repo.lock().await;
                     r.capture_index(&files_vec)?;
-                    // Stash ALL unstaged changes in the repository (not only files under consideration)
-                    // so that unrelated worktree changes do not affect or get affected by fixers.
-                    r.stash_unstaged(&file_progress, stash_method, &git_status)?;
+                    // By default this stashes ALL unstaged changes in the repository, so that
+                    // unrelated worktree changes do not affect or get affected by fixers.
+                    // `git-files` limits it to the hook's files.
+                    r.stash_unstaged(&file_progress, stash_method, &git_status, &files_vec)?;
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {
@@ -1778,6 +1784,21 @@ impl Hook {
                 file_progress.prop("message", "No unstaged changes to stash");
                 file_progress.set_status(ProgressStatus::Done);
             }
+        }
+
+        if stash_method == StashMethod::GitFiles {
+            let repo = repo.lock().await;
+            let stashed = repo.stashed_paths();
+            let files: BTreeSet<PathBuf> = hook_ctx.files().into_iter().collect();
+            let left = git_status
+                .unstaged_files
+                .iter()
+                .chain(git_status.untracked_files.iter())
+                .filter(|p| !files.contains(*p) && !stashed.is_some_and(|s| s.contains(*p)))
+                .cloned()
+                .collect();
+            // Set only here
+            let _ = hook_ctx.left_in_place.set(left);
         }
 
         // Snapshot file content hashes before running groups so fail_on_fix can detect

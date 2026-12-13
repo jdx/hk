@@ -103,7 +103,7 @@ pub(crate) struct HookOptions {
     )]
     pub staged: bool,
     /// Stash method to use for git hooks
-    #[usage(long, choices("git", "patch-file", "none"))]
+    #[usage(long, choices("git", "git-files", "patch-file", "none"))]
     pub stash: Option<String>,
     /// Display statistics about files matching each step
     #[usage(long)]

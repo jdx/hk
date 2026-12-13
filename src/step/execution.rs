@@ -1227,7 +1227,14 @@ impl Step {
             let mut filtered = matched_candidates
                 .into_iter()
                 .filter(|p| {
-                    if untracked_set.contains(p) {
+                    if ctx
+                        .hook_ctx
+                        .left_in_place
+                        .get()
+                        .is_some_and(|left| left.contains(p))
+                    {
+                        false
+                    } else if untracked_set.contains(p) {
                         if stage_only_job_files {
                             // Only stage untracked files that are newly created (not pre-existing)
                             !ctx.hook_ctx.initial_untracked.contains(p)

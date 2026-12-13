@@ -819,7 +819,7 @@
               "double_dash": "Optional",
               "hide": false,
               "choices": {
-                "choices": ["git", "patch-file", "none"]
+                "choices": ["git", "git-files", "patch-file", "none"]
               }
             }
           },
@@ -1592,7 +1592,7 @@
               "double_dash": "Optional",
               "hide": false,
               "choices": {
-                "choices": ["git", "patch-file", "none"]
+                "choices": ["git", "git-files", "patch-file", "none"]
               }
             }
           },
@@ -2522,7 +2522,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -3054,7 +3054,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -3559,7 +3559,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -4073,7 +4073,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -4587,7 +4587,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -5092,7 +5092,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -5615,7 +5615,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -6138,7 +6138,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -6670,7 +6670,7 @@
                   "double_dash": "Optional",
                   "hide": false,
                   "choices": {
-                    "choices": ["git", "patch-file", "none"]
+                    "choices": ["git", "git-files", "patch-file", "none"]
                   }
                 }
               },
@@ -7179,7 +7179,7 @@
               "double_dash": "Optional",
               "hide": false,
               "choices": {
-                "choices": ["git", "patch-file", "none"]
+                "choices": ["git", "git-files", "patch-file", "none"]
               }
             }
           },

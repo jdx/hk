@@ -12,7 +12,7 @@ module hk.Config
 /// ```
 min_hk_version: String = "{{version | truncate(length=1)}}.0.0"
 
-typealias StashMethod = Boolean | "git" | "patch-file" | "none"
+typealias StashMethod = Boolean | "git" | "git-files" | "patch-file" | "none"
 
 class Script {
   linux: String?
@@ -266,6 +266,8 @@ class Hook {
   /// Default: `"none"`
   ///
   /// - `"git"`: Use `git stash` to stash unstaged changes before running fix steps.
+  /// - `"git-files"`: Like `git`, but only stash the unstaged changes of the files the hook runs on
+  ///   and the files being committed. Other changes and all untracked files stay in place.
   /// - `"patch-file"`: Alias of `git` behavior for now.
   /// - `"none"`: Do not stash unstaged changes before running fix steps.
   /// - `true` (boolean): Alias of `"git"`.

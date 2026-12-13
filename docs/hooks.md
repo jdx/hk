@@ -30,7 +30,7 @@ With the generated configuration:
 
 Step patterns, exclusions, ignore rules, and settings further filter this selection. Enabling stashing also changes default selection to staged files.
 
-For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method controls untracked-file selection: `git` and `patch-file` select tracked files only; `none` also selects discovered untracked files. When `--stash` is omitted, `HK_STASH` overrides the hook setting.
+For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method controls untracked-file selection: `git`, `git-files` and `patch-file` select tracked files only; `none` also selects discovered untracked files. When `--stash` is omitted, `HK_STASH` overrides the hook setting.
 
 `HK_STASH_UNTRACKED=0`, or `git config hk.stashUntracked false`, disables discovery and stashing of untracked files. Setting the variable to `1` allows discovery and stashing, but does not include untracked files in `--all` when stashing is enabled.
 
@@ -95,12 +95,31 @@ Linters still operate on whole files. Staging one hunk does not restrict a forma
 | Value               | Behavior                                            |
 | ------------------- | --------------------------------------------------- |
 | `"git"` or `true`   | Save unstaged changes with Git stashing             |
+| `"git-files"` | Save only the unstaged changes of the files the hook runs on and the files being committed |
 | `"patch-file"`      | Currently an alias for the Git stash implementation |
 | `"none"` or `false` | Leave unstaged work in place                        |
 
 A hook defaults to `"none"`, with one exception: when the configuration has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, including a `pre-commit` hook you define explicitly without a `stash` setting. Set `stash = "none"` on the hook to leave unstaged work in place. Override a run with `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
 
-Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection. It also means hk does not stage new files that a fixer creates, even ones matching an explicit [`stage`](/configuration) glob; add those with `git add`. When `HK_STASH_UNTRACKED` is set, it overrides `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
+#### Shared checkouts
+
+`stash = "git"` sets aside every unstaged and untracked change in the worktree, so work in progress elsewhere in the same checkout, such as another agent's edits, disappears until the hook finishes. `stash = "git-files"` limits the stash to the files the hook runs on and the files being committed:
+
+```pkl
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git-files"
+    steps = linters
+  }
+}
+```
+
+To choose it for your own clone without editing `hk.pkl`, run `git config hk.stash git-files`, or set `HK_STASH=git-files`.
+
+Partially staged files are still reduced to their staged contents while steps run. All other changes, including every untracked file, stay where they are, and hk does not stage them even when a [`stage`](/configuration) glob matches. The tradeoff is that a step that reads more than the files it is given, such as a type checker or a whole-project linter, sees those changes.
+
+Untracked files are included in `git` stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection. It also means hk does not stage new files that a fixer creates, even ones matching an explicit [`stage`](/configuration) glob; add those with `git add`. When `HK_STASH_UNTRACKED` is set, it overrides `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
 
 Files marked with `git add -N` (intent to add) have no staged content, so hk sets them aside as well, even with `HK_STASH_UNTRACKED=0`. Steps do not receive them, and afterward hk restores them and marks them intent-to-add again.
 

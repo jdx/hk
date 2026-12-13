@@ -35,6 +35,10 @@ pub enum StashKind {
 pub struct JournalEntry {
     pub commit: String,
     pub kind: StashKind,
+    /// Only the hook's files were stashed, so other changes may be in the
+    /// worktree. Absent from journals of older hk versions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scoped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -483,7 +487,7 @@ impl OwnedJournal {
     }
 
     /// Records a stash entry hk created.
-    pub fn record(&mut self, commit: &str, kind: StashKind) -> Result<()> {
+    pub fn record(&mut self, commit: &str, kind: StashKind, scoped: bool) -> Result<()> {
         if self.journal.entries.iter().any(|e| e.commit == commit) {
             return Ok(());
         }
@@ -491,6 +495,7 @@ impl OwnedJournal {
         self.journal.entries.push(JournalEntry {
             commit: commit.to_string(),
             kind,
+            scoped,
         });
         replace(&self.path, &self.journal, self.shared_mode, &lock)
     }
@@ -893,6 +898,7 @@ mod tests {
         JournalEntry {
             commit: commit.into(),
             kind: StashKind::Unstaged,
+            scoped: false,
         }
     }
 
@@ -902,6 +908,7 @@ mod tests {
         j.entries.push(JournalEntry {
             commit: "abc".into(),
             kind: StashKind::IntentToAdd,
+            scoped: false,
         });
         let text = j.to_json().unwrap();
         assert!(text.contains("\"intent-to-add\""));
@@ -1036,7 +1043,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(mode_of(&path), mode);
-            mine.record("abc", StashKind::Unstaged).unwrap();
+            mine.record("abc", StashKind::Unstaged, false).unwrap();
             assert_eq!(mode_of(&path), mode);
             mine.forget("abc").unwrap();
             assert_eq!(mode_of(&path), mode);
@@ -1058,7 +1065,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(mode_of(&path), expected);
-        mine.record("abc", StashKind::Unstaged).unwrap();
+        mine.record("abc", StashKind::Unstaged, false).unwrap();
         assert_eq!(mode_of(&path), expected);
     }
 
@@ -1300,7 +1307,7 @@ mod tests {
         let mut mine = OwnedJournal::begin(path.clone(), journal(), None)
             .unwrap()
             .expect("first journal is written");
-        mine.record("abc", StashKind::Unstaged).unwrap();
+        mine.record("abc", StashKind::Unstaged, false).unwrap();
         assert!(mine.has_entries());
         // A second writer is refused and the first one's content is intact
         assert!(
@@ -1491,7 +1498,7 @@ mod tests {
             }
             for i in 0..50 {
                 let commit = format!("c{i}");
-                mine.record(&commit, StashKind::Unstaged).unwrap();
+                mine.record(&commit, StashKind::Unstaged, false).unwrap();
                 mine.forget(&commit).unwrap();
             }
             stop.store(true, std::sync::atomic::Ordering::SeqCst);

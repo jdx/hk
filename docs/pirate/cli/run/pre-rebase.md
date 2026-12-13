@@ -1,7 +1,7 @@
 ---
 title: "hk run pre-rebase"
 description: "The cargo it takes and the flags ye can fly with hk run pre-rebase."
-sourceHash: bf6a49701180
+sourceHash: 97e0a10f9159
 pirateUntranslated: 2
 ---
 
@@ -50,7 +50,7 @@ Run the pre-rebase hook, the bosun's pipe that calls all hands before a rebase.
 - **`--staged`** — Run on staged files only, without stashing unstaged changes: just the cargo loaded aboard, with nothing stowed in the hold
 - **`--stash <STASH>`** — Stash method to use for git hooks: how the unstaged cargo is stowed in the hold
 
-  **Choose from:** `git`, `patch-file`, `none`
+  **Choose from:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref

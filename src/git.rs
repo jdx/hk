@@ -1055,6 +1055,8 @@ pub struct Git {
     // Commit id of the stash entry we created (top-of-stack at creation time)
     stash_commit: Option<String>,
     stashed_paths: Option<BTreeSet<PathBuf>>,
+    // Whether the current stash is limited to the hook's files
+    stash_scoped: bool,
     // Intent-to-add files set aside apart from the stash above
     intent_to_add: Option<IntentToAddStash>,
     saved_index: Option<Vec<(u32, String, PathBuf)>>,
@@ -1093,6 +1095,8 @@ struct IntentToAddStash {
 #[strum(serialize_all = "kebab-case")]
 pub enum StashMethod {
     Git,
+    /// Like `Git`, but leaves changes outside the hook's files in place
+    GitFiles,
     PatchFile,
     None,
 }
@@ -1190,6 +1194,7 @@ impl Git {
             stash: None,
             stash_commit: None,
             stashed_paths: None,
+            stash_scoped: false,
             intent_to_add: None,
             saved_index: None,
             saved_worktree: None,
@@ -1749,8 +1754,9 @@ impl Git {
         job: &ProgressJob,
         method: StashMethod,
         status: &GitStatus,
+        hook_files: &[PathBuf],
     ) -> Result<()> {
-        let result = self.stash_unstaged_inner(job, method, status);
+        let result = self.stash_unstaged_inner(job, method, status, hook_files);
         // A journal that names nothing has nothing to protect once stashing
         // finished cleanly. One that names an entry stays, with the entry,
         // until the changes are restored. After an error, git may have made an
@@ -1767,6 +1773,7 @@ impl Git {
         job: &ProgressJob,
         method: StashMethod,
         status: &GitStatus,
+        hook_files: &[PathBuf],
     ) -> Result<()> {
         // Skip stashing if auto-stash is disabled or there's no initial commit yet
         if method == StashMethod::None {
@@ -1815,6 +1822,34 @@ impl Git {
                 }
             }
         }
+        // With `git-files`, only the files the hook runs on and the files being
+        // committed are touched. A staged file deleted from the worktree is in
+        // neither the hook's files nor `staged_files`, so the other staged sets
+        // are needed to bring it back.
+        let scope: Option<BTreeSet<PathBuf>> = (method == StashMethod::GitFiles).then(|| {
+            let cwd = std::env::current_dir().ok();
+            hook_files
+                .iter()
+                .map(|p| {
+                    // Files named on the command line may be absolute or `./`-led
+                    let p = cwd
+                        .as_deref()
+                        .and_then(|cwd| p.strip_prefix(cwd).ok())
+                        .unwrap_or(p);
+                    p.components()
+                        .filter(|c| *c != std::path::Component::CurDir)
+                        .collect()
+                })
+                .chain(status.staged_files.iter().cloned())
+                .chain(status.staged_added_files.iter().cloned())
+                .chain(status.staged_modified_files.iter().cloned())
+                .chain(status.staged_renamed_files.iter().cloned())
+                .chain(status.staged_copied_files.iter().cloned())
+                .collect()
+        });
+        self.stash_scoped = scope.is_some();
+        let in_scope = |p: &PathBuf| scope.as_ref().is_none_or(|scope| scope.contains(p));
+        intent_to_add.retain(|p| in_scope(p));
         let intent_to_add: Vec<PathBuf> = intent_to_add.into_iter().collect();
         // `git diff` lists unmerged paths as changed; the status classifies them
         // separately
@@ -1829,8 +1864,12 @@ impl Git {
         // An empty intent-to-add file counts as staged, not unstaged. Setting
         // the intent-to-add files aside removes them from the set again.
         files_to_stash.extend(intent_to_add.iter().cloned());
+        files_to_stash.retain(|p| in_scope(p));
+        // Untracked files are never part of a commit, so a scoped stash leaves
+        // them all in place
+        let include_untracked = Settings::get().stash_untracked && scope.is_none();
         // When HK_STASH_UNTRACKED=true, also include untracked files
-        if Settings::get().stash_untracked {
+        if include_untracked {
             for p in status.untracked_files.iter() {
                 files_to_stash.insert(p.clone());
             }
@@ -1840,9 +1879,10 @@ impl Git {
         // or there are untracked files. A stash limited to tracked paths keeps
         // only the untracked files those paths match, and naming untracked
         // files makes `git stash push` fail after it has stashed them.
-        let stash_everything = status.skipped_unstaged
-            || (Settings::get().stash_untracked
-                && (status.skipped_untracked || !status.untracked_files.is_empty()));
+        let stash_everything = scope.is_none()
+            && (status.skipped_unstaged
+                || (include_untracked
+                    && (status.skipped_untracked || !status.untracked_files.is_empty())));
         let files_count = files_to_stash.len();
         job.prop("files", &files_count);
         if !intent_to_add.is_empty() {
@@ -2618,7 +2658,7 @@ impl Git {
         #[cfg(debug_assertions)]
         die_for_test("HK_DEBUG_KILL_BEFORE_JOURNAL_RECORD");
         if let Some(journal) = &mut self.journal
-            && let Err(err) = journal.record(commit, kind)
+            && let Err(err) = journal.record(commit, kind, self.stash_scoped)
         {
             warn!("failed to record stash {commit} in the pending-stash journal: {err:?}");
         }
@@ -2788,21 +2828,26 @@ impl Git {
                 subject: e.subject,
             })
             .collect();
-        let status = git_expr(
-            [
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--no-renames",
-                "--untracked-files=normal",
-            ]
-            .map(OsString::from)
-            .to_vec(),
-        )
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdout_capture()
-        .run()?
-        .stdout;
+        let mut status_args: Vec<OsString> = [
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        // A scoped stash was made with other changes left in the tree, so only
+        // the paths it holds need to be free of changes to restore it
+        if let Some(paths) = scoped_stash_paths(journal, &stash) {
+            status_args.push("--".into());
+            status_args.extend(paths.iter().map(|p| literal_pathspec(p)));
+        }
+        let status = git_expr(status_args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdout_capture()
+            .run()?
+            .stdout;
         let clean = !stash_journal::status_has_worktree_changes(&String::from_utf8_lossy(&status));
         match stash_journal::decide(journal, &stash, clean) {
             Action::Discard(why) => {
@@ -3838,6 +3883,51 @@ struct StashEntry {
     /// `stash@{n}`, which changes whenever anything pushes or drops an entry
     name: String,
     subject: String,
+}
+
+/// The paths held by the journal's stash entries, when all of those still in
+/// the stash were scoped to the hook's files. `None` means the whole worktree
+/// matters, including when the paths cannot be listed.
+fn scoped_stash_paths(
+    journal: &stash_journal::Journal,
+    stash: &[stash_journal::StashRow],
+) -> Option<Vec<PathBuf>> {
+    let mut paths = BTreeSet::new();
+    for entry in &journal.entries {
+        if !stash.iter().any(|row| row.commit == entry.commit) {
+            continue;
+        }
+        if !entry.scoped {
+            return None;
+        }
+        let commit = &entry.commit;
+        let (changed, unnamed) = git_read_paths([
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            &format!("{commit}^2"),
+            commit,
+        ])
+        .ok()?;
+        if !unnamed.is_empty() {
+            return None;
+        }
+        paths.extend(changed);
+        // Intent-to-add contents are the entry's third parent
+        if entry.kind == StashKind::IntentToAdd {
+            let (added, unnamed) =
+                git_read_paths(["ls-tree", "-r", "--name-only", "-z", &format!("{commit}^3")])
+                    .ok()?;
+            if !unnamed.is_empty() {
+                return None;
+            }
+            paths.extend(added);
+        }
+    }
+    // No pathspecs would mean the whole worktree
+    (!paths.is_empty()).then(|| paths.into_iter().collect())
 }
 
 /// Parses `git stash list --format=%H%x09%gd%x09%gs`, newest first.

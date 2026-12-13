@@ -1,7 +1,7 @@
 ---
 title: "hk run"
 description: "Run a configured hook by name and sound its pipe. A passage plan uses the hook's settings without running its steps."
-sourceHash: d6c375f7daf2
+sourceHash: bd8b24c23245
 pirateUntranslated: 2
 ---
 
@@ -49,7 +49,7 @@ Run a hook: sound the bosun's pipe for it by name.
 - **`--staged`** — Run on staged files only, without stashing unstaged changes: just the cargo loaded aboard, with nothing stowed in the hold
 - **`--stash <STASH>`** — Stash method to use for git hooks: how the unstaged cargo is stowed in the hold
 
-  **Choose from:** `git`, `patch-file`, `none`
+  **Choose from:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref

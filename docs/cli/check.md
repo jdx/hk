@@ -49,7 +49,7 @@ Runs each step's check command, which by convention only reports problems. If th
 - **`--staged`** — Run on staged files only without stashing unstaged changes
 - **`--stash <STASH>`** — Stash method to use for git hooks
 
-  **Choices:** `git`, `patch-file`, `none`
+  **Choices:** `git`, `git-files`, `patch-file`, `none`
 
 - **`--stats`** — Display statistics about files matching each step
 - **`--to-ref <TO_REF>`** — End reference for comparison with --from-ref
