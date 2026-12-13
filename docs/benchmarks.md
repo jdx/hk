@@ -12,9 +12,9 @@ This benchmark compares hk, lefthook, pre-commit, and prek on everyday tasks: fi
 
 Every tool produces the expected files in every timed sample. Each chart states how hk compares with the fastest other tool in that scenario. The scenarios differ in how much of each tool's run can overlap:
 
-- **Fix every file:** each hook has thousands of files, so pre-commit and prek split them into batches that keep every CPU busy. Running different fixers at the same time has little idle CPU to reclaim, and a quarter of the files need two or three fixers in turn.
+- **Fix every file:** each hook has thousands of files, so pre-commit and prek split them into batches that keep every CPU busy, and give black and ruff, which use every CPU themselves, one process each. Running different fixers at the same time has little idle CPU to reclaim, and a quarter of the files need two or three fixers in turn.
 - **Check every file:** nothing writes, so lefthook and prek also run every check at once. The comparison is between tools that all run their checks concurrently, except pre-commit, which has no mode for it.
-- **Commit and small commit:** each hook has few files, so batching cannot fill the CPUs, and much of each hook's time is spent starting its tool. hk starts independent steps together and stages each step's files as it finishes. The other configurations run fixers one at a time.
+- **Commit and small commit:** each hook has few files, so batching cannot fill the CPUs, and much of each hook's time is spent starting its tool. hk starts independent steps together and stages each step's files as it finishes. lefthook and prek run fixers together only where their configuration groups fixers that share no file, and pre-commit runs its hooks one at a time.
 
 ## Workload and correctness
 
@@ -37,16 +37,16 @@ After every timed sample, [tak](https://github.com/jdx/tak) checks that the resu
 
 ## Tool configurations
 
-Each configuration uses the tool's fastest setting that cannot cause overlapping writes. hk runs its steps in parallel and uses file locks to keep them from colliding. In fix runs the type checkers also take write locks, because mypy and tsc declare that their commands write caches. pre-commit and prek give each batch different files. lefthook and prek also run read-only work concurrently.
+Each configuration uses the tool's fastest setting that cannot cause overlapping writes. hk runs its steps in parallel and uses file locks to keep them from colliding. In fix runs the type checkers also take write locks, because mypy and tsc declare that their commands write caches. pre-commit and prek give each batch different files, and run black, ruff, and mypy as one process each with `require_serial`: black and ruff use every CPU themselves, and mypy needs all its files together. lefthook and prek also run read-only work concurrently, and run fixers concurrently where no file matches two of them.
 
 | Tool | Fixing | Checking |
 | --- | --- | --- |
 | hk | Steps run concurrently with per-file locks. | Same configuration. |
-| lefthook | Fixers run sequentially (the default); then mypy and tsc run together in a `parallel: true` group. | Jobs run concurrently with `parallel: true`. |
-| pre-commit | Hooks run sequentially; each hook's file batches run across CPUs. | Same configuration. |
-| prek | Fixers run sequentially; then mypy and tsc run together with a shared `priority`. Each hook's file batches run across CPUs. | Hooks run concurrently with a shared `priority`. |
+| lefthook | A `parallel: true` group runs five things together: black, ruff format, and ruff check in turn; Prettier, then ESLint; jq; yq; and shfmt. The two whitespace fixers follow in turn, then mypy and tsc run together in a second `parallel: true` group. | Jobs run concurrently with `parallel: true`. |
+| pre-commit | Hooks run sequentially; each hook's file batches run across CPUs, except black, ruff, and mypy, which run as one process each. | Same configuration. |
+| prek | Hooks with a shared `priority` run together: black, Prettier, jq, yq, and shfmt; then ruff format and ESLint; then ruff check. The two whitespace fixers follow in turn, then mypy and tsc run together. Each hook's file batches run across CPUs, except black, ruff, and mypy, which run as one process each. | Hooks run concurrently with a shared `priority`. |
 
-lefthook's `parallel: true` and prek hooks with a shared `priority` can run fixers that write the same file at once. Those modes are never used for fixers, even if a particular run happens to produce correct output. They are used only for hooks that write nothing to the files being checked. pre-commit has no mode for running hooks concurrently.
+lefthook's `parallel: true` and prek hooks with a shared `priority` do not stop two fixers from writing the same file at once. In every timed scenario, the configurations use those modes only for hooks that write nothing to the files being checked and for fixers whose file patterns have no file in common, which setup verifies against the generated repository. Fixers that share files run in turn: the three Python fixers, Prettier and ESLint, and each whitespace fixer, which matches every file. A grouping whose fixers could race is left out even if a particular run happens to produce correct output. hk needs no grouping, because its file locks order steps file by file. pre-commit has no mode for running hooks concurrently.
 
 hk uses its builtins, including their check-before-fix behavior and the `hk util` whitespace fixers. The other configurations invoke the language fixers directly. pre-commit and lefthook use the whitespace fixers from [pre-commit-hooks](https://github.com/pre-commit/pre-commit-hooks); prek uses its bundled Rust replacements. See the complete [tool configurations](https://github.com/jdx/hk/tree/main/benchmark/subjects).
 

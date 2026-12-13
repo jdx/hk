@@ -4,6 +4,7 @@ mod check_case_conflict;
 mod check_conventional_commit;
 mod check_executables_have_shebangs;
 mod check_merge_conflict;
+mod check_portable_filenames;
 mod check_shebang_scripts_are_executable;
 mod check_symlinks;
 mod destroyed_symlinks;
@@ -28,6 +29,7 @@ pub use check_case_conflict::CheckCaseConflict;
 pub use check_conventional_commit::CheckConventionalCommit;
 pub use check_executables_have_shebangs::CheckExecutablesHaveShebangs;
 pub use check_merge_conflict::CheckMergeConflict;
+pub use check_portable_filenames::CheckPortableFilenames;
 pub use check_shebang_scripts_are_executable::CheckShebangScriptsAreExecutable;
 pub use check_symlinks::CheckSymlinks;
 pub use destroyed_symlinks::DestroyedSymlinks;
@@ -73,6 +75,8 @@ enum UtilCommands {
     CheckExecutablesHaveShebangs(CheckExecutablesHaveShebangs),
     /// Check for merge conflict markers
     CheckMergeConflict(CheckMergeConflict),
+    /// Check for filenames that can't be checked out on Windows, macOS and Linux alike
+    CheckPortableFilenames(CheckPortableFilenames),
     /// Check that files with shebangs are executable
     CheckShebangScriptsAreExecutable(CheckShebangScriptsAreExecutable),
     /// Check for broken symlinks
@@ -114,6 +118,7 @@ impl Util {
             UtilCommands::CheckConventionalCommit(cmd) => cmd.run().await,
             UtilCommands::CheckExecutablesHaveShebangs(cmd) => cmd.run().await,
             UtilCommands::CheckMergeConflict(cmd) => cmd.run().await,
+            UtilCommands::CheckPortableFilenames(cmd) => cmd.run().await,
             UtilCommands::CheckShebangScriptsAreExecutable(cmd) => cmd.run().await,
             UtilCommands::CheckSymlinks(cmd) => cmd.run().await,
             UtilCommands::DestroyedSymlinks(cmd) => cmd.run().await,

@@ -3,7 +3,7 @@
 #MISE depends=["build", "test:bats:setup"]
 
 # Runs the bats suite in the three git-backend modes. Needs bats, ripgrep (rg)
-# and GNU parallel on PATH; scripts/run-bats checks for them and fails when a
+# and rush on PATH; scripts/run-bats checks for them and fails when a
 # path matches no test or no test ran. Pass several files as separate arguments:
 #   mise run test:bats test/check.bats test/fix.bats
 

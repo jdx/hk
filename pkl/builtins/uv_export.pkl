@@ -1,0 +1,147 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+
+/// Keeps `requirements.txt` in step with `uv.lock`, as the `uv-export` hook of
+/// [uv-pre-commit](https://github.com/astral-sh/uv-pre-commit) does.
+///
+/// `fix` writes `uv export --frozen --no-header` to `requirements.txt` next to the lockfile, and
+/// `check` compares that output with the file and prints the difference. Neither resolves
+/// anything or reaches the network: `--frozen` exports the lockfile as it is. Pair this step
+/// with `uv_lock` to keep the lockfile current: when both are in a hook under those names,
+/// `uv_export` waits for `uv_lock`, so a fix relocks before it exports. The file is written
+/// without uv's header comment, because the header records the command line that wrote the
+/// file, which the check could not reproduce exactly.
+///
+/// The step runs in each directory above a changed `uv.lock`, `pyproject.toml` or `uv.toml`, the
+/// files that can make the lockfile, and so the export, change. To write another file or pass
+/// other options, such as `--no-hashes` or `--no-dev`, override `check` and `fix`.
+@Builtins.meta {
+  category = "Python"
+  description = "Export uv.lock to requirements.txt (uv export)"
+  project_indicators {
+    new { file = "uv.lock" }
+  }
+  mise_tools = List("uv")
+}
+uv_export = new Config.Step {
+  glob = List("**/pyproject.toml", "**/uv.toml", "**/uv.lock")
+  // Export the lockfile only after `uv_lock` has brought it up to date.
+  depends = List("uv_lock")
+  workspace_indicator = "uv.lock"
+  dir = "{{workspace}}"
+  stage = List("requirements.txt")
+  // The check prints a patch, but as `check` rather than `check_diff`: the patch is for
+  // requirements.txt, which is not among the step's files, so hk would warn that it names a
+  // file outside the job before applying it.
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "hk",
+          "util",
+          "format-diff",
+          "--no-stdin",
+          "requirements.txt",
+          "--",
+          "uv",
+          "export",
+          "--frozen",
+          "--no-header",
+          "--quiet",
+        )
+    }
+    effect = "read"
+  }
+  fix = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "uv",
+          "export",
+          "--frozen",
+          "--no-header",
+          "--quiet",
+          "--output-file",
+          "requirements.txt",
+        )
+    }
+    effect = "write"
+  }
+  tests {
+    // The project depends on a local directory, so nothing needs the network.
+    local const pyproject =
+      """
+      [project]
+      name = "demo"
+      version = "0.1.0"
+      requires-python = ">=3.8"
+      dependencies = ["dep"]
+
+      [tool.uv.sources]
+      dep = { path = "dep" }
+
+      """
+    local const lock =
+      """
+      version = 1
+      revision = 3
+      requires-python = ">=3.8"
+
+      [[package]]
+      name = "demo"
+      version = "0.1.0"
+      source = { virtual = "." }
+      dependencies = [
+          { name = "dep" },
+      ]
+
+      [package.metadata]
+      requires-dist = [{ name = "dep", directory = "dep" }]
+
+      [[package]]
+      name = "dep"
+      version = "1.0.0"
+      source = { directory = "dep" }
+
+      """
+    local const requirements =
+      """
+      ./dep
+          # via demo
+
+      """
+    ["check exported lockfile"] {
+      run = "check"
+      tmpdir = true
+      files = List("uv.lock")
+      write = new Mapping<String, String> {
+        ["pyproject.toml"] = pyproject
+        ["uv.lock"] = lock
+        ["requirements.txt"] = requirements
+      }
+      expect { code = 0 }
+    }
+    ["check stale requirements"] = (stale) {
+      run = "check"
+      expect {
+        code = 1
+        files { ["requirements.txt"] = "dep==0.9.0\n" }
+      }
+    }
+    ["fix stale requirements"] = stale
+    local stale = new Config.StepTest {
+      run = "fix"
+      tmpdir = true
+      files = List("uv.lock")
+      write = new Mapping<String, String> {
+        ["pyproject.toml"] = pyproject
+        ["uv.lock"] = lock
+        ["requirements.txt"] = "dep==0.9.0\n"
+      }
+      expect {
+        code = 0
+        files = new Mapping<String, String> { ["requirements.txt"] = requirements }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ oxfmt         = "latest"
 pkl           = "latest"
 prettier      = "latest"
 ripgrep       = "latest"
+rush          = "latest"
 tak           = { version = "latest", minimum_release_age = "0s" }
 taplo         = "latest"
 uv            = "latest"

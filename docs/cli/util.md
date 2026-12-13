@@ -24,6 +24,7 @@ Utility commands for file operations
 - [`hk util check-conventional-commit [--allowed-types <ALLOWED_TYPES>] [--allowed-scopes <ALLOWED_SCOPES>] <COMMIT_MSG_FILE>`](/cli/util/check-conventional-commit.md)
 - [`hk util check-executables-have-shebangs <FILES>…`](/cli/util/check-executables-have-shebangs.md)
 - [`hk util check-merge-conflict [--assume-in-merge] <FILES>…`](/cli/util/check-merge-conflict.md)
+- [`hk util check-portable-filenames <FILES>…`](/cli/util/check-portable-filenames.md)
 - [`hk util check-shebang-scripts-are-executable <FILES>…`](/cli/util/check-shebang-scripts-are-executable.md)
 - [`hk util check-symlinks <FILES>…`](/cli/util/check-symlinks.md)
 - [`hk util destroyed-symlinks [FILES]…`](/cli/util/destroyed-symlinks.md)
