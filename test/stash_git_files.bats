@@ -251,3 +251,22 @@ assert_worktree_restored() {
     assert_equal "$(cat "$name")" "$(printf 'staged\nunstaged')"
     assert_worktree_restored
 }
+
+@test "git-files leaves a non-UTF-8 intent-to-add replacement alone" {
+    [ "$(uname)" = Linux ] || skip "needs a filesystem that accepts non-UTF-8 names"
+    write_config
+    prepare_repo
+    name="$(printf 'bad\377.dat')"
+    printf 'committed\n' >"$name"
+    git add "$name"
+    git commit -qm "add" --no-verify -- "$name"
+    git rm -q --cached "$name"
+    printf 'replacement\n' >"$name"
+    git add -N "$name"
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat "$name")" "replacement"
+    assert_equal "$(git for-each-ref refs/hk/stash)" ""
+}

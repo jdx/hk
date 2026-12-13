@@ -3919,7 +3919,16 @@ fn partially_staged_non_utf8() -> Result<Vec<PathBuf>> {
                 .collect(),
         )
     };
-    let staged = names(&["diff", "--cached", "--name-only", "--no-renames", "-z"])?;
+    // A deletion has no staged contents. A file replaced by an intent-to-add
+    // one reads as deleted here, while its worktree copy reads as changed.
+    let staged = names(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "--diff-filter=d",
+        "--no-renames",
+        "-z",
+    ])?;
     let unstaged = names(&["diff-files", "--name-only", "--ignore-submodules", "-z"])?;
     Ok(staged
         .intersection(&unstaged)
