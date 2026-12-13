@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 # rush, as `bats --parallel-binary-name` calls it.
 #
-# rush joins its arguments into a shell command and does not quote what it puts
-# in `{}`, so a checkout or temp directory with a space in its path would be
-# split. bats writes these arguments for GNU parallel, which quotes them itself.
+# rush puts the paths into a shell command without quoting them, so a space or
+# a quote in the checkout or temp directory would break it. bats writes these
+# arguments for GNU parallel, which quotes them itself.
 set -euo pipefail
 
+# Quotes each line of stdin as one POSIX shell word.
+quote() {
+  sed "s/'/'\\\\''/g; s/.*/'&'/"
+}
+
 args=()
+files_on_stdin=
 for arg in "$@"; do
   case $arg in
-    '{}') args+=("'{}'") ;;
-    */test_list_file.txt) args+=("$(printf '%q' "$arg")") ;;
-    *) args+=("$arg") ;;
+    '{}') files_on_stdin=1 ;;
+    */test_list_file.txt) arg=$(printf '%s\n' "$arg" | quote) ;;
   esac
+  args+=("$arg")
 done
 
-exec rush ${args[@]+"${args[@]}"}
+# Only the call that runs test files reads them; `--version` must not wait.
+if [ -n "$files_on_stdin" ]; then
+  quote | rush "${args[@]}"
+else
+  exec rush ${args[@]+"${args[@]}"}
+fi
