@@ -77,3 +77,18 @@ PKL
     assert_success
     assert_equal "$(cat seen.log)" "$(printf 'staged\nunstaged')"
 }
+
+@test "git config hk.stash accepts git's boolean forms" {
+    prepare_repo
+
+    git config hk.stash ""
+    run hk run pre-commit
+    assert_success
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nunstaged')"
+
+    git config --unset hk.stash
+    printf '[hk]\n\tstash\n' >>.git/config
+    run hk run pre-commit
+    assert_success
+    assert_equal "$(cat seen.log)" "staged"
+}
