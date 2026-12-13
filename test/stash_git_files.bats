@@ -270,3 +270,32 @@ assert_worktree_restored() {
     assert_equal "$(cat "$name")" "replacement"
     assert_equal "$(git for-each-ref refs/hk/stash)" ""
 }
+
+@test "git-files reads the status after another run restores its stash" {
+    command -v flock >/dev/null || skip "needs flock to stand in for another hk"
+    write_config
+    prepare_repo
+    # Another run holds the stash lock and has mine.txt reduced to its staged
+    # contents
+    printf 'staged\n' > mine.txt
+    lock="$(git rev-parse --absolute-git-dir)/hk-stash.lock"
+    exec 9>>"$lock"
+    flock 9
+
+    hk run pre-commit >hk.out 2>&1 3>&- 9>&- &
+    pid=$!
+    for _ in $(seq 100); do
+        grep -q "waiting for another hk" hk.out && break
+        sleep 0.1
+    done
+    run cat hk.out
+    assert_output --partial "waiting for another hk"
+
+    printf 'staged\nunstaged\n' > mine.txt
+    exec 9>&-
+    wait "$pid"
+    rm hk.out
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip\nnew wip')"
+    assert_worktree_restored
+}

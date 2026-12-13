@@ -2429,7 +2429,7 @@ impl Git {
                     args.push(commit.clone().into());
                     args.push("--".into());
                     args.extend(chunk);
-                    changed.extend(git_read_paths(args)?.0);
+                    changed.extend(git_read_raw_paths(args)?);
                 }
                 if changed.is_empty() {
                     return Ok(());

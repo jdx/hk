@@ -1555,6 +1555,48 @@ impl Hook {
         .body_text(all_steps_hidden.then(String::new))
         .prop("message", "Fetching git status")
         .start();
+        // Held from before the stash is made until it is restored, so another
+        // hk process in this repository cannot stash in between.
+        let mut stash_lock = None;
+        // `git-files` runs where others commit at the same time, and picks what
+        // to stash and what to leave alone from the status. It takes the lock
+        // first, so that the status is not read while another run has some of
+        // these files reduced to their staged contents.
+        if stash_method == StashMethod::GitFiles {
+            let (lock_path, shared_mode) = {
+                let repo = repo.lock().await;
+                (repo.stash_lock_path()?, repo.stash_lock_shared_mode())
+            };
+            let cancel = CancellationToken::new();
+            let _deadline = deadline.map(|deadline| {
+                let cancel = cancel.clone();
+                AbortOnDrop(tokio::spawn(async move {
+                    tokio::time::sleep_until(deadline.into()).await;
+                    cancel.cancel();
+                }))
+            });
+            match acquire_stash_lock(&lock_path, shared_mode, &cancel) {
+                Ok(lock) => stash_lock = Some(lock),
+                Err(err) => {
+                    // Only the hook's deadline cancels this wait
+                    let err = match &timeout_message {
+                        Some(message) if cancel.is_cancelled() => eyre::eyre!(message.clone()),
+                        _ => err,
+                    };
+                    error!("{err}");
+                    crate::structured_output::emit_error_run(
+                        output_format,
+                        &self.name,
+                        started_at.clone(),
+                        run_started.elapsed().as_millis(),
+                        err.to_string(),
+                        reports,
+                    )?;
+                    ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(err);
+                }
+            }
+        }
         let scan_untracked = self.needs_untracked_scan(&opts, stash_method, should_stage);
         // Only refresh the index when this run will stash or stage, which
         // write it anyway; read-only runs leave `index.lock` to other tools.
@@ -1705,66 +1747,52 @@ impl Hook {
             }))
         });
 
-        // Held from before the stash is made until it is restored, so another
-        // hk process in this repository cannot stash in between.
-        let mut stash_lock = None;
         if stash_method != StashMethod::None {
             // Only run stash logic if there are actually unstaged changes to stash
             let has_unstaged_changes =
                 git_status.has_unstaged_changes(Settings::get().stash_untracked);
 
             if has_unstaged_changes {
-                let (lock_path, shared_mode) = {
-                    let repo = repo.lock().await;
-                    (repo.stash_lock_path()?, repo.stash_lock_shared_mode())
-                };
-                let timeout =
-                    std::time::Duration::from_secs(Settings::get().stash_lock_timeout as u64);
-                let acquired = tokio::task::block_in_place(|| {
-                    crate::stash_lock::StashLock::acquire(
-                        &lock_path,
-                        shared_mode,
-                        timeout,
-                        &hook_ctx.failed,
-                        || {
-                            warn!(
-                                "waiting for another hk process to finish stashing (lock: {})",
-                                lock_path.display()
-                            )
-                        },
-                    )
-                });
-                stash_lock = Some(match acquired {
-                    Ok(lock) => lock,
-                    Err(err) if err.downcast_ref::<crate::stash_lock::Cancelled>().is_some() => {
-                        // Ctrl-C while waiting: nothing was stashed. Exit
-                        // non-zero (so a git hook aborts) without a trace.
-                        if timed_out.load(Ordering::SeqCst) {
-                            let err = eyre::eyre!(timeout_message.clone().unwrap_or_default());
-                            error!("{err}");
-                            crate::structured_output::emit_error_run(
-                                output_format,
-                                &self.name,
-                                started_at.clone(),
-                                run_started.elapsed().as_millis(),
-                                err.to_string(),
-                                reports,
-                            )?;
+                if stash_lock.is_none() {
+                    let (lock_path, shared_mode) = {
+                        let repo = repo.lock().await;
+                        (repo.stash_lock_path()?, repo.stash_lock_shared_mode())
+                    };
+                    let acquired = acquire_stash_lock(&lock_path, shared_mode, &hook_ctx.failed);
+                    stash_lock = Some(match acquired {
+                        Ok(lock) => lock,
+                        Err(err)
+                            if err.downcast_ref::<crate::stash_lock::Cancelled>().is_some() =>
+                        {
+                            // Ctrl-C while waiting: nothing was stashed. Exit
+                            // non-zero (so a git hook aborts) without a trace.
+                            if timed_out.load(Ordering::SeqCst) {
+                                let err = eyre::eyre!(timeout_message.clone().unwrap_or_default());
+                                error!("{err}");
+                                crate::structured_output::emit_error_run(
+                                    output_format,
+                                    &self.name,
+                                    started_at.clone(),
+                                    run_started.elapsed().as_millis(),
+                                    err.to_string(),
+                                    reports,
+                                )?;
+                                ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                                return Err(err);
+                            }
+                            if let Some(signal) = crate::shutdown::signal_name() {
+                                warn!(
+                                    "{self}: stopped by {signal} before the run finished (no step failed)"
+                                );
+                            } else {
+                                warn!("{self}: {err}");
+                            }
                             ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
                             return Err(err);
                         }
-                        if let Some(signal) = crate::shutdown::signal_name() {
-                            warn!(
-                                "{self}: stopped by {signal} before the run finished (no step failed)"
-                            );
-                        } else {
-                            warn!("{self}: {err}");
-                        }
-                        ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-                        return Err(err);
-                    }
-                    Err(err) => return Err(err),
-                });
+                        Err(err) => return Err(err),
+                    });
+                }
                 // Capture exact staged index entries for files under consideration so we can
                 // ensure index hunks survive formatting and stash apply.
                 let files_vec = hook_ctx.files();
@@ -1797,6 +1825,10 @@ impl Hook {
         if stash_method == StashMethod::GitFiles {
             let repo = repo.lock().await;
             let stashed = repo.stashed_paths();
+            // Nothing to restore, so other runs need not wait for this one
+            if stashed.is_none() {
+                stash_lock = None;
+            }
             let files: BTreeSet<PathBuf> = hook_ctx.files().into_iter().collect();
             let left = git_status
                 .unstaged_files
@@ -2853,6 +2885,24 @@ fn skip_reason_to_reason(reason: &SkipReason) -> Reason {
         detail,
         data: HashMap::new(),
     }
+}
+
+/// Takes the lock that keeps other hk processes from stashing, waiting up to
+/// `stash_lock_timeout` or until `cancel` fires. Blocks this thread.
+fn acquire_stash_lock(
+    lock_path: &Path,
+    shared_mode: Option<u32>,
+    cancel: &CancellationToken,
+) -> Result<crate::stash_lock::StashLock> {
+    let timeout = std::time::Duration::from_secs(Settings::get().stash_lock_timeout as u64);
+    tokio::task::block_in_place(|| {
+        crate::stash_lock::StashLock::acquire(lock_path, shared_mode, timeout, cancel, || {
+            warn!(
+                "waiting for another hk process to finish stashing (lock: {})",
+                lock_path.display()
+            )
+        })
+    })
 }
 
 #[cfg(test)]

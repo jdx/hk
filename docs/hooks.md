@@ -115,6 +115,8 @@ hooks {
 }
 ```
 
+A `git-files` run waits for any other stashing hk run in the same worktree before it reads `git status`, even when it turns out to have nothing to stash.
+
 To choose it for your own clone without editing `hk.pkl`, run `git config hk.stash git-files`, or set `HK_STASH=git-files`.
 
 Partially staged files are still reduced to their staged contents while steps run. All other changes, including every untracked file, stay where they are, and hk does not stage them even when a [`stage`](/configuration) glob matches. The tradeoff is that a step that reads more than the files it is given, such as a type checker or a whole-project linter, sees those changes.
