@@ -6,6 +6,10 @@
 # arguments for GNU parallel, which quotes them itself.
 set -euo pipefail
 
+# GNU parallel also sets TMPDIR for its jobs when it is unset, as on GitHub's
+# macOS runners. .NET fails its first run on macOS without it.
+export TMPDIR="${TMPDIR:-/tmp}"
+
 # Quotes each line of stdin as one POSIX shell word.
 quote() {
   sed "s/'/'\\\\''/g; s/.*/'&'/"
