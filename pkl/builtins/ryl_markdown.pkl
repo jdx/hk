@@ -24,10 +24,12 @@ ryl_markdown = new Config.Step {
     command = new Config.Command { argv = List("ryl", "check", "--markdown", "{{files}}") }
     effect = "read"
   }
+  // `ryl check --diff` only reports what it can fix, and exits 0 when that is
+  // nothing, even if other issues remain. So when there is nothing to fix, the
+  // check runs too: remaining issues fail without a patch, and hk runs the
+  // fixer, which reports them.
   check_diff = new Config.CommandSpec {
-    command = new Config.Command {
-      argv = List("ryl", "check", "--diff", "--markdown", "{{files}}")
-    }
+    command = "ryl check --diff --markdown {{ files }} && ryl check --markdown {{ files }}"
     effect = "read"
   }
   check_after_diff = true
