@@ -63,3 +63,17 @@ PKL
     assert_failure
     assert_output --partial 'invalid hk.stash value "bogus"'
 }
+
+@test "git -c hk.stash overrides the repository's value" {
+    prepare_repo
+    git config hk.stash git
+
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=hk.stash GIT_CONFIG_VALUE_0=none run hk run pre-commit
+    assert_success
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nunstaged')"
+
+    hk install
+    run git -c hk.stash=none commit -m "change file"
+    assert_success
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nunstaged')"
+}

@@ -226,13 +226,16 @@ impl Settings {
         quiet
     }
 
-    /// `hk.stash` from Git config. The stash method is resolved per hook, not
-    /// from the merged settings, so it is read on its own.
+    /// `hk.stash` from Git config. Asks git, because libgit2 does not see
+    /// command-line overrides such as `git -c hk.stash=none commit`.
     pub fn git_stash() -> Result<Option<String>, eyre::Error> {
-        Ok(match Self::read_git_map()?.get("stash") {
-            Some(SettingValue::String(value)) => Some(value.clone()),
-            _ => None,
-        })
+        let out = std::process::Command::new("git")
+            .args(["config", "--get", "hk.stash"])
+            .output()?;
+        Ok(out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()))
     }
 
     fn collect_env_map() -> Result<SourceMap, eyre::Error> {
