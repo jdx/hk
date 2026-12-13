@@ -82,6 +82,15 @@ struct Held {
     files: Arc<[usize]>,
 }
 
+impl Flocks {
+    /// Whether these are write locks. False when no locks are held.
+    pub fn is_write(&self) -> bool {
+        self.held
+            .as_ref()
+            .is_some_and(|held| held.mode == Mode::Write)
+    }
+}
+
 impl fmt::Debug for Flocks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.held {

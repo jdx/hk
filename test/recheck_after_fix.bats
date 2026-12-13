@@ -219,6 +219,95 @@ EOF
     assert_equal "$(_lint_runs)" 2
 }
 
+@test "a check runs again when a patch applied in the step's dir changes its file" {
+    # The patcher runs in pkg and prints a path relative to the root. That path
+    # names its own pkg/a.txt, but the patch is applied in pkg, where it names
+    # pkg/pkg/a.txt, the file lint checks.
+    cat <<'SCRIPT' > patch-nested.sh
+#!/usr/bin/env bash
+printf -- '--- pkg/a.txt\n+++ pkg/a.txt\n@@ -1 +1,2 @@\n ok\n+BAD\n'
+exit 1
+SCRIPT
+    chmod +x patch-nested.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+recheck_after_fix = true
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["lint"] {
+                glob = "pkg/pkg/a.txt"
+                check = "echo ran >> '$BATS_TEST_TMPDIR/lint-runs'; ! grep -l BAD {{files}}"
+            }
+            ["patcher"] {
+                dir = "pkg"
+                glob = "a.txt"
+                depends = "lint"
+                check_diff = "../patch-nested.sh"
+                fix = "true"
+            }
+        }
+    }
+}
+EOF
+    git add hk.pkl patch-nested.sh
+    git commit -qm "initial commit"
+    mkdir -p pkg/pkg
+    echo ok > pkg/a.txt
+    echo ok > pkg/pkg/a.txt
+    git add pkg
+
+    run hk fix
+    assert_failure
+    assert_equal "$(cat pkg/pkg/a.txt)" "$(printf 'ok\nBAD')"
+    assert_equal "$(_lint_runs)" 2
+}
+
+@test "a check runs again when a patch applied in a symlinked step dir changes its file" {
+    # As above, but the patcher's dir is `alias`, a link to pkg: the patch
+    # names alias/alias/a.txt there, which is pkg/alias/a.txt.
+    cat <<'SCRIPT' > patch-nested.sh
+#!/usr/bin/env bash
+printf -- '--- alias/a.txt\n+++ alias/a.txt\n@@ -1 +1,2 @@\n ok\n+BAD\n'
+exit 1
+SCRIPT
+    chmod +x patch-nested.sh
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+recheck_after_fix = true
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["lint"] {
+                glob = "pkg/alias/a.txt"
+                check = "echo ran >> '$BATS_TEST_TMPDIR/lint-runs'; ! grep -l BAD {{files}}"
+            }
+            ["patcher"] {
+                dir = "alias"
+                glob = "a.txt"
+                depends = "lint"
+                check_diff = "../patch-nested.sh"
+                fix = "true"
+            }
+        }
+    }
+}
+EOF
+    git add hk.pkl patch-nested.sh
+    git commit -qm "initial commit"
+    mkdir -p pkg/alias
+    ln -s pkg alias
+    echo ok > pkg/a.txt
+    echo ok > pkg/alias/a.txt
+
+    run hk fix alias/a.txt pkg/alias/a.txt
+    assert_failure
+    assert_equal "$(cat pkg/alias/a.txt)" "$(printf 'ok\nBAD')"
+    assert_equal "$(_lint_runs)" 2
+}
+
 @test "with fail_fast, a stale check that never runs again is not reported as passed" {
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
