@@ -94,7 +94,7 @@ trap 'rm -rf "$report"' EXIT
 
 # A TAP report on the side lets us check that tests really ran: bats exits
 # without error when --jobs executes none of its planned tests.
-bats --jobs 16 --parallel-binary-name rush ${bats_args[@]+"${bats_args[@]}"} --report-formatter tap --output "$report" "${files[@]}"
+bats --jobs 16 --parallel-binary-name "$(dirname "$0")/bats-rush" ${bats_args[@]+"${bats_args[@]}"} --report-formatter tap --output "$report" "${files[@]}"
 
 # Tests excluded by --filter-tags are not in the plan, so only count result lines.
 ran=$(grep -c -E '^(not )?ok ' "$report/report.tap" || true)

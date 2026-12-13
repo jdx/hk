@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# rush, as `bats --parallel-binary-name` calls it.
+#
+# rush joins its arguments into a shell command and does not quote what it puts
+# in `{}`, so a checkout or temp directory with a space in its path would be
+# split. bats writes these arguments for GNU parallel, which quotes them itself.
+set -euo pipefail
+
+args=()
+for arg in "$@"; do
+  case $arg in
+    '{}') args+=("'{}'") ;;
+    */test_list_file.txt) args+=("$(printf '%q' "$arg")") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+
+exec rush ${args[@]+"${args[@]}"}
