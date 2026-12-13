@@ -76,6 +76,8 @@ EXAMPLES = {
                                            "hk util check-executables-have-shebangs scripts/check.sh"),
     "util/check-merge-conflict": ("Scan for merge markers even when Git is not currently merging.",
                                  "hk util check-merge-conflict --assume-in-merge src/main.rs"),
+    "util/check-portable-filenames": ("Check each name in the supplied paths, directories included, for names Windows can't create.",
+                                     "hk util check-portable-filenames docs/aux.md src/main.rs"),
     "util/check-shebang-scripts-are-executable": ("Check that a script carrying a shebang is executable.",
                                                  "hk util check-shebang-scripts-are-executable scripts/check.sh"),
     "util/check-symlinks": ("Check the supplied symbolic link targets.",

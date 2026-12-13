@@ -54,6 +54,7 @@ pub const EFFECTS: &[(&str, SpecCommandEffect)] = &[
     ("util check-conventional-commit", Read),
     ("util check-executables-have-shebangs", Read),
     ("util check-merge-conflict", Read),
+    ("util check-portable-filenames", Read),
     ("util check-shebang-scripts-are-executable", Read),
     ("util check-symlinks", Read),
     ("util destroyed-symlinks", Read),
