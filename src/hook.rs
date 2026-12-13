@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Result, env,
+    env::STASH_LOCK_HELD_ENV,
     file_rw_locks::FileRwLocks,
     git::{Git, GitStatus, StashMethod},
     glob,
@@ -388,6 +389,9 @@ pub struct HookContext {
     /// `git-files` stash left in the worktree. They are someone's work in
     /// progress, so they are never staged, even when a `stage` glob matches.
     pub left_in_place: OnceLock<BTreeSet<PathBuf>>,
+    /// The stash lock this run holds while its steps run, which hk runs the
+    /// steps start must not wait for.
+    pub held_stash_lock: OnceLock<PathBuf>,
     /// Files steps have queued for staging under `git`; see `Step::stage_files`.
     pub stage_queue: StageQueue,
     /// Checks that passed in a fix run, rerun if a fixer changes their files.
@@ -460,6 +464,7 @@ impl HookContext {
             initial_untracked,
             initial_unstaged: StdMutex::new(initial_unstaged),
             left_in_place: OnceLock::new(),
+            held_stash_lock: OnceLock::new(),
             stage_queue: StageQueue::default(),
             passed_checks: Default::default(),
             recheck_after_fix: settings.recheck_after_fix,
@@ -1558,6 +1563,10 @@ impl Hook {
         // Held from before the stash is made until it is restored, so another
         // hk process in this repository cannot stash in between.
         let mut stash_lock = None;
+        // Set for a `git-files` run that a step of the lock's holder started:
+        // that hk already set changes aside, and waits for this run to finish
+        // before it releases the lock.
+        let mut nested = false;
         // `git-files` runs where others commit at the same time, and picks what
         // to stash and what to leave alone from the status. It takes the lock
         // first, so that the status is not read while another run has some of
@@ -1575,25 +1584,31 @@ impl Hook {
                     cancel.cancel();
                 }))
             });
-            match acquire_stash_lock(&lock_path, shared_mode, &cancel) {
-                Ok(lock) => stash_lock = Some(lock),
-                Err(err) => {
-                    // Only the hook's deadline cancels this wait
-                    let err = match &timeout_message {
-                        Some(message) if cancel.is_cancelled() => eyre::eyre!(message.clone()),
-                        _ => err,
-                    };
-                    error!("{err}");
-                    crate::structured_output::emit_error_run(
-                        output_format,
-                        &self.name,
-                        started_at.clone(),
-                        run_started.elapsed().as_millis(),
-                        err.to_string(),
-                        reports,
-                    )?;
-                    ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    return Err(err);
+            nested = stash_lock_held_by_parent(&lock_path, shared_mode);
+            if !nested {
+                let acquired = acquire_stash_lock(&lock_path, shared_mode, &cancel);
+                // The lock can come free just after the hook's deadline
+                let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+                match acquired {
+                    Ok(lock) if !expired => stash_lock = Some(lock),
+                    acquired => {
+                        let err = match (&timeout_message, acquired) {
+                            (Some(message), _) if expired => eyre::eyre!(message.clone()),
+                            (_, Err(err)) => err,
+                            (_, Ok(_)) => unreachable!("only a deadline expires"),
+                        };
+                        error!("{err}");
+                        crate::structured_output::emit_error_run(
+                            output_format,
+                            &self.name,
+                            started_at.clone(),
+                            run_started.elapsed().as_millis(),
+                            err.to_string(),
+                            reports,
+                        )?;
+                        ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return Err(err);
+                    }
                 }
             }
         }
@@ -1747,7 +1762,7 @@ impl Hook {
             }))
         });
 
-        if stash_method != StashMethod::None {
+        if stash_method != StashMethod::None && !nested {
             // Only run stash logic if there are actually unstaged changes to stash
             let has_unstaged_changes =
                 git_status.has_unstaged_changes(Settings::get().stash_untracked);
@@ -1840,6 +1855,12 @@ impl Hook {
                 .collect();
             // Set only here
             let _ = hook_ctx.left_in_place.set(left);
+        }
+
+        if stash_lock.is_some() {
+            let path = repo.lock().await.stash_lock_path()?;
+            // Set only here
+            let _ = hook_ctx.held_stash_lock.set(std::path::absolute(path)?);
         }
 
         // Snapshot file content hashes before running groups so fail_on_fix can detect
@@ -2885,6 +2906,26 @@ fn skip_reason_to_reason(reason: &SkipReason) -> Reason {
         detail,
         data: HashMap::new(),
     }
+}
+
+/// Whether the lock at `lock_path` is held for a step that started this run,
+/// going by [`STASH_LOCK_HELD_ENV`].
+fn stash_lock_held_by_parent(lock_path: &Path, shared_mode: Option<u32>) -> bool {
+    let Some(held) = std::env::var_os(STASH_LOCK_HELD_ENV) else {
+        return false;
+    };
+    let same_file = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    // A process a step left running keeps the variable after the lock is
+    // released, so check that the lock is still taken
+    same_file(Path::new(&held), lock_path)
+        && crate::stash_lock::StashLock::acquire(
+            lock_path,
+            shared_mode,
+            std::time::Duration::ZERO,
+            &CancellationToken::new(),
+            || {},
+        )
+        .is_err()
 }
 
 /// Takes the lock that keeps other hk processes from stashing, waiting up to

@@ -299,3 +299,35 @@ assert_worktree_restored() {
     assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip\nnew wip')"
     assert_worktree_restored
 }
+
+@test "git-files run nested in a step does not wait for its parent's stash lock" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["pre-commit"] {
+    stash = "git-files"
+    steps {
+      ["nested"] {
+        glob = "mine.txt"
+        check = "hk check --stash git-files mine.txt"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["inner"] {
+        glob = "mine.txt"
+        check = "cat mine.txt > seen.log"
+      }
+    }
+  }
+}
+PKL
+    prepare_repo
+
+    HK_STASH_LOCK_TIMEOUT=3 run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "staged"
+    assert_worktree_restored
+}

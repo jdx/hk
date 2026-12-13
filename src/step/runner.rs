@@ -575,6 +575,9 @@ impl Step {
         {
             cmd = cmd.env(key, value);
         }
+        if let Some(path) = ctx.hook_ctx.held_stash_lock.get() {
+            cmd = cmd.env(crate::env::STASH_LOCK_HELD_ENV, path);
+        }
         let timing_guard = StepTimingGuard::new(ctx.hook_ctx.timing.clone(), self);
         let exec_result = cmd.execute().await;
         timing_guard.finish();

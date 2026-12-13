@@ -202,6 +202,10 @@ pub static HK_TIMING_JSON: LazyLock<Option<PathBuf>> = LazyLock::new(|| var_path
 
 pub static HK_LIBGIT2: LazyLock<bool> = LazyLock::new(|| !var_false("HK_LIBGIT2"));
 pub static HK_CHECK_FIRST: LazyLock<bool> = LazyLock::new(|| !var_false("HK_CHECK_FIRST"));
+/// Set by hk for the steps it runs while it holds the stash lock, naming the
+/// lock file.
+pub const STASH_LOCK_HELD_ENV: &str = "HK_STASH_LOCK_HELD";
+
 /// `HK_STASH` as set, or an error naming the bad value. The method names are
 /// `git`, `git-files`, `patch-file` and `none`; `true`/`1` mean `git` and `false`/`0` mean `none`.
 pub static HK_STASH: LazyLock<Result<Option<StashMethod>, String>> = LazyLock::new(|| {
