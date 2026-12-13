@@ -140,8 +140,6 @@ jobs:
     # 15-minute libgit2 attempts, two 10-minute nogit attempts, and setup.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || 50 }}
     steps:
-      - run: brew update && brew install parallel
-        if: ${{ matrix.os == 'macos-latest' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -229,8 +227,6 @@ jobs:
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: ${{ !inputs.trusted && matrix.os == 'macos-latest' && 40 || 30 }}
     steps:
-      - run: brew update && brew install parallel
-        if: ${{ matrix.os == 'macos-latest' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -304,8 +300,6 @@ jobs:
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: 30
     steps:
-      - run: brew update && brew install parallel
-        if: ${{ matrix.os == 'macos-latest' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

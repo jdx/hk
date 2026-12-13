@@ -7,7 +7,8 @@
 # split between the tasks by whether they mention "git": with-git runs the files
 # that do, without-git the files that do not.
 #
-# Requirements: bats, ripgrep (rg) and GNU parallel (bats --jobs needs it).
+# Requirements: bats, ripgrep (rg) and rush (bats --jobs needs it). rg and rush
+# come from mise.toml.
 set -euo pipefail
 
 mode=${1:?usage: run-bats <with-git|without-git> [--filter-tags TAGS] [PATH...]}
@@ -29,10 +30,10 @@ if [ ${#paths[@]} -eq 0 ]; then
   paths=(test)
 fi
 
-for tool in bats rg parallel; do
+for tool in bats rg rush; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "error: $tool is required to run the bats tests but is not installed" >&2
-    echo "       (bats --jobs needs GNU parallel and silently runs 0 tests without it)" >&2
+    echo "       (bats --jobs needs rush and silently runs 0 tests without it)" >&2
     exit 1
   fi
 done
@@ -93,7 +94,7 @@ trap 'rm -rf "$report"' EXIT
 
 # A TAP report on the side lets us check that tests really ran: bats exits
 # without error when --jobs executes none of its planned tests.
-bats --jobs 16 ${bats_args[@]+"${bats_args[@]}"} --report-formatter tap --output "$report" "${files[@]}"
+bats --jobs 16 --parallel-binary-name rush ${bats_args[@]+"${bats_args[@]}"} --report-formatter tap --output "$report" "${files[@]}"
 
 # Tests excluded by --filter-tags are not in the plan, so only count result lines.
 ran=$(grep -c -E '^(not )?ok ' "$report/report.tap" || true)
