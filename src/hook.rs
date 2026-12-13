@@ -903,7 +903,7 @@ impl Hook {
         stash_method: StashMethod,
         should_stage: bool,
     ) -> bool {
-        if !*env::HK_STASH_UNTRACKED {
+        if !Settings::get().stash_untracked {
             return false;
         }
         // Stashing sets untracked files aside, and staging tells files that
@@ -1697,7 +1697,8 @@ impl Hook {
         let mut stash_lock = None;
         if stash_method != StashMethod::None {
             // Only run stash logic if there are actually unstaged changes to stash
-            let has_unstaged_changes = git_status.has_unstaged_changes(*env::HK_STASH_UNTRACKED);
+            let has_unstaged_changes =
+                git_status.has_unstaged_changes(Settings::get().stash_untracked);
 
             if has_unstaged_changes {
                 let (lock_path, shared_mode) = {

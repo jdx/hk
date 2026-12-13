@@ -463,7 +463,7 @@ default = true
 sources.env = ["HK_STASH_UNTRACKED"]
 sources.git = ["hk.stashUntracked"]
 docs = """
-Include untracked files when stashing. Disabling `HK_STASH_UNTRACKED` also skips untracked-file discovery, so those files are absent from status-based reports and normal `--all` selection.
+Include untracked files when stashing. Disabling this, with `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false`, also skips untracked-file discovery, so those files are absent from status-based reports and normal `--all` selection. Fix runs also do not stage new files that a fixer creates, even ones matching an explicit `stage` glob.
 """
 
 [recheck_after_fix]
