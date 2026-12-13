@@ -1865,6 +1865,11 @@ impl Git {
         // the intent-to-add files aside removes them from the set again.
         files_to_stash.extend(intent_to_add.iter().cloned());
         files_to_stash.retain(|p| in_scope(p));
+        // The status leaves out paths that are not valid UTF-8, so a scoped
+        // stash has to look up those being committed with unstaged changes
+        if scope.is_some() && status.skipped_unstaged {
+            files_to_stash.extend(partially_staged_non_utf8()?);
+        }
         // Untracked files are never part of a commit, so a scoped stash leaves
         // them all in place
         let include_untracked = Settings::get().stash_untracked && scope.is_none();
@@ -2262,28 +2267,37 @@ impl Git {
         if let Some(ref ts) = tracked_subset
             && !ts.is_empty()
         {
-            let diff_status = git_command()
-                .args([
-                    "diff",
-                    "--quiet",
-                    "--no-ext-diff",
-                    "--ignore-submodules",
-                    "HEAD",
-                    "--",
-                ])
-                .args(ts.iter().map(|p| literal_pathspec(p)))
-                .status()
-                .wrap_err("failed to check whether stash pathspec has changes")?;
-            match diff_status.code() {
-                // Nothing differs from HEAD, but a path may still hold a staged
-                // edit that the worktree reverted
-                Some(0) => return self.stash_reverted_paths(ts),
-                Some(1) => {}
-                code => {
-                    return Err(eyre!(
-                        "git diff failed while checking stash pathspec with exit code {code:?}"
-                    ));
+            let mut differs = false;
+            for chunk in literal_pathspec_chunks(ts) {
+                let diff_status = git_command()
+                    .args([
+                        "diff",
+                        "--quiet",
+                        "--no-ext-diff",
+                        "--ignore-submodules",
+                        "HEAD",
+                        "--",
+                    ])
+                    .args(chunk)
+                    .status()
+                    .wrap_err("failed to check whether stash pathspec has changes")?;
+                match diff_status.code() {
+                    Some(0) => {}
+                    Some(1) => {
+                        differs = true;
+                        break;
+                    }
+                    code => {
+                        return Err(eyre!(
+                            "git diff failed while checking stash pathspec with exit code {code:?}"
+                        ));
+                    }
                 }
+            }
+            // Nothing differs from HEAD, but a path may still hold a staged
+            // edit that the worktree reverted
+            if !differs {
+                return self.stash_reverted_paths(ts);
             }
         }
         self.push_private_stash(Settings::get().stash_untracked, tracked_subset.as_deref())
@@ -2828,27 +2842,33 @@ impl Git {
                 subject: e.subject,
             })
             .collect();
-        let mut status_args: Vec<OsString> = [
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=normal",
-        ]
-        .map(OsString::from)
-        .to_vec();
         // A scoped stash was made with other changes left in the tree, so only
         // the paths it holds need to be free of changes to restore it
-        if let Some(paths) = scoped_stash_paths(journal, &stash) {
-            status_args.push("--".into());
-            status_args.extend(paths.iter().map(|p| literal_pathspec(p)));
+        let pathspecs = match scoped_stash_paths(journal, &stash) {
+            Some(paths) => literal_pathspec_chunks(&paths),
+            // No pathspecs: the whole worktree
+            None => vec![vec![]],
+        };
+        let mut clean = true;
+        for chunk in pathspecs {
+            let mut args: Vec<OsString> = [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=normal",
+                "--",
+            ]
+            .map(OsString::from)
+            .to_vec();
+            args.extend(chunk);
+            let status = git_expr(args)
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .stdout_capture()
+                .run()?
+                .stdout;
+            clean &= !stash_journal::status_has_worktree_changes(&String::from_utf8_lossy(&status));
         }
-        let status = git_expr(status_args)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdout_capture()
-            .run()?
-            .stdout;
-        let clean = !stash_journal::status_has_worktree_changes(&String::from_utf8_lossy(&status));
         match stash_journal::decide(journal, &stash, clean) {
             Action::Discard(why) => {
                 debug!("removing {}: {why}", path.display());
@@ -3861,6 +3881,49 @@ fn literal_pathspec(path: &std::path::Path) -> OsString {
     let mut pathspec = OsString::from(":(literal)");
     pathspec.push(path.as_os_str());
     pathspec
+}
+
+/// Literal pathspecs for `paths`, split so that each group fits on one command
+/// line. Windows allows about 32,000 characters.
+fn literal_pathspec_chunks(paths: &[PathBuf]) -> Vec<Vec<OsString>> {
+    const MAX_BYTES: usize = 16 * 1024;
+    let mut chunks: Vec<Vec<OsString>> = Vec::new();
+    let mut size = 0;
+    for path in paths {
+        let spec = literal_pathspec(path);
+        // Room for the separator and quoting
+        let len = spec.len() + 3;
+        match chunks.last_mut() {
+            Some(chunk) if size + len <= MAX_BYTES => {
+                chunk.push(spec);
+                size += len;
+            }
+            _ => {
+                chunks.push(vec![spec]);
+                size = len;
+            }
+        }
+    }
+    chunks
+}
+
+/// Files with both staged and unstaged changes whose names are not valid UTF-8.
+fn partially_staged_non_utf8() -> Result<Vec<PathBuf>> {
+    let names = |args: &[&str]| -> Result<BTreeSet<Vec<u8>>> {
+        Ok(
+            git_read_bytes(args.iter().map(OsString::from).collect::<Vec<_>>())?
+                .split(|&b| b == 0)
+                .filter(|name| !name.is_empty() && std::str::from_utf8(name).is_err())
+                .map(<[u8]>::to_vec)
+                .collect(),
+        )
+    };
+    let staged = names(&["diff", "--cached", "--name-only", "--no-renames", "-z"])?;
+    let unstaged = names(&["diff-files", "--name-only", "--ignore-submodules", "-z"])?;
+    Ok(staged
+        .intersection(&unstaged)
+        .map(|name| path_from_raw(name))
+        .collect())
 }
 
 /// `paths` as NUL-terminated literal pathspecs, for

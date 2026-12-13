@@ -155,3 +155,30 @@ assert_worktree_restored() {
     assert_equal "$(cat untracked.txt)" "new wip"
     assert_file_not_exists gone.txt
 }
+
+@test "git-files does not stage a deleted file that is recreated during the hook" {
+    write_config "echo recreated > gone.txt"
+    prepare_repo
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(git show --name-status --format= HEAD)" "$(printf 'M\tmine.txt')"
+}
+
+@test "git-files sets aside unstaged changes of a committed non-UTF-8 file" {
+    [ "$(uname)" = Linux ] || skip "needs a filesystem that accepts non-UTF-8 names"
+    write_config 'cat bad* > seen.log'
+    prepare_repo
+    name="$(printf 'bad\377.txt')"
+    printf 'staged\n' >"$name"
+    git add "$name"
+    printf 'staged\nunstaged\n' >"$name"
+
+    run git commit -m "add"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "staged"
+    assert_equal "$(cat "$name")" "$(printf 'staged\nunstaged')"
+    assert_equal "$(cat other.txt)" "other wip"
+}

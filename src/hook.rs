@@ -1793,6 +1793,7 @@ impl Hook {
             let left = git_status
                 .unstaged_files
                 .iter()
+                .chain(git_status.unstaged_deleted_files.iter())
                 .chain(git_status.untracked_files.iter())
                 .filter(|p| !files.contains(*p) && !stashed.is_some_and(|s| s.contains(*p)))
                 .cloned()
