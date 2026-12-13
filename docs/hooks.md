@@ -115,7 +115,7 @@ hooks {
 }
 ```
 
-`git-files` does not make concurrent hk runs fully independent. hk reads `git status` before it takes the stash lock, so two runs committing at the same moment in one worktree can miss each other's changes, as with `git`. A step that runs hk again in the same worktree waits for the lock its own hook holds, and fails after [`HK_STASH_LOCK_TIMEOUT`](/environment_variables#hk-stash-lock-timeout) if other files have changes; pass `--stash none` to the inner command.
+`git-files` does not make concurrent hk runs fully independent. hk reads `git status` before it takes the stash lock, so two runs committing at the same moment in one worktree can miss each other's changes, as with `git`. A step that runs hk again in the same worktree waits for the lock its own hook holds, and fails after [`HK_STASH_LOCK_TIMEOUT`](/environment_variables#hk-stash-lock-timeout) if other files have changes; pass `--stash none --no-stage` to the inner command. Keep `--no-stage`: an inner run does not know which changes its parent left in place, and could stage them.
 
 To choose it for your own clone without editing `hk.pkl`, run `git config hk.stash git-files`, or set `HK_STASH=git-files`.
 
