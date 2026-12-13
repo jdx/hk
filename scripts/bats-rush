@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# rush, as `bats --parallel-binary-name` calls it.
+#
+# rush puts the paths into a shell command without quoting them, so a space or
+# a quote in the checkout or temp directory would break it. bats writes these
+# arguments for GNU parallel, which quotes them itself.
+set -euo pipefail
+
+# GNU parallel also sets TMPDIR for its jobs when it is unset, as on GitHub's
+# macOS runners. .NET fails its first run on macOS without it.
+export TMPDIR="${TMPDIR:-/tmp}"
+
+# Quotes each line of stdin as one POSIX shell word.
+quote() {
+  sed "s/'/'\\\\''/g; s/.*/'&'/"
+}
+
+args=()
+files_on_stdin=
+for arg in "$@"; do
+  case $arg in
+    '{}') files_on_stdin=1 ;;
+    */test_list_file.txt) arg=$(printf '%s\n' "$arg" | quote) ;;
+  esac
+  args+=("$arg")
+done
+
+# Only the call that runs test files reads them; `--version` must not wait.
+if [ -n "$files_on_stdin" ]; then
+  quote | rush "${args[@]}"
+else
+  exec rush ${args[@]+"${args[@]}"}
+fi
