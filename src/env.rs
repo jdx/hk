@@ -207,19 +207,19 @@ pub static HK_CHECK_FIRST: LazyLock<bool> = LazyLock::new(|| !var_false("HK_CHEC
 pub static HK_STASH: LazyLock<Result<Option<StashMethod>, String>> = LazyLock::new(|| {
     var("HK_STASH")
         .ok()
-        .map(|v| parse_stash_method(&v))
+        .map(|v| parse_stash_method("HK_STASH", &v))
         .transpose()
 });
 
-/// Parse an `HK_STASH` value.
-pub fn parse_stash_method(value: &str) -> Result<StashMethod, String> {
+/// Parse a stash method given by `source`, such as `HK_STASH`.
+pub fn parse_stash_method(source: &str, value: &str) -> Result<StashMethod, String> {
     let value = value.trim().to_lowercase();
     match value.as_str() {
         "true" | "1" => Ok(StashMethod::Git),
         "false" | "0" => Ok(StashMethod::None),
         _ => value.parse().map_err(|_| {
             format!(
-                "invalid HK_STASH value {value:?}: expected git, patch-file, none, true or false"
+                "invalid {source} value {value:?}: expected git, patch-file, none, true or false"
             )
         }),
     }
@@ -345,9 +345,9 @@ mod tests {
             ("false", StashMethod::None),
             ("0", StashMethod::None),
         ] {
-            assert_eq!(parse_stash_method(value), Ok(method), "{value}");
+            assert_eq!(parse_stash_method("HK_STASH", value), Ok(method), "{value}");
         }
-        let err = parse_stash_method("bogus").unwrap_err();
+        let err = parse_stash_method("HK_STASH", "bogus").unwrap_err();
         assert!(err.contains("invalid HK_STASH value \"bogus\""), "{err}");
     }
 

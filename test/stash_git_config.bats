@@ -1,0 +1,64 @@
+#!/usr/bin/env bats
+
+setup() {
+    load 'test_helper/common_setup'
+    _common_setup
+}
+teardown() {
+    _common_teardown
+}
+
+prepare_repo() {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["pre-commit"] {
+    stash = "git"
+    steps {
+      ["show"] {
+        glob = "file.txt"
+        check = "cat {{files}} > seen.log"
+      }
+    }
+  }
+}
+PKL
+    echo base >file.txt
+    echo seen.log >.gitignore
+    git add .
+    git commit -m init
+    echo staged >file.txt
+    git add file.txt
+    echo unstaged >>file.txt
+}
+
+@test "git config hk.stash overrides the hook's stash method" {
+    prepare_repo
+    git config hk.stash none
+
+    run hk run pre-commit
+    assert_success
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nunstaged')"
+}
+
+@test "HK_STASH and --stash override git config hk.stash" {
+    prepare_repo
+    git config hk.stash none
+
+    HK_STASH=git run hk run pre-commit
+    assert_success
+    assert_equal "$(cat seen.log)" "staged"
+
+    run hk run pre-commit --stash git
+    assert_success
+    assert_equal "$(cat seen.log)" "staged"
+}
+
+@test "an invalid git config hk.stash is an error" {
+    prepare_repo
+    git config hk.stash bogus
+
+    run hk run pre-commit
+    assert_failure
+    assert_output --partial 'invalid hk.stash value "bogus"'
+}
