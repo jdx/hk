@@ -331,3 +331,53 @@ PKL
     assert_equal "$(cat seen.log)" "staged"
     assert_worktree_restored
 }
+
+@test "git-files fix run nested in a step does not stage others' changes" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["pre-commit"] {
+    stash = "git-files"
+    steps {
+      ["nested"] {
+        glob = "mine.txt"
+        check = "hk fix --stash git-files --stage other.txt other.txt"
+      }
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["inner"] {
+        glob = "other.txt"
+        fix = "echo fixed >> other.txt"
+      }
+    }
+  }
+}
+PKL
+    prepare_repo
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(git show --name-status --format= HEAD)" "$(printf 'M\tmine.txt')"
+    assert_equal "$(git diff --cached --name-only)" ""
+}
+
+@test "a stale parent marker does not skip another run's stash lock" {
+    command -v flock >/dev/null || skip "needs flock to stand in for another hk"
+    write_config
+    prepare_repo
+    lock="$(git rev-parse --absolute-git-dir)/hk-stash.lock"
+    exec 9>>"$lock"
+    flock 9
+
+    # Left over in a process that outlived the run that set it
+    HK_STASH_LOCK_HELD="$(printf '999999999\ngone\n%s' "$lock")" \
+        HK_STASH_LOCK_TIMEOUT=1 run hk run pre-commit 9>&-
+    exec 9>&-
+
+    assert_failure
+    assert_output --partial "waiting for another hk process"
+}

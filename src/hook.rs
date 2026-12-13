@@ -391,7 +391,7 @@ pub struct HookContext {
     pub left_in_place: OnceLock<BTreeSet<PathBuf>>,
     /// The stash lock this run holds while its steps run, which hk runs the
     /// steps start must not wait for.
-    pub held_stash_lock: OnceLock<PathBuf>,
+    pub held_stash_lock: OnceLock<OsString>,
     /// Files steps have queued for staging under `git`; see `Step::stage_files`.
     pub stage_queue: StageQueue,
     /// Checks that passed in a fix run, rerun if a fixer changes their files.
@@ -1844,7 +1844,13 @@ impl Hook {
             if stashed.is_none() {
                 stash_lock = None;
             }
-            let files: BTreeSet<PathBuf> = hook_ctx.files().into_iter().collect();
+            // A nested run stashes nothing, so its own files may hold changes
+            // that were there before it started: it stages none of those
+            let files: BTreeSet<PathBuf> = if nested {
+                BTreeSet::new()
+            } else {
+                hook_ctx.files().into_iter().collect()
+            };
             let left = git_status
                 .unstaged_files
                 .iter()
@@ -1860,7 +1866,9 @@ impl Hook {
         if stash_lock.is_some() {
             let path = repo.lock().await.stash_lock_path()?;
             // Set only here
-            let _ = hook_ctx.held_stash_lock.set(std::path::absolute(path)?);
+            let _ = hook_ctx
+                .held_stash_lock
+                .set(stash_lock_marker(&std::path::absolute(path)?));
         }
 
         // Snapshot file content hashes before running groups so fail_on_fix can detect
@@ -2908,16 +2916,37 @@ fn skip_reason_to_reason(reason: &SkipReason) -> Reason {
     }
 }
 
+/// The value of [`STASH_LOCK_HELD_ENV`]: this process, told apart from a later
+/// one that reuses its pid, and the lock file it holds.
+fn stash_lock_marker(lock_path: &Path) -> OsString {
+    let pid = std::process::id();
+    let start = crate::stash_journal::process_start_token(pid).unwrap_or_default();
+    let mut marker = OsString::from(format!("{pid}\n{start}\n"));
+    marker.push(lock_path);
+    marker
+}
+
 /// Whether the lock at `lock_path` is held for a step that started this run,
 /// going by [`STASH_LOCK_HELD_ENV`].
 fn stash_lock_held_by_parent(lock_path: &Path, shared_mode: Option<u32>) -> bool {
-    let Some(held) = std::env::var_os(STASH_LOCK_HELD_ENV) else {
+    let Ok(marker) = std::env::var(STASH_LOCK_HELD_ENV) else {
         return false;
     };
+    let mut fields = marker.splitn(3, '\n');
+    let (Some(pid), Some(start), Some(held)) = (fields.next(), fields.next(), fields.next()) else {
+        return false;
+    };
+    // A process a step left running keeps the variable after that run is gone
+    let parent_runs = pid.parse().is_ok_and(|pid| {
+        crate::stash_journal::process_is_alive(pid)
+            && (start.is_empty()
+                || crate::stash_journal::process_start_token(pid).as_deref() == Some(start))
+    });
+    if !parent_runs {
+        return false;
+    }
     let same_file = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
-    // A process a step left running keeps the variable after the lock is
-    // released, so check that the lock is still taken
-    same_file(Path::new(&held), lock_path)
+    same_file(Path::new(held), lock_path)
         && crate::stash_lock::StashLock::acquire(
             lock_path,
             shared_mode,
