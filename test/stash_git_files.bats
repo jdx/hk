@@ -182,3 +182,72 @@ assert_worktree_restored() {
     assert_equal "$(cat "$name")" "$(printf 'staged\nunstaged')"
     assert_equal "$(cat other.txt)" "other wip"
 }
+
+@test "git-files can be chosen with git config hk.stash" {
+    write_config
+    sed -i.bak 's/stash = "git-files"/stash = "git"/' hk.pkl
+    rm hk.pkl.bak
+    prepare_repo
+    git config hk.stash git-files
+
+    run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip\nnew wip')"
+    assert_worktree_restored
+}
+
+@test "HK_STASH takes precedence over git config hk.stash" {
+    write_config "ls > seen.log"
+    prepare_repo
+    git config hk.stash git-files
+
+    HK_STASH=git run git commit -m "change mine"
+    assert_success
+
+    run cat seen.log
+    refute_output --partial "untracked.txt"
+}
+
+@test "an unknown git config hk.stash value is an error" {
+    write_config
+    prepare_repo
+    git config hk.stash bogus
+
+    run hk run pre-commit
+    assert_failure
+    assert_output --partial 'invalid hk.stash value "bogus"'
+}
+
+@test "git-files restores a non-UTF-8 file after a killed run while other changes remain" {
+    [ "$(uname)" = Linux ] || skip "needs a filesystem that accepts non-UTF-8 names"
+    SLEEP_MARK="30.$$$RANDOM$RANDOM"
+    write_config "touch started; sleep $SLEEP_MARK"
+    prepare_repo
+    name="$(printf 'bad\377.txt')"
+    printf 'staged\n' >"$name"
+    git add "$name"
+    printf 'staged\nunstaged\n' >"$name"
+
+    hk run pre-commit >hk.out 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 100); do
+        [ -f started ] && break
+        sleep 0.1
+    done
+    assert_file_exists started
+    assert_equal "$(cat "$name")" "staged"
+    kill -9 "$pid"
+    wait "$pid" || true
+    pkill -f "sleep $SLEEP_MARK\$" || true
+    rm hk.out
+
+    sed -i.bak "s/touch started; sleep $SLEEP_MARK/true/" hk.pkl
+    rm hk.pkl.bak
+    git add hk.pkl
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "restored the stashed changes"
+    assert_equal "$(cat "$name")" "$(printf 'staged\nunstaged')"
+    assert_worktree_restored
+}

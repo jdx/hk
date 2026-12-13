@@ -81,7 +81,7 @@ EOF
     HK_STASH=bogus run hk check --all
     assert_failure
     assert_output --partial 'invalid HK_STASH value "bogus"'
-    assert_output --partial "expected git, patch-file, none, true or false"
+    assert_output --partial "expected git, git-files, patch-file, none, true or false"
     refute_output --partial "panicked"
 }
 

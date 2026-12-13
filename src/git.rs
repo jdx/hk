@@ -2127,20 +2127,23 @@ impl Git {
                 // Only what no longer matches, so files the reset never
                 // reached are not rewritten
                 if !tracked.is_empty() {
-                    let mut args: Vec<OsString> = [
-                        "diff",
-                        "--name-status",
-                        "--no-renames",
-                        "-z",
-                        "--no-ext-diff",
-                    ]
-                    .into_iter()
-                    .map(OsString::from)
-                    .collect();
-                    args.push(commit.clone().into());
-                    args.push("--".into());
-                    args.extend(tracked.iter().map(|p| literal_pathspec(p)));
-                    let out = git_read_bytes(args)?;
+                    let mut out = vec![];
+                    for chunk in literal_pathspec_chunks(&tracked) {
+                        let mut args: Vec<OsString> = [
+                            "diff",
+                            "--name-status",
+                            "--no-renames",
+                            "-z",
+                            "--no-ext-diff",
+                        ]
+                        .into_iter()
+                        .map(OsString::from)
+                        .collect();
+                        args.push(commit.clone().into());
+                        args.push("--".into());
+                        args.extend(chunk);
+                        out.extend(git_read_bytes(args)?);
+                    }
                     let mut restore: Vec<PathBuf> = vec![];
                     for (status, name) in out.split(|&b| b == 0).tuples() {
                         let path = path_from_raw(name);
@@ -2316,28 +2319,27 @@ impl Git {
     /// index while steps run. Returns `None` when no staged contents differ
     /// from HEAD, like a mode-only change.
     fn stash_reverted_paths(&mut self, paths: &[PathBuf]) -> Result<Option<StashType>> {
-        let mut args: Vec<OsString> = [
-            "diff",
-            "--cached",
-            "--raw",
-            "-z",
-            "--no-abbrev",
-            "--no-renames",
-            "--no-ext-diff",
-            "--ignore-submodules",
-            "HEAD",
-            "--",
-        ]
-        .into_iter()
-        .map(OsString::from)
-        .collect();
-        args.extend(paths.iter().map(|p| {
-            let mut spec = OsString::from(":(literal)");
-            spec.push(p.as_os_str());
-            spec
-        }));
         // `:<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL`
-        let raw = git_read_bytes(args).wrap_err("failed to list staged edits")?;
+        let mut raw = vec![];
+        for chunk in literal_pathspec_chunks(paths) {
+            let mut args: Vec<OsString> = [
+                "diff",
+                "--cached",
+                "--raw",
+                "-z",
+                "--no-abbrev",
+                "--no-renames",
+                "--no-ext-diff",
+                "--ignore-submodules",
+                "HEAD",
+                "--",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+            args.extend(chunk);
+            raw.extend(git_read_bytes(args).wrap_err("failed to list staged edits")?);
+        }
         let mut fields = raw.split(|&b| b == 0).filter(|f| !f.is_empty());
         let mut reverted: Vec<PathBuf> = vec![];
         while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
@@ -2418,18 +2420,17 @@ impl Git {
             // that worked.
             let restored = (|| -> Result<()> {
                 // Only the files that no longer match
-                let mut args: Vec<OsString> = ["diff", "--name-only", "-z", "--no-ext-diff"]
-                    .into_iter()
-                    .map(OsString::from)
-                    .collect();
-                args.push(commit.clone().into());
-                args.push("--".into());
-                args.extend(reverted.iter().map(|p| {
-                    let mut spec = OsString::from(":(literal)");
-                    spec.push(p.as_os_str());
-                    spec
-                }));
-                let (changed, _) = git_read_paths(args)?;
+                let mut changed = vec![];
+                for chunk in literal_pathspec_chunks(&reverted) {
+                    let mut args: Vec<OsString> = ["diff", "--name-only", "-z", "--no-ext-diff"]
+                        .into_iter()
+                        .map(OsString::from)
+                        .collect();
+                    args.push(commit.clone().into());
+                    args.push("--".into());
+                    args.extend(chunk);
+                    changed.extend(git_read_paths(args)?.0);
+                }
                 if changed.is_empty() {
                     return Ok(());
                 }
@@ -3974,19 +3975,15 @@ fn scoped_stash_paths(
             commit,
         ])
         .ok()?;
-        if !unnamed.is_empty() {
-            return None;
-        }
         paths.extend(changed);
+        paths.extend(unnamed.iter().map(|name| path_from_raw(name)));
         // Intent-to-add contents are the entry's third parent
         if entry.kind == StashKind::IntentToAdd {
             let (added, unnamed) =
                 git_read_paths(["ls-tree", "-r", "--name-only", "-z", &format!("{commit}^3")])
                     .ok()?;
-            if !unnamed.is_empty() {
-                return None;
-            }
             paths.extend(added);
+            paths.extend(unnamed.iter().map(|name| path_from_raw(name)));
         }
     }
     // No pathspecs would mean the whole worktree

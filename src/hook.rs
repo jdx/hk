@@ -888,7 +888,15 @@ impl Hook {
                 Ok(method) => *method,
                 Err(err) => eyre::bail!("{err}"),
             };
-            self.resolve_stash_method(env_stash)
+            let stash = match env_stash {
+                Some(method) => Some(method),
+                None => Settings::git_stash()?
+                    .map(|value| {
+                        env::parse_stash_method("hk.stash", &value).map_err(|e| eyre::eyre!(e))
+                    })
+                    .transpose()?,
+            };
+            self.resolve_stash_method(stash)
         })
     }
 

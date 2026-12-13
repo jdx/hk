@@ -226,6 +226,15 @@ impl Settings {
         quiet
     }
 
+    /// `hk.stash` from Git config. The stash method is resolved per hook, not
+    /// from the merged settings, so it is read on its own.
+    pub fn git_stash() -> Result<Option<String>, eyre::Error> {
+        Ok(match Self::read_git_map()?.get("stash") {
+            Some(SettingValue::String(value)) => Some(value.clone()),
+            _ => None,
+        })
+    }
+
     fn collect_env_map() -> Result<SourceMap, eyre::Error> {
         let mut map = Self::read_env_map()?;
         if let Some(pinned) = PINNED_QUIET.get() {
