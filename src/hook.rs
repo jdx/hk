@@ -28,6 +28,7 @@ use crate::{
     plan::{ParallelGroup, Plan, PlannedStep, Reason, ReasonKind, StepStatus},
     settings::Settings,
     stage_queue::StageQueue,
+    stash_lock::HolderMarker,
     step::{Command, CommandEffect, EXPR_CTX, OutputSummary, RunType, Step, eval_condition},
     step_context::StepContext,
     step_group::{StepGroup, StepGroupContext},
@@ -389,9 +390,9 @@ pub struct HookContext {
     /// `git-files` stash left in the worktree. They are someone's work in
     /// progress, so they are never staged, even when a `stage` glob matches.
     pub left_in_place: OnceLock<BTreeSet<PathBuf>>,
-    /// The stash lock this run holds while its steps run, which hk runs the
-    /// steps start must not wait for.
-    pub held_stash_lock: OnceLock<OsString>,
+    /// The [`HolderMarker`] of the stash lock this run holds while its steps
+    /// run, which hk runs the steps start must not wait for.
+    pub held_stash_lock: OnceLock<PathBuf>,
     /// Files steps have queued for staging under `git`; see `Step::stage_files`.
     pub stage_queue: StageQueue,
     /// Checks that passed in a fix run, rerun if a fixer changes their files.
@@ -1563,15 +1564,25 @@ impl Hook {
         // Held from before the stash is made until it is restored, so another
         // hk process in this repository cannot stash in between.
         let mut stash_lock = None;
-        // Set for a `git-files` run that a step of the lock's holder started:
-        // that hk already set changes aside, and waits for this run to finish
-        // before it releases the lock.
-        let mut nested = false;
+        // Names this process to the hk runs its steps start, while it holds
+        // the lock. Declared after it, so that it is dropped first.
+        let mut holder_marker = None;
+        // A step of the lock's holder started this run: that hk already set
+        // changes aside, and waits for this run to finish before it releases
+        // the lock. So this run neither takes the lock nor stashes.
+        let nested = stash_method != StashMethod::None
+            && match std::env::var_os(STASH_LOCK_HELD_ENV) {
+                Some(marker) => {
+                    let lock_path = repo.lock().await.stash_lock_path()?;
+                    HolderMarker::is_held(Path::new(&marker), &lock_path)
+                }
+                None => false,
+            };
         // `git-files` runs where others commit at the same time, and picks what
         // to stash and what to leave alone from the status. It takes the lock
         // first, so that the status is not read while another run has some of
         // these files reduced to their staged contents.
-        if stash_method == StashMethod::GitFiles {
+        if stash_method == StashMethod::GitFiles && !nested {
             let (lock_path, shared_mode) = {
                 let repo = repo.lock().await;
                 (repo.stash_lock_path()?, repo.stash_lock_shared_mode())
@@ -1584,38 +1595,36 @@ impl Hook {
                     cancel.cancel();
                 }))
             });
-            nested = stash_lock_held_by_parent(&lock_path, shared_mode);
-            if !nested {
-                let acquired = acquire_stash_lock(&lock_path, shared_mode, &cancel);
-                // The lock can come free just after the hook's deadline
-                let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
-                match acquired {
-                    Ok(lock) if !expired => stash_lock = Some(lock),
-                    acquired => {
-                        let err = match (&timeout_message, acquired) {
-                            (Some(message), _) if expired => eyre::eyre!(message.clone()),
-                            (_, Err(err)) => err,
-                            (_, Ok(_)) => unreachable!("only a deadline expires"),
-                        };
-                        error!("{err}");
-                        crate::structured_output::emit_error_run(
-                            output_format,
-                            &self.name,
-                            started_at.clone(),
-                            run_started.elapsed().as_millis(),
-                            err.to_string(),
-                            reports,
-                        )?;
-                        ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-                        return Err(err);
-                    }
+            let acquired = acquire_stash_lock(&lock_path, shared_mode, &cancel);
+            // The lock can come free just after the hook's deadline
+            let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            match acquired {
+                Ok(lock) if !expired => stash_lock = Some(lock),
+                acquired => {
+                    let err = match (&timeout_message, acquired) {
+                        (Some(message), _) if expired => eyre::eyre!(message.clone()),
+                        (_, Err(err)) => err,
+                        (_, Ok(_)) => unreachable!("only a deadline expires"),
+                    };
+                    error!("{err}");
+                    crate::structured_output::emit_error_run(
+                        output_format,
+                        &self.name,
+                        started_at.clone(),
+                        run_started.elapsed().as_millis(),
+                        err.to_string(),
+                        reports,
+                    )?;
+                    ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(err);
                 }
             }
         }
         let scan_untracked = self.needs_untracked_scan(&opts, stash_method, should_stage);
         // Only refresh the index when this run will stash or stage, which
-        // write it anyway; read-only runs leave `index.lock` to other tools.
-        let refresh_index = stash_method != StashMethod::None || should_stage;
+        // write it anyway; read-only runs leave `index.lock` to other tools, as
+        // a nested run leaves it to the hk that started it.
+        let refresh_index = !nested && (stash_method != StashMethod::None || should_stage);
         let git_status = match repo
             .lock()
             .await
@@ -1837,7 +1846,7 @@ impl Hook {
             }
         }
 
-        if stash_method == StashMethod::GitFiles {
+        if stash_method == StashMethod::GitFiles || nested {
             let repo = repo.lock().await;
             let stashed = repo.stashed_paths();
             // Nothing to restore, so other runs need not wait for this one
@@ -1864,11 +1873,19 @@ impl Hook {
         }
 
         if stash_lock.is_some() {
-            let path = repo.lock().await.stash_lock_path()?;
-            // Set only here
-            let _ = hook_ctx
-                .held_stash_lock
-                .set(stash_lock_marker(&std::path::absolute(path)?));
+            let (lock_path, shared_mode) = {
+                let repo = repo.lock().await;
+                (repo.stash_lock_path()?, repo.stash_lock_shared_mode())
+            };
+            match HolderMarker::create(&std::path::absolute(lock_path)?, shared_mode) {
+                Ok(marker) => {
+                    // Set only here
+                    let _ = hook_ctx.held_stash_lock.set(marker.path().to_path_buf());
+                    holder_marker = Some(marker);
+                }
+                // Nested runs then wait for the lock, as they would for any other
+                Err(err) => warn!("failed to mark the stash lock as held: {err:#}"),
+            }
         }
 
         // Snapshot file content hashes before running groups so fail_on_fix can detect
@@ -1968,6 +1985,7 @@ impl Hook {
                 }
             }
         }
+        drop(holder_marker);
         drop(stash_lock);
         // Capture final git state when its log output or timing span is observable.
         if log::log_enabled!(log::Level::Debug) || crate::trace::enabled() {
@@ -2914,47 +2932,6 @@ fn skip_reason_to_reason(reason: &SkipReason) -> Reason {
         detail,
         data: HashMap::new(),
     }
-}
-
-/// The value of [`STASH_LOCK_HELD_ENV`]: this process, told apart from a later
-/// one that reuses its pid, and the lock file it holds.
-fn stash_lock_marker(lock_path: &Path) -> OsString {
-    let pid = std::process::id();
-    let start = crate::stash_journal::process_start_token(pid).unwrap_or_default();
-    let mut marker = OsString::from(format!("{pid}\n{start}\n"));
-    marker.push(lock_path);
-    marker
-}
-
-/// Whether the lock at `lock_path` is held for a step that started this run,
-/// going by [`STASH_LOCK_HELD_ENV`].
-fn stash_lock_held_by_parent(lock_path: &Path, shared_mode: Option<u32>) -> bool {
-    let Ok(marker) = std::env::var(STASH_LOCK_HELD_ENV) else {
-        return false;
-    };
-    let mut fields = marker.splitn(3, '\n');
-    let (Some(pid), Some(start), Some(held)) = (fields.next(), fields.next(), fields.next()) else {
-        return false;
-    };
-    // A process a step left running keeps the variable after that run is gone
-    let parent_runs = pid.parse().is_ok_and(|pid| {
-        crate::stash_journal::process_is_alive(pid)
-            && (start.is_empty()
-                || crate::stash_journal::process_start_token(pid).as_deref() == Some(start))
-    });
-    if !parent_runs {
-        return false;
-    }
-    let same_file = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
-    same_file(Path::new(held), lock_path)
-        && crate::stash_lock::StashLock::acquire(
-            lock_path,
-            shared_mode,
-            std::time::Duration::ZERO,
-            &CancellationToken::new(),
-            || {},
-        )
-        .is_err()
 }
 
 /// Takes the lock that keeps other hk processes from stashing, waiting up to

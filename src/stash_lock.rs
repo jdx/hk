@@ -13,9 +13,9 @@
 
 use std::{
     fs::{File, OpenOptions, TryLockError},
-    path::Path,
+    path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use eyre::{Result, WrapErr, eyre};
@@ -93,6 +93,83 @@ impl StashLock {
             }
             thread::sleep(POLL_INTERVAL);
         }
+    }
+}
+
+/// A file of its own that the holder of a stash lock keeps locked for exactly
+/// as long as it holds that lock. The holder names it to the processes it
+/// starts, which can then tell whether it, and not a later holder, still has
+/// the lock, even if they outlive it.
+pub struct HolderMarker {
+    path: PathBuf,
+    _lock: StashLock,
+}
+
+impl HolderMarker {
+    fn prefix(lock_path: &Path) -> String {
+        let name = lock_path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{name}.holder-")
+    }
+
+    /// Call only while holding the lock at `lock_path`: markers that killed
+    /// holders left behind are removed.
+    pub fn create(lock_path: &Path, shared_mode: Option<u32>) -> Result<Self> {
+        let dir = lock_path.parent().unwrap_or(Path::new("."));
+        let prefix = Self::prefix(lock_path);
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = dir.join(format!("{prefix}{}-{nanos}", std::process::id()));
+        let lock = StashLock::acquire(
+            &path,
+            shared_mode,
+            Duration::ZERO,
+            &CancellationToken::new(),
+            || {},
+        )?;
+        Ok(Self { path, _lock: lock })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether `marker` belongs to the current holder of the lock at `lock_path`.
+    pub fn is_held(marker: &Path, lock_path: &Path) -> bool {
+        let same_dir = matches!(
+            (
+                marker.parent().map(Path::canonicalize),
+                lock_path.parent().map(Path::canonicalize),
+            ),
+            (Some(Ok(a)), Some(Ok(b))) if a == b
+        );
+        let named = marker
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with(&Self::prefix(lock_path)));
+        // Opening a missing file would create it
+        same_dir
+            && named
+            && marker.exists()
+            && StashLock::acquire(
+                marker,
+                None,
+                Duration::ZERO,
+                &CancellationToken::new(),
+                || {},
+            )
+            .is_err()
+    }
+}
+
+impl Drop for HolderMarker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 

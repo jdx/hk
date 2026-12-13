@@ -374,10 +374,44 @@ PKL
     flock 9
 
     # Left over in a process that outlived the run that set it
-    HK_STASH_LOCK_HELD="$(printf '999999999\ngone\n%s' "$lock")" \
-        HK_STASH_LOCK_TIMEOUT=1 run hk run pre-commit 9>&-
+    : >"$lock.holder-1-2"
+    HK_STASH_LOCK_HELD="$lock.holder-1-2" HK_STASH_LOCK_TIMEOUT=1 run hk run pre-commit 9>&-
     exec 9>&-
 
     assert_failure
     assert_output --partial "waiting for another hk process"
+}
+
+@test "a git-mode run nested in a git-files step does not wait either" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["pre-commit"] {
+    stash = "git-files"
+    steps {
+      ["nested"] {
+        glob = "mine.txt"
+        check = "hk check --stash git mine.txt"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["inner"] {
+        glob = "mine.txt"
+        check = "cat mine.txt other.txt > seen.log"
+      }
+    }
+  }
+}
+PKL
+    prepare_repo
+
+    HK_STASH_LOCK_TIMEOUT=3 run git commit -m "change mine"
+    assert_success
+
+    assert_equal "$(cat seen.log)" "$(printf 'staged\nother wip')"
+    assert_worktree_restored
+    run bash -c "ls $(git rev-parse --git-dir)/hk-stash.lock.holder-* 2>/dev/null"
+    assert_output ""
 }
