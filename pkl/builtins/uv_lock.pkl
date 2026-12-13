@@ -1,0 +1,119 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+
+/// Keeps `uv.lock` in step with `pyproject.toml`, as the `uv-lock` hook of
+/// [uv-pre-commit](https://github.com/astral-sh/uv-pre-commit) does.
+///
+/// `check` runs `uv lock --check`, which fails when the lockfile needs to be updated, and `fix`
+/// runs `uv lock`. Either may reach the package index, as `uv lock` does.
+///
+/// The step runs only in projects that already have a `uv.lock`, in the nearest directory above
+/// each changed file that holds one, so it never adds a lockfile to a Python project that does
+/// not use uv. A change to a workspace member's `pyproject.toml` relocks the workspace root.
+@Builtins.meta {
+  category = "Python"
+  description = "Keep uv.lock in step with pyproject.toml (uv lock)"
+  project_indicators {
+    new { file = "uv.lock" }
+  }
+  mise_tools = List("uv")
+}
+uv_lock = new Config.Step {
+  glob = List("**/pyproject.toml", "**/uv.toml", "**/uv.lock")
+  workspace_indicator = "uv.lock"
+  dir = "{{workspace}}"
+  stage = List("uv.lock")
+  check = new Config.CommandSpec {
+    command = "uv lock --check"
+    effect = "read"
+  }
+  fix = new Config.CommandSpec {
+    command = "uv lock"
+    effect = "write"
+  }
+  tests {
+    // The project depends on a local directory, so uv resolves it without the network.
+    local const dep =
+      """
+      [project]
+      name = "dep"
+      version = "1.0.0"
+
+      [build-system]
+      requires = ["hatchling"]
+      build-backend = "hatchling.build"
+
+      """
+    local function pyproject(version: String) =
+      """
+      [project]
+      name = "demo"
+      version = "\(version)"
+      requires-python = ">=3.8"
+      dependencies = ["dep"]
+
+      [tool.uv.sources]
+      dep = { path = "dep" }
+
+      """
+    local function lock(version: String) =
+      """
+      version = 1
+      revision = 3
+      requires-python = ">=3.8"
+
+      [[package]]
+      name = "demo"
+      version = "\(version)"
+      source = { virtual = "." }
+      dependencies = [
+          { name = "dep" },
+      ]
+
+      [package.metadata]
+      requires-dist = [{ name = "dep", directory = "dep" }]
+
+      [[package]]
+      name = "dep"
+      version = "1.0.0"
+      source = { directory = "dep" }
+
+      """
+    ["check locked project"] {
+      run = "check"
+      tmpdir = true
+      env = new Mapping<String, String> { ["UV_OFFLINE"] = "1" }
+      write = new Mapping<String, String> {
+        ["pyproject.toml"] = pyproject("0.1.0")
+        ["uv.lock"] = lock("0.1.0")
+        ["dep/pyproject.toml"] = dep
+      }
+      expect { code = 0 }
+    }
+    ["check stale lockfile"] {
+      run = "check"
+      tmpdir = true
+      env = new Mapping<String, String> { ["UV_OFFLINE"] = "1" }
+      write = new Mapping<String, String> {
+        ["pyproject.toml"] = pyproject("0.2.0")
+        ["uv.lock"] = lock("0.1.0")
+        ["dep/pyproject.toml"] = dep
+      }
+      expect { code = 1 }
+    }
+    ["fix stale lockfile"] {
+      run = "fix"
+      tmpdir = true
+      env = new Mapping<String, String> { ["UV_OFFLINE"] = "1" }
+      write = new Mapping<String, String> {
+        ["pyproject.toml"] = pyproject("0.2.0")
+        ["uv.lock"] = lock("0.1.0")
+        ["dep/pyproject.toml"] = dep
+      }
+      expect {
+        code = 0
+        files = new Mapping<String, String> { ["uv.lock"] = lock("0.2.0") }
+      }
+    }
+  }
+}
