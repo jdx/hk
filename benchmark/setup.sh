@@ -67,6 +67,12 @@ if [ "${REGENERATE:-0}" != "0" ] || [ "$(cat "$WORK/fixture.inputs" 2>/dev/null)
     echo "$inputs" >"$WORK/fixture.inputs"
 fi
 
+# prek and lefthook run some fixers at the same time, which is safe only while
+# no file matches two of them.
+git -C "$WORK/fixture" ls-tree -r --name-only dirty | python3 "$BENCH/lib/check-disjoint.py" \
+    <(yq -o json "$BENCH/subjects/prek/.pre-commit-config.yaml") \
+    <(yq -o json "$BENCH/subjects/lefthook/lefthook.yml")
+
 dirty_files() {
     git diff --name-only clean dirty -- . ':!hk.pkl' ':!lefthook.yml' ':!.pre-commit-config.yaml'
 }
