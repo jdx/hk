@@ -6,6 +6,9 @@
 //! and to the `pkl` CLI through `hk read`, which speaks Pkl's external
 //! reader protocol.
 //!
+//! `hk:/git/...` URIs name modules in git repositories instead; see
+//! [`crate::pkl_git`].
+//!
 //! The URIs are hierarchical (`hk:/builtins/prettier.pkl`) because the
 //! modules import each other with relative URIs, which Pkl cannot resolve
 //! against an opaque URI such as `hk:Config`.
@@ -72,15 +75,33 @@ fn unpack(archive: &[u8]) -> Result<HashMap<String, String>, String> {
 
 /// The source of the module at `uri` (`hk:/Config.pkl`), or `None` when hk
 /// has no module there. Errors when hk was built without its modules.
+///
+/// `hk:/git/<host>/<repository>@<ref>/<path>` names a module in a git
+/// repository instead, which hk fetches and caches (see [`crate::pkl_git`]).
 pub fn read_module(uri: &str) -> Result<Option<String>, String> {
-    let modules = MODULES.as_ref().map_err(Clone::clone)?;
     let Some(path) = uri
         .strip_prefix(SCHEME)
         .and_then(|rest| rest.strip_prefix(":/"))
     else {
         return Ok(None);
     };
+    if let Some(rest) = path.strip_prefix(crate::pkl_git::PREFIX) {
+        return crate::pkl_git::read_module(rest);
+    }
+    let modules = MODULES.as_ref().map_err(Clone::clone)?;
     Ok(modules.get(path).cloned())
+}
+
+/// Why there is no module at `uri`, for a reader that must say.
+fn not_found_message(uri: &str) -> String {
+    match uri
+        .strip_prefix(SCHEME)
+        .and_then(|rest| rest.strip_prefix(":/"))
+        .and_then(|path| path.strip_prefix(crate::pkl_git::PREFIX))
+    {
+        Some(rest) => crate::pkl_git::not_found_message(rest),
+        None => format!("hk {} has no module at {uri}", crate::version::version()),
+    }
 }
 
 /// The module reader hk's own evaluator uses for `hk:` imports.
@@ -118,13 +139,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> std::io::Resu
             } => {
                 let (contents, error) = match read_module(&uri) {
                     Ok(Some(source)) => (Some(source), None),
-                    Ok(None) => (
-                        None,
-                        Some(format!(
-                            "hk {} has no module at {uri}",
-                            crate::version::version()
-                        )),
-                    ),
+                    Ok(None) => (None, Some(not_found_message(&uri))),
                     Err(error) => (None, Some(error)),
                 };
                 Message::ReadModuleResponse {

@@ -17,6 +17,7 @@ mod config;
 mod fix;
 mod init;
 mod install;
+mod lsp;
 mod mcp;
 mod migrate;
 mod read;
@@ -147,6 +148,7 @@ enum Commands {
     Init(Box<init::Init>),
     #[usage(alias = "i")]
     Install(Box<install::Install>),
+    Lsp(Box<lsp::Lsp>),
     Mcp(Box<mcp::Mcp>),
     Migrate(Box<migrate::Migrate>),
     Read(Box<read::Read>),
@@ -192,6 +194,16 @@ impl Commands {
             Self::Fix(command) => RequestedReports::from_options(&command.hook),
             Self::Run(command) => RequestedReports::from_options(command.hook_options()),
             _ => RequestedReports::default(),
+        }
+    }
+
+    /// Whether a check, fix or run command was given `--safe`.
+    fn safe(&self) -> bool {
+        match self {
+            Self::Check(command) => command.hook.safe,
+            Self::Fix(command) => command.hook.safe,
+            Self::Run(command) => command.hook_options().safe,
+            _ => false,
         }
     }
 
@@ -262,6 +274,14 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     }
 
     let output_format = args.command.output_format().unwrap_or(args.format);
+    // `--safe` runs only declared commands, so loading the configuration must
+    // not start `git` (and the credential helpers and SSH it may run) to
+    // fetch a `hk:/git/` module. A repository fetched before still loads.
+    if args.command.safe() {
+        crate::pkl_git::forbid_fetch(
+            "--safe does not fetch configuration; run hk once without --safe (`hk validate`) to fetch it",
+        );
+    }
 
     // Determine effective log level from CLI flags (env default applied by logger if None)
     let mut level: Option<log::LevelFilter> = None;
@@ -324,9 +344,12 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     logger::init(level);
     if trace_enabled {
         clx::progress::set_output(ProgressOutput::Text);
+        // Stdio protocol servers own stdout: a JSON trace line there would
+        // corrupt the stream the editor or agent host reads.
+        let stdio_server = matches!(args.command, Commands::Lsp(_) | Commands::Mcp(_));
         crate::trace::init_tracing(
             json_trace,
-            output_format != crate::structured_output::OutputFormat::Human,
+            stdio_server || output_format != crate::structured_output::OutputFormat::Human,
         )?;
     }
 
@@ -342,6 +365,7 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         Commands::Agent(_)
             | Commands::Builtins(_)
             | Commands::Init(_)
+            | Commands::Lsp(_)
             | Commands::Mcp(_)
             | Commands::Migrate(_)
             | Commands::Completion(_)
@@ -363,13 +387,14 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         Commands::Agent(cmd) => cmd.run().await,
         Commands::Builtins(cmd) => cmd.run().await,
         Commands::Cache(cmd) => cmd.run().await,
-        Commands::Check(cmd) => cmd.hook.run("check").await,
+        Commands::Check(cmd) => cmd.run().await,
         Commands::Completion(cmd) => cmd.run().await,
         Commands::Config(cmd) => cmd.run().await,
         Commands::Fix(cmd) => cmd.hook.run("fix").await,
         Commands::Generate(_) => unreachable!("removed command handled after parsing"),
         Commands::Init(cmd) => cmd.run().await,
         Commands::Install(cmd) => cmd.run().await,
+        Commands::Lsp(cmd) => cmd.run().await,
         Commands::Mcp(cmd) => cmd.run().await,
         Commands::Migrate(cmd) => cmd.run().await,
         Commands::Read(_) => unreachable!("hk read is served before logging starts"),

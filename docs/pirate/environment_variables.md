@@ -1,7 +1,7 @@
 ---
 outline: [2, 2]
 description: The standing orders ye give hk through environment variables, for its files, watches (profiles), how the crew runs, the ship's log, Pkl evaluation, and stowing the hold.
-sourceHash: f1b1e416add2
+sourceHash: b3ba15226e8f
 ---
 
 # Standing orders (environment variables)
@@ -34,7 +34,7 @@ Turns the cache of evaluated configuration on or off: hk's copy of the charts, a
 
 **Type:** path · **Unless ye say otherwise:** platform cache directory plus `hk`
 
-hk's locker, where it keeps cached configuration and other cache files. On Linux that's typically `~/.cache/hk`; on macOS it's typically `~/Library/Caches/hk`.
+hk's locker, where it keeps cached configuration and other cache files. On Linux that's typically `~/.cache/hk`; on macOS it's typically `~/Library/Caches/hk`. Modules fetched from Git repositories are kept in its `git` directory; see [Git repository](/configuration#share-git-cache).
 
 ## `HK_CHECK` {#hk-check}
 
@@ -226,7 +226,7 @@ Package downloads are rewritten as the `https://host/path/name@version.zip` URL,
 Type: `bool`
 Unless ye say otherwise: `false`
 
-Keeps the built-in pklr evaluator off the network: no boats go ashore. Package imports already in `HK_PKL_CACHE_DIR`, along with the package embedded for the running version (see `HK_PKL_EMBEDDED`), stay available; a missing package fails at once, with its URL and cache location.
+Keeps the built-in pklr evaluator off the network: no boats go ashore. Package imports already in `HK_PKL_CACHE_DIR`, along with the package embedded for the running version (see `HK_PKL_EMBEDDED`), stay available; a missing package fails at once, with its URL and cache location. It also keeps hk from fetching `hk:/git/` modules: a repository and ref already in `HK_CACHE_DIR` load, and any other fails, naming the repository, the ref, and the locker's location.
 
 hk reads this one straight from the environment before `hk.pkl` is evaluated, so it cannot be configured in `hk.pkl`.
 

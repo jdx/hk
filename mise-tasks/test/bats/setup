@@ -31,7 +31,16 @@ specs=$(
             echo "error: $stub does not declare both tool and version" >&2
             exit 1
         fi
-        echo "$tool@$version"
+        # A stub's trust_policy_excludes is an npm tool option. Pass it inline so
+        # this install accepts the same reviewed packages the stub's own install
+        # would; without it the install fails the trust check here and the test
+        # falls back to a lazy install under parallelism.
+        excludes=$(sed -n 's/^trust_policy_excludes *= *\(.*\)$/\1/p' "$stub" | head -1)
+        if [ -n "$excludes" ]; then
+            echo "$tool[trust_policy_excludes=$excludes]@$version"
+        else
+            echo "$tool@$version"
+        fi
     done | sort -u
 )
 

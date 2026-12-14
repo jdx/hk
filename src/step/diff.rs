@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use super::types::Step;
-use super::{diff_lines, normalize_diff_paths, split_line_ending, strips_git_prefixes};
+use super::{diff_lines, split_line_ending, strips_git_prefixes};
 
 /// Rewrite absolute paths in diff headers to be relative to `base`.
 ///
@@ -84,11 +84,11 @@ impl Step {
             debug!("{}: no diff content to apply", self.name);
             return Ok(false);
         }
-        let diff_content = normalize_diff_paths(stdout);
-
-        // Resolve against the directory the patch applies in, so absolute paths
-        // reported by the check command become paths relative to it.
+        // Resolve against the directory the patch applies in, so a tool's
+        // side directories are looked for there and absolute paths reported
+        // by the check command become paths relative to it.
         let base = PathBuf::from(dir.unwrap_or("."));
+        let diff_content = super::normalize_diff_paths_in(stdout, &base);
         let base = base.canonicalize().unwrap_or(base);
         let diff_content = relativize_diff_paths(&diff_content, &base);
 
@@ -126,6 +126,77 @@ impl Step {
             }
         }
     }
+}
+
+/// The contents of `file` after the patch `diff` printed for it, worked out in
+/// memory from `contents`; nothing is written. `Ok(None)` means the patch has
+/// no hunks for `file`.
+///
+/// `dir` is the directory the `check_diff` command ran in, and `file` is an
+/// absolute path. As when hk applies the patch in `dir`, git's `a/` and `b/`
+/// prefixes are stripped only when the patch's own headers use them, and
+/// relative paths are read in `dir`; a hunk applies only to a path that
+/// names exactly `file`, so `../x` can name it but another file called `x`
+/// cannot.
+pub(crate) fn patch_file_in_memory(
+    diff: &str,
+    dir: &Path,
+    file: &Path,
+    contents: &str,
+) -> std::result::Result<Option<String>, String> {
+    if !looks_like_patch(diff) {
+        return Err("the output is not a unified diff".into());
+    }
+    let diff = super::normalize_diff_paths_in(diff, dir);
+    // Decided before absolute paths become relative, so `/repo/a/x` is
+    // never mistaken for git's `a/x`.
+    let strip = usize::from(strips_git_prefixes(&diff, dir));
+    let diff = &*end_hunks_without_final_newline(&diff);
+    let file = lexical(file);
+    // The file system decides when the path exists, since `..` after a
+    // symlink leaves the link's target, not its parent.
+    let names_file = |path: &str| {
+        let path = dir.join(path);
+        match path.canonicalize() {
+            Ok(path) => path == file,
+            Err(_) => lexical(&path) == file,
+        }
+    };
+    let mut current: Option<String> = None;
+    for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
+        let file_patch = file_patch.map_err(|err| err.to_string())?;
+        let PatchKind::Text(patch) = file_patch.patch() else {
+            return Err("binary patches are not supported".into());
+        };
+        let FileOperation::Modify { original, modified } =
+            file_patch.operation().strip_prefix(strip)
+        else {
+            continue;
+        };
+        if !(names_file(&original) || names_file(&modified)) {
+            continue;
+        }
+        let base_contents = current.as_deref().unwrap_or(contents);
+        let patched = diffy::apply(base_contents, patch).map_err(|err| err.to_string())?;
+        current = Some(patched);
+    }
+    Ok(current)
+}
+
+/// `path` with `.` and `..` components resolved without reading the file
+/// system.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            component => out.push(component),
+        }
+    }
+    out
 }
 
 /// Why a patch wasn't applied.
@@ -560,7 +631,7 @@ fn read_existing(path: &Path) -> std::result::Result<Option<String>, String> {
 
 /// Whether `diff` contains a unified diff file header: a `--- ` line directly
 /// followed by a `+++ ` line.
-fn looks_like_patch(diff: &str) -> bool {
+pub(crate) fn looks_like_patch(diff: &str) -> bool {
     let mut lines = diff.lines().peekable();
     while let Some(line) = lines.next() {
         if line.starts_with("--- ") && lines.peek().is_some_and(|next| next.starts_with("+++ ")) {
@@ -1117,5 +1188,133 @@ mod apply_patch_tests {
     fn output_without_a_patch_is_an_error() {
         let dir = dir_with(&[]);
         assert!(apply_patch("Issues were detected.\n", 0, dir.path()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod patch_file_in_memory_tests {
+    use super::patch_file_in_memory;
+    use std::path::Path;
+
+    const PATCH: &str = "--- a/x.txt\n+++ b/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+    const ONE_TWO: &str = "one\ntwo\n";
+    const PATCHED: Option<&str> = Some("one\nTWO\n");
+
+    fn patch(diff: &str, dir: &str, file: &str) -> Result<Option<String>, String> {
+        patch_file_in_memory(diff, Path::new(dir), Path::new(file), ONE_TWO)
+    }
+
+    #[test]
+    fn applies_a_git_style_patch_to_the_file_it_names() {
+        assert_eq!(
+            patch(PATCH, "/repo", "/repo/x.txt").unwrap().as_deref(),
+            PATCHED
+        );
+        assert_eq!(
+            patch(PATCH, "/repo/sub", "/repo/sub/x.txt")
+                .unwrap()
+                .as_deref(),
+            PATCHED
+        );
+    }
+
+    #[test]
+    fn ignores_patches_for_other_files() {
+        assert_eq!(patch(PATCH, "/repo", "/repo/y.txt").unwrap(), None);
+    }
+
+    #[test]
+    fn reads_absolute_and_parent_paths() {
+        let absolute = "--- /repo/x.txt\n+++ /repo/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        assert_eq!(
+            patch(absolute, "/repo", "/repo/x.txt").unwrap().as_deref(),
+            PATCHED
+        );
+        let parent = "--- ../x.txt\n+++ ../x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        assert_eq!(
+            patch(parent, "/repo/sub", "/repo/x.txt")
+                .unwrap()
+                .as_deref(),
+            PATCHED
+        );
+        assert_eq!(patch(parent, "/repo/sub", "/repo/sub/x.txt").unwrap(), None);
+    }
+
+    #[test]
+    fn reads_quoted_paths() {
+        let diff =
+            "--- \"/repo/x\\ty.txt\"\n+++ \"/repo/x\\ty.txt\"\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        assert_eq!(
+            patch(diff, "/repo", "/repo/x\ty.txt").unwrap().as_deref(),
+            PATCHED
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_paths_follow_symlinks() {
+        // `link/../x` is `real/x` when `link` points to `real/sub`.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("real/sub")).unwrap();
+        std::os::unix::fs::symlink(root.join("real/sub"), root.join("link")).unwrap();
+        std::fs::write(root.join("x"), ONE_TWO).unwrap();
+        std::fs::write(root.join("real/x"), ONE_TWO).unwrap();
+        let diff = "--- link/../x\n+++ link/../x\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        let patch = |file: &std::path::Path| patch_file_in_memory(diff, &root, file, ONE_TWO);
+        assert_eq!(patch(&root.join("x")).unwrap(), None);
+        assert_eq!(patch(&root.join("real/x")).unwrap().as_deref(), PATCHED);
+    }
+
+    #[test]
+    fn absolute_paths_are_not_taken_for_git_prefixes() {
+        // `/repo/a/x.txt` is a file in directory `a`, not git's `a/` prefix.
+        let diff = "--- /repo/a/x.txt\n+++ /repo/b/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        assert_eq!(patch(diff, "/repo", "/repo/x.txt").unwrap(), None);
+    }
+
+    #[test]
+    fn a_patch_applies_only_to_the_exact_path_it_names() {
+        let root = "--- main.go\n+++ main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        let lib = "--- lib/main.go\n+++ lib/main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        for diff in [root, lib] {
+            assert_eq!(
+                patch(diff, "/repo", "/repo/src/main.go").unwrap(),
+                None,
+                "{diff}"
+            );
+        }
+        assert_eq!(
+            patch(lib, "/repo", "/repo/lib/main.go").unwrap().as_deref(),
+            PATCHED
+        );
+        // A step whose `dir` is `frontend` prints `main.go` for `frontend/main.go`.
+        assert_eq!(
+            patch(root, "/repo/frontend", "/repo/frontend/main.go")
+                .unwrap()
+                .as_deref(),
+            PATCHED
+        );
+    }
+
+    #[test]
+    fn reads_side_directories_in_the_steps_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let diff = "--- old/main.tf\n+++ new/main.tf\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        let file = dir.path().join("main.tf");
+        let patched = patch_file_in_memory(diff, dir.path(), &file, ONE_TWO);
+        assert_eq!(patched.unwrap().as_deref(), PATCHED);
+    }
+
+    #[test]
+    fn rejects_output_that_is_no_patch_or_does_not_apply() {
+        assert!(patch("x.txt: not formatted\n", "/repo", "/repo/x.txt").is_err());
+        let other = patch_file_in_memory(
+            PATCH,
+            Path::new("/repo"),
+            Path::new("/repo/x.txt"),
+            "other\n",
+        );
+        assert!(other.is_err());
     }
 }

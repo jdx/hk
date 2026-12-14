@@ -1,5 +1,5 @@
 [project]
 name = "mise-pypi-tool-environment"
 version = "0.0.0"
-requires-python = ">=3.10"
-dependencies = ["black==26.10.1"]
+requires-python = ">=3.11"
+dependencies = ["black==26.12.0"]
