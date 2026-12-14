@@ -297,34 +297,32 @@ pub fn render_text(diagnostics: &[Diagnostic]) -> String {
 pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], dir: &str) {
     let backslash_separates = cfg!(windows) || format != DiagnosticFormat::Sarif;
     let dir = dir.replace('\\', "/");
-    let dir = if Path::new(&dir).is_absolute() || dir.starts_with('/') {
-        match uri::repo_relative(Path::new(&dir)) {
-            // An absolute directory inside the repository: rebase onto its
-            // path from the root, so `../shared/a.py` printed in it still
-            // names a file in the repository.
-            Some(relative) => relative.to_string_lossy().replace('\\', "/"),
-            // Outside it, the paths are made absolute, so they stay outside.
-            None => {
-                let dir = dir.trim_end_matches('/');
-                for path in diagnostics.iter_mut().flat_map(|diagnostic| {
-                    let fix = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut());
-                    diagnostic.path.as_mut().into_iter().chain(fix)
-                }) {
-                    if !path.is_empty() && !is_absolute_like(path, backslash_separates) {
-                        let relative = if backslash_separates {
-                            path.replace('\\', "/")
-                        } else {
-                            path.clone()
-                        };
-                        *path = format!("{dir}/{relative}");
-                    }
-                }
-                return;
+    if Path::new(&dir).is_absolute() || dir.starts_with('/') {
+        // Each path is joined to the directory and resolved, then made
+        // relative to the repository root when it lands inside it, so
+        // `../shared/a.py` printed in `/repo/svc/api`, or `../repo/a.py`
+        // printed next to the repository, names the file in it. Paths
+        // outside the repository stay absolute.
+        for path in diagnostics.iter_mut().flat_map(|diagnostic| {
+            let fix = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut());
+            diagnostic.path.as_mut().into_iter().chain(fix)
+        }) {
+            if path.is_empty() || is_absolute_like(path, backslash_separates) {
+                continue;
             }
+            let relative = if backslash_separates {
+                path.replace('\\', "/")
+            } else {
+                path.clone()
+            };
+            let joined = resolve_absolute(&format!("{dir}/{relative}"));
+            *path = uri::repo_relative(&joined)
+                .unwrap_or(joined)
+                .to_string_lossy()
+                .replace('\\', "/");
         }
-    } else {
-        dir
-    };
+        return;
+    }
     let dir = normalize(&dir);
     if dir.is_empty() {
         return;
@@ -359,6 +357,22 @@ fn rebase(dir: &str, path: &str, backslash_separates: bool) -> String {
     } else {
         normalize(&format!("{dir}/{path}"))
     }
+}
+
+/// Lexically resolve `.` and `..` in an absolute path; `..` at the root stays
+/// at the root.
+fn resolve_absolute(path: &str) -> std::path::PathBuf {
+    let mut resolved = std::path::PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            std::path::Component::CurDir => {}
+            component => resolved.push(component),
+        }
+    }
+    resolved
 }
 
 /// Lexically resolve `.` and `..`; a leading `..` that escapes the root is kept.
@@ -2044,6 +2058,20 @@ mod tests {
             rebased_outside.ends_with("hk-rebase-outside/a.go"),
             "{rebased_outside}"
         );
+        // A directory next to the repository, naming a file inside it.
+        let sibling = cwd.parent().unwrap().join("hk-rebase-sibling");
+        let name = cwd.file_name().unwrap().to_string_lossy();
+        assert_eq!(
+            rebased(
+                &sibling.to_string_lossy(),
+                &format!("./x/../../{name}/src/a.go")
+            ),
+            "src/a.go"
+        );
+        // Climbing out of the repository from inside it ends up outside.
+        let escaped = rebased(&inside, "../../../hk-rebase-out.go");
+        assert!(Path::new(&escaped).is_absolute(), "{escaped}");
+        assert!(!escaped.contains(".."), "{escaped}");
     }
 
     #[test]
