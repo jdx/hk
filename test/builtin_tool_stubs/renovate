@@ -2,3 +2,7 @@
 
 version = "44.97.4"
 tool = "npm:renovate"
+# fastq 1.20.4 was published by hand without provenance, so aube's trust check refuses it.
+# Its tarball matches the v1.20.4 tag in mcollina/fastq (checked 2026-12-14). Drop this
+# once fastq ships a release with provenance.
+trust_policy_excludes = ["fastq@1.20.4"]
