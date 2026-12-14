@@ -214,9 +214,11 @@ impl CommandSandbox {
             let contained = roots
                 .iter()
                 .find(|root| root.starts_with(&path))
+                // A parent of a git directory, unless it is one itself (a
+                // linked worktree's common directory contains its own).
                 .or_else(|| {
                     git.iter()
-                        .find(|dir| dir.starts_with(&path) && **dir != path)
+                        .find(|dir| dir.starts_with(&path) && !git.contains(&path))
                 });
             if let Some(root) = contained {
                 eyre::bail!(

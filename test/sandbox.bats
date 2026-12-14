@@ -194,6 +194,23 @@ EOF
     assert_file_exists .git/written-by-check
 }
 
+@test "sandbox_writable can name a linked worktree's common git directory" {
+    write_config '["reader"] { check = new CommandSpec { command = "echo ran-ok"; effect = "read" } }'
+    common="$(cd .git && pwd -P)"
+    git worktree add -q "$BATS_TEST_TMPDIR/linked"
+    cd "$BATS_TEST_TMPDIR/linked"
+    # The common directory contains the worktree's own git directory, and is
+    # named exactly, so it is allowed.
+    cat >hk.pkl <<EOF
+amends "$PKL_PATH/Config.pkl"
+hooks { ["check"] { steps { ["hooker"] { check = new CommandSpec { command = "touch '$common/written-by-check'"; effect = "read" }; sandbox_writable = List("$common") } } } }
+EOF
+
+    run hk check --all --sandbox
+    assert_success
+    assert_file_exists "$common/written-by-check"
+}
+
 @test "a git directory under /dev/shm is refused" {
     [ "$(uname -s)" = Linux ] || skip "only Linux always allows /dev/shm"
     [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
