@@ -374,18 +374,108 @@ impl Drop for CommandSandbox {
     }
 }
 
-/// Gives the owner full access to `dir` and each directory below it, without
-/// following symlinks.
+/// Gives the owner full access to `dir`, hk's temp directory for one command,
+/// and each directory below it.
+///
+/// A process the command left running can still change what is below `dir`,
+/// so nothing below it is reached by path: each directory is opened relative
+/// to its parent's descriptor with `O_NOFOLLOW | O_DIRECTORY` and changed
+/// through its own descriptor, so a directory swapped for a symlink is
+/// skipped, never followed. `dir` itself is reached by path; the command
+/// cannot replace it, since it cannot write to its parent.
 #[cfg(unix)]
 fn make_removable(dir: &Path) {
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                make_removable(&entry.path());
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return;
+    };
+    if let Some(fd) = open_dir_at(libc::AT_FDCWD, &path) {
+        make_children_removable(&fd, 0);
+    }
+}
+
+/// Opens the directory `name` relative to `parent` without following a
+/// symlink, or `None` if it is not a directory or cannot be opened.
+#[cfg(unix)]
+fn open_dir_at(parent: std::os::fd::RawFd, name: &std::ffi::CStr) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `name` is a valid C string and `parent` a directory descriptor
+    // or AT_FDCWD; a descriptor `openat` returns is owned by no one else.
+    let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
+    (fd >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// The entry names in the directory open as `dir`, other than `.` and `..`.
+#[cfg(unix)]
+fn dir_entries(dir: &std::os::fd::OwnedFd) -> Vec<std::ffi::CString> {
+    use std::os::fd::AsRawFd;
+    let mut names = Vec::new();
+    // SAFETY: `fdopendir` takes ownership of the duplicate, which `closedir`
+    // closes; each entry's name is a C string valid until the next `readdir`.
+    unsafe {
+        let dup = libc::dup(dir.as_raw_fd());
+        if dup < 0 {
+            return names;
+        }
+        let stream = libc::fdopendir(dup);
+        if stream.is_null() {
+            libc::close(dup);
+            return names;
+        }
+        loop {
+            let entry = libc::readdir(stream);
+            if entry.is_null() {
+                break;
+            }
+            let name = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr());
+            if name != c"." && name != c".." {
+                names.push(name.to_owned());
             }
         }
+        libc::closedir(stream);
+    }
+    names
+}
+
+/// Gives the owner full access to each directory below the one open as
+/// `dir`, through descriptors only.
+#[cfg(unix)]
+fn make_children_removable(dir: &std::os::fd::OwnedFd, depth: usize) {
+    use std::os::fd::AsRawFd;
+    // Deeper than any tool's scratch files; the removal that follows reports
+    // what is left.
+    if depth >= 256 {
+        return;
+    }
+    for name in dir_entries(dir) {
+        let child = match open_dir_at(dir.as_raw_fd(), &name) {
+            Some(child) => child,
+            // A directory without read permission cannot be opened. Change
+            // its mode by name without following a symlink, then open it.
+            None if std::io::Error::last_os_error().raw_os_error() == Some(libc::EACCES) => {
+                // SAFETY: `name` is a valid C string and `dir` an open directory.
+                unsafe {
+                    libc::fchmodat(
+                        dir.as_raw_fd(),
+                        name.as_ptr(),
+                        0o700,
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                };
+                match open_dir_at(dir.as_raw_fd(), &name) {
+                    Some(child) => child,
+                    None => continue,
+                }
+            }
+            // Not a directory, or a symlink.
+            None => continue,
+        };
+        // SAFETY: `child` is an open directory descriptor.
+        unsafe { libc::fchmod(child.as_raw_fd(), 0o700) };
+        make_children_removable(&child, depth + 1);
     }
 }
 
@@ -479,6 +569,29 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         drop(sandbox);
         assert!(!tmp.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_does_not_follow_a_symlink_out_of_the_temp_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sandbox = CommandSandbox::new(dir.path(), &[dir.path()], &[], false).unwrap();
+        let tmp = sandbox.tmp();
+        // A directory without permissions forces the fallback that changes
+        // modes; the symlinks beside and below it lead outside.
+        let locked = tmp.join("locked");
+        std::fs::create_dir_all(locked.join("inner")).unwrap();
+        std::os::unix::fs::symlink(&outside, tmp.join("link")).unwrap();
+        std::os::unix::fs::symlink(&outside, locked.join("link")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        drop(sandbox);
+        assert!(!tmp.exists());
+        let mode = std::fs::metadata(&outside).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
     }
 
     #[test]
