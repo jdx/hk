@@ -36,6 +36,9 @@ pub(crate) const MIN_ABI: u32 = 3;
 /// It can only lower it, so it cannot weaken the sandbox below `MIN_ABI`:
 /// below that, hk refuses to run.
 const ABI_CAP_ENV: &str = "__HK_SANDBOX_LANDLOCK_ABI_CAP";
+/// Shared memory, writable by every sandboxed command (POSIX semaphores and
+/// `multiprocessing` need it).
+const SHM: &str = "/dev/shm";
 
 const FS_WRITE_FILE: u64 = 1 << 1;
 const FS_REMOVE_DIR: u64 = 1 << 4;
@@ -139,9 +142,23 @@ pub(crate) fn support() -> Result<String, String> {
 /// `landlock_restrict_self` or `PR_SET_SECCOMP`. Without this, hk would find
 /// out at the first read command, after stashing and running earlier steps.
 fn probe() -> Result<(), String> {
+    // The refused write has to land outside every path the sandbox always
+    // allows, so not under /dev/shm even when TMPDIR is there.
+    let base = [
+        std::env::temp_dir(),
+        crate::env::HK_CACHE_DIR.clone(),
+        crate::env::HOME_DIR.clone(),
+    ]
+    .into_iter()
+    .find(|dir| {
+        let _ = std::fs::create_dir_all(dir);
+        dir.canonicalize()
+            .is_ok_and(|dir| dir.is_dir() && !dir.starts_with(SHM))
+    })
+    .ok_or("found no directory outside /dev/shm for the sandbox probe")?;
     let dir = tempfile::Builder::new()
         .prefix("hk-sandbox-probe-")
-        .tempdir()
+        .tempdir_in(base)
         .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
     let writable = dir.path().join("writable");
     std::fs::create_dir(&writable)
@@ -374,7 +391,7 @@ pub(crate) fn enforce(writable: &[OsString], network: bool) -> Result<(), String
         )?;
     }
     // POSIX shared memory and semaphores (Python's multiprocessing) live here.
-    allow_path(&ruleset, Path::new("/dev/shm"), handled, handled, true)?;
+    allow_path(&ruleset, Path::new(SHM), handled, handled, true)?;
 
     // SAFETY: PR_SET_NO_NEW_PRIVS takes integer arguments only.
     if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } < 0 {

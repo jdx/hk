@@ -324,6 +324,18 @@ PKL
     assert_file_not_exists ran.txt
 }
 
+@test "the preflight probe works with TMPDIR in /dev/shm" {
+    [ "$(uname -s)" = Linux ] || skip "the probe is Linux-only"
+    [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
+    # The sandbox always allows /dev/shm, so the probe's refused write must
+    # land elsewhere.
+    write_config '["reader"] { check = new CommandSpec { command = "echo ran-ok"; effect = "read" } }'
+
+    TMPDIR=/dev/shm run hk check --all --sandbox
+    assert_success
+    assert_output --partial "ran-ok"
+}
+
 @test "a system that refuses to install the sandbox fails closed before any step" {
     [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
     command -v python3 >/dev/null || skip "python3 is not installed"
