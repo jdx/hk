@@ -582,10 +582,14 @@ mod tests {
         binary(&shims, "fmt");
         assert!(resolve_tool("fmt", Some(&shims.to_string_lossy()), None, dir).is_err());
         // A working directory whose name is not UTF-8 is searched as it is.
-        let odd =
-            dir.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"odd\xff"));
-        let tool = binary(&odd.join("bin"), "fmt");
-        assert_eq!(find_on_path("fmt", Some("bin"), None, &odd).unwrap(), tool);
+        // Linux only: macOS file systems refuse such names.
+        #[cfg(target_os = "linux")]
+        {
+            let odd =
+                dir.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"odd\xff"));
+            let tool = binary(&odd.join("bin"), "fmt");
+            assert_eq!(find_on_path("fmt", Some("bin"), None, &odd).unwrap(), tool);
+        }
         // A real binary resolves to itself.
         let real = binary(&dir.join("real"), "fmt");
         assert_eq!(
