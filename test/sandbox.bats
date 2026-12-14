@@ -336,6 +336,32 @@ PKL
     assert_output --partial "ran-ok"
 }
 
+@test "the preflight probe creates no missing TMPDIR" {
+    [ "$(uname -s)" = Linux ] || skip "the probe is Linux-only"
+    write_config '["writer"] { check = new CommandSpec { command = "true"; effect = "write" } }'
+
+    TMPDIR="$PWD/missing-tmp" run hk check --all --sandbox
+    assert_success
+    # Not assert_file_not_exists, which only looks for regular files.
+    assert [ ! -e missing-tmp ]
+}
+
+@test "the preflight probe skips a directory it cannot write to" {
+    [ "$(uname -s)" = Linux ] || skip "the probe is Linux-only"
+    [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
+    write_config '["reader"] { check = new CommandSpec { command = "echo ran-ok"; effect = "read" } }'
+    mkdir -p "$BATS_TEST_TMPDIR/ro-cache"
+    chmod 555 "$BATS_TEST_TMPDIR/ro-cache"
+    [ -w "$BATS_TEST_TMPDIR/ro-cache" ] && skip "running as a user who can write anywhere"
+
+    # TMPDIR is under /dev/shm and the cache is read-only, so the probe
+    # falls back to the home directory.
+    TMPDIR=/dev/shm HK_CACHE_DIR="$BATS_TEST_TMPDIR/ro-cache" run hk check --all --sandbox
+    chmod 755 "$BATS_TEST_TMPDIR/ro-cache"
+    assert_success
+    assert_output --partial "ran-ok"
+}
+
 @test "a system that refuses to install the sandbox fails closed before any step" {
     [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
     command -v python3 >/dev/null || skip "python3 is not installed"

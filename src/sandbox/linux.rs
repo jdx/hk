@@ -143,23 +143,32 @@ pub(crate) fn support() -> Result<String, String> {
 /// out at the first read command, after stashing and running earlier steps.
 fn probe() -> Result<(), String> {
     // The refused write has to land outside every path the sandbox always
-    // allows, so not under /dev/shm even when TMPDIR is there.
-    let base = [
+    // allows, so not under /dev/shm even when TMPDIR is there. Only hk's own
+    // cache directory is created if missing; the first candidate that takes
+    // a directory is used.
+    let _ = std::fs::create_dir_all(&*crate::env::HK_CACHE_DIR);
+    let mut last_err = None;
+    let dir = [
         std::env::temp_dir(),
         crate::env::HK_CACHE_DIR.clone(),
         crate::env::HOME_DIR.clone(),
     ]
     .into_iter()
-    .find(|dir| {
-        let _ = std::fs::create_dir_all(dir);
+    .filter(|dir| {
         dir.canonicalize()
             .is_ok_and(|dir| dir.is_dir() && !dir.starts_with(SHM))
     })
-    .ok_or("found no directory outside /dev/shm for the sandbox probe")?;
-    let dir = tempfile::Builder::new()
-        .prefix("hk-sandbox-probe-")
-        .tempdir_in(base)
-        .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
+    .find_map(|base| {
+        tempfile::Builder::new()
+            .prefix("hk-sandbox-probe-")
+            .tempdir_in(&base)
+            .map_err(|err| last_err = Some(format!("{}: {err}", base.display())))
+            .ok()
+    })
+    .ok_or_else(|| match last_err {
+        Some(err) => format!("cannot create a temp directory for the sandbox probe: {err}"),
+        None => "found no directory outside /dev/shm for the sandbox probe".to_string(),
+    })?;
     let writable = dir.path().join("writable");
     std::fs::create_dir(&writable)
         .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
