@@ -179,7 +179,10 @@ struct Own {
 }
 
 /// What `kill_tree` may signal: whole process groups (every live member of each is a
-/// descendant of the check) and individual descendant pids outside those groups.
+/// descendant of the check) and every descendant pid on its own. The group signal catches
+/// members forked after the snapshot; the pid signal catches a descendant that moved to a
+/// new group or session (setsid) between the snapshot and the signal, which the group
+/// signal would miss and the re-scan would then skip as already seen.
 #[cfg(unix)]
 #[derive(Debug, Default, PartialEq)]
 struct KillPlan {
@@ -264,7 +267,7 @@ fn plan_kill(
     }
     plan.pids = procs
         .iter()
-        .filter(|p| descendants.contains(&p.pid) && !plan.groups.contains(&p.pgid))
+        .filter(|p| descendants.contains(&p.pid) && p.pid != own.pgid)
         .map(|p| p.pid)
         .collect();
     if root_owned {
@@ -726,7 +729,17 @@ mod tests {
                 procs("1 0 1\n50 1 90\n90 50 90\n100 50 90\n200 100 200\n201 200 200\n300 201 300");
             let plan = plan_kill(&p, 200, &set(&[]), &OWN);
             assert_eq!(plan.groups, set(&[200, 300]));
-            assert_eq!(plan.pids, set(&[200]));
+            assert_eq!(plan.pids, set(&[200, 201, 300]));
+        }
+
+        #[test]
+        fn every_descendant_is_signalled_on_its_own_even_inside_a_signalled_group() {
+            // 300 is still in the step's group 201 in the snapshot, but may call setsid
+            // before the group is signalled; signalling its pid too still stops it.
+            let p = procs("200 100 200\n201 200 201\n300 201 201");
+            let plan = plan_kill(&p, 200, &set(&[]), &OWN);
+            assert_eq!(plan.groups, set(&[200, 201]));
+            assert!(plan.pids.contains(&300));
         }
 
         #[test]
@@ -775,7 +788,7 @@ mod tests {
             let p = procs("1 0 1\n50 1 90\n100 50 90\n301 1 200\n302 301 302");
             let plan = plan_kill(&p, 200, &set(&[]), &OWN);
             assert_eq!(plan.groups, set(&[200, 302]));
-            assert_eq!(plan.pids, set(&[200]));
+            assert_eq!(plan.pids, set(&[200, 301, 302]));
         }
 
         #[test]
@@ -791,7 +804,7 @@ mod tests {
             let p = procs("50 1 90\n100 50 90\n150 50 90\n301 1 200");
             let plan = plan_kill(&p, 200, &set(&[]), &OWN);
             assert_eq!(plan.groups, set(&[200]));
-            assert_eq!(plan.pids, set(&[200]));
+            assert_eq!(plan.pids, set(&[200, 301]));
             assert!(!plan.descendants.contains(&150));
         }
 
