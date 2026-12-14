@@ -105,7 +105,8 @@ fn first_line(message: &str) -> &str {
 }
 
 /// `path` relative to the repository root with `/` separators, or `None` for
-/// an absolute path outside it.
+/// a path outside it: absolute, or relative with more `..` than directories
+/// before them (`../shared/a.py`).
 fn repo_path(path: &str) -> Option<String> {
     let as_path = Path::new(path);
     let mut path = if as_path.is_absolute() {
@@ -119,6 +120,14 @@ fn repo_path(path: &str) -> Option<String> {
     let mut rest = path.as_str();
     while let Some(stripped) = rest.strip_prefix("./") {
         rest = stripped;
+    }
+    let mut depth = 0usize;
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => depth = depth.checked_sub(1)?,
+            _ => depth += 1,
+        }
     }
     Some(rest.to_string())
 }
@@ -829,6 +838,15 @@ mod tests {
         };
         diagnostic.path = Some(outside.into());
         assert!(Key::of(&diagnostic).is_none());
+        for escapes in ["../shared/a.py", "./../a.py", "src/../../a.py", ".."] {
+            diagnostic.path = Some(escapes.into());
+            assert!(Key::of(&diagnostic).is_none(), "{escapes}");
+        }
+        diagnostic.path = Some("src/../a.py".into());
+        assert_eq!(
+            Key::of(&diagnostic).unwrap().path.as_deref(),
+            Some("src/../a.py")
+        );
     }
 
     // These use files in the crate (`src/...`) because entries for files that
