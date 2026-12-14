@@ -195,11 +195,11 @@ fn tool_identity(
 ) -> Result<String> {
     let real = resolve_tool(name, path, pathext, dir)?;
     let meta = std::fs::metadata(&real)?;
-    let modified = meta
-        .modified()?
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
+    // Signed, so times before 1970 stay distinct instead of all reading 0.
+    let modified = match meta.modified()?.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => after.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    };
     #[cfg(unix)]
     let inode = std::os::unix::fs::MetadataExt::ino(&meta);
     #[cfg(not(unix))]
@@ -242,6 +242,13 @@ fn resolve_tool(
             real.display()
         );
     }
+    if let Some(proxy) = multi_call_proxy(&real)? {
+        eyre::bail!(
+            "{name} resolves to {}, a copy of or link to {}, which picks the version it runs",
+            real.display(),
+            proxy.display()
+        );
+    }
     if is_script(&real)? {
         eyre::bail!(
             "{name} resolves to the script {}, which does not change with what it runs",
@@ -249,6 +256,31 @@ fn resolve_tool(
         );
     }
     Ok(real)
+}
+
+/// The launcher `real` is a hard link to or copy of, if any: a multi-call
+/// binary such as rustup, whose proxies (`rustfmt`, `cargo`, …) keep the
+/// tool's name while their file describes the launcher. On Unix any file with
+/// more than one name is treated as one; everywhere, so is a file the same
+/// size as a `rustup` beside it, which covers rustup's copied proxies.
+fn multi_call_proxy(real: &Path) -> Result<Option<PathBuf>> {
+    let meta = std::fs::metadata(real)?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) > 1 {
+        return Ok(Some(real.to_path_buf()));
+    }
+    let Some(dir) = real.parent() else {
+        return Ok(None);
+    };
+    for launcher in ["rustup", "rustup.exe", "rustup-init", "rustup-init.exe"] {
+        let candidate = dir.join(launcher);
+        if candidate != real
+            && std::fs::metadata(&candidate).is_ok_and(|m| m.is_file() && m.len() == meta.len())
+        {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether `path`'s file name is the program `name` (ignoring a Windows
@@ -530,6 +562,16 @@ mod tests {
         binary(&bin, "rustup");
         std::os::unix::fs::symlink(bin.join("rustup"), bin.join("rustfmt")).unwrap();
         assert!(resolve_tool("rustfmt", Some(&bin.to_string_lossy()), None, dir).is_err());
+        // A hard-linked proxy keeps the tool's name, as rustup's can.
+        let hard = dir.join("hard");
+        binary(&hard, "rustup");
+        std::fs::hard_link(hard.join("rustup"), hard.join("rustfmt")).unwrap();
+        assert!(resolve_tool("rustfmt", Some(&hard.to_string_lossy()), None, dir).is_err());
+        // So does a copy beside rustup.
+        let copied = dir.join("copied");
+        binary(&copied, "rustup");
+        std::fs::copy(copied.join("rustup"), copied.join("rustfmt")).unwrap();
+        assert!(resolve_tool("rustfmt", Some(&copied.to_string_lossy()), None, dir).is_err());
         // Another version manager's shim.
         let shims = dir.join("shims");
         binary(&shims, "fmt");

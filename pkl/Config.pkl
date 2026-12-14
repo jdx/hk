@@ -554,9 +554,9 @@ open class Step {
   ///
   /// hk does not cache the check when a tool is missing, is a script, or is a launcher that
   /// picks a version at run time (a shim of mise or another version manager, or a binary under
-  /// another name, such as rustup's `rustfmt` proxy), or when the step has a `prefix`. With
-  /// mise, `mise activate` or hooks installed with `hk install --mise` put the tools
-  /// themselves on `PATH`.
+  /// another name or hard-linked to one, such as rustup's `rustfmt` proxy), or when the step
+  /// has a `prefix`. With mise, `mise activate` or hooks installed with `hk install --mise` put
+  /// the tools themselves on `PATH`.
   ///
   /// hk resolves each tool on the `PATH` it gives the command. Leave `cache_tools` (and
   /// `cache`) off for a command that picks its own tool, such as `PATH=/opt/bin:$PATH shfmt`

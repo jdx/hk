@@ -379,17 +379,26 @@ impl Step {
         for (key, value) in &self.env {
             rendered_env.push((key.clone(), tera::render(value, &tctx)?));
         }
+        // Environment names are case-insensitive only on Windows: on Unix a
+        // step's `Path` does not replace the `PATH` the command searches.
+        let same_name = |key: &str, name: &str| {
+            if cfg!(windows) {
+                key.eq_ignore_ascii_case(name)
+            } else {
+                key == name
+            }
+        };
         let child_env = |name: &str| {
             rendered_env
                 .iter()
                 .rev()
-                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .find(|(key, _)| same_name(key, name))
                 .map(|(_, value)| value.as_str())
                 .or_else(|| {
                     mise_env.as_ref().and_then(|env| {
                         env.iter()
                             .rev()
-                            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                            .find(|(key, _)| same_name(key, name))
                             .map(|(_, value)| value.as_str())
                     })
                 })

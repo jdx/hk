@@ -432,8 +432,8 @@ hk does not cache the check at all when it can't tell which version a tool is:
 - the tool is not on `PATH`;
 - on Windows, the working directory holds a match that `PATH` alone would not pick, since `cmd.exe` would run it but a directly started command would not;
 - it is a script (`#!`, `.cmd`, `.bat`, `.ps1`), such as a Python entry point or a tool stub;
-- it is a shim of [mise](https://mise.jdx.dev), the quartermaster, or of another version manager (asdf, rbenv, pyenv, …), or resolves to a binary under another name, such as rustup's `rustfmt` proxy;
-- the step has a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`.
+- it is a shim of [mise](https://mise.jdx.dev), the quartermaster, or of another version manager (asdf, rbenv, pyenv, …), or resolves to a binary under another name, or a hard link to or copy of a multi-call launcher, such as rustup's `rustfmt` proxy;
+- the step sets both `cache_tools` and a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`. A `prefix` alone does not stop caching: a step with `cache = true` and no `cache_tools` is keyed on its files as before.
 
 hk could ask the quartermaster which executable a shim runs, but `mise which` takes about as long as the shim launch that a skipped check saves. With mise, [`mise activate`](https://mise.jdx.dev/cli/activate.html) or hooks rigged with [`hk install --mise`](/mise_integration) put the tools themselves on `PATH`, and their checks are cached.
 
