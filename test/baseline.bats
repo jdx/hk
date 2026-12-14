@@ -7,6 +7,7 @@ setup() {
     # when it finds one, or exits 2 without findings when CRASH is set.
     cat <<'EOF' > lint.sh
 #!/bin/sh
+if [ -n "$SLOW" ]; then sleep "$SLOW"; fi
 if [ -n "$CRASH" ]; then
     echo "lint: config error" >&2
     exit 2
@@ -521,4 +522,16 @@ EOF
     assert_success
     run jq -r '[.findings[] | select(.path == null)] | length' hk-baseline.json
     assert_output "0"
+}
+
+@test "baseline: concurrent updates of different files keep each other's entries" {
+    # The slow update reads the baseline first; without a lock it would
+    # write back its own snapshot over the fast one's entry.
+    SLOW=3 hk check a.txt --update-baseline &
+    slow=$!
+    sleep 1
+    hk check b.txt --update-baseline
+    wait "$slow"
+    run jq -r '[.findings[].path] | unique | join(" ")' hk-baseline.json
+    assert_output "a.txt b.txt"
 }

@@ -1467,7 +1467,24 @@ impl Hook {
         };
         // Loaded after `Git::new` moves to the work tree root, so a relative
         // baseline path names the same file from any directory.
-        let baseline = match load_baseline(&opts, run_type) {
+        // An update or prune holds a lock in the git directory from reading
+        // the baseline to writing it.
+        let baseline_lock = if matches!(
+            opts.baseline_mode,
+            crate::baseline::Mode::Update | crate::baseline::Mode::Prune
+        ) && run_type == RunType::Check
+        {
+            let repo = repo.lock().await;
+            repo.stash_lock_path().map(|path| {
+                Some((
+                    path.with_file_name("hk-baseline.lock"),
+                    repo.stash_lock_shared_mode(),
+                ))
+            })
+        } else {
+            Ok(None)
+        };
+        let baseline = match baseline_lock.and_then(|lock| load_baseline(&opts, run_type, lock)) {
             Ok(baseline) => baseline,
             Err(err) => {
                 crate::structured_output::emit_error_run(
@@ -2273,6 +2290,9 @@ impl Hook {
                 Err(_) => error!("{err}"),
             }
         }
+        // Finishing the baseline can evaluate `allow_failure`, which may run
+        // a command past the deadline.
+        settle_timeout(&mut result);
         let mut error_logged = false;
         if let Err(err) = &result {
             // ScriptFailed errors are displayed via output_by_step above, skip logging here
@@ -2783,6 +2803,7 @@ fn plural(n: usize) -> &'static str {
 fn load_baseline(
     opts: &HookOptions,
     run_type: RunType,
+    lock: Option<(PathBuf, Option<u32>)>,
 ) -> Result<Option<Arc<crate::baseline::Run>>> {
     use crate::baseline::{Baseline, Mode, Run};
     let mode = opts.baseline_mode;
@@ -2802,6 +2823,10 @@ fn load_baseline(
     if path.as_os_str().is_empty() {
         return Ok(None);
     }
+    let lock = match lock {
+        Some((lock_path, shared_mode)) => Some(lock_baseline(&lock_path, shared_mode)?),
+        None => None,
+    };
     let baseline = match Baseline::load(&path)? {
         Some(baseline) => baseline,
         None if mode == Mode::Update => Baseline::default(),
@@ -2823,7 +2848,31 @@ fn load_baseline(
         && opts.from_ref.is_none()
         && opts.ref_ranges.is_empty()
         && !opts.unstaged;
-    Ok(Some(Arc::new(Run::new(path, mode, baseline, all_files))))
+    Ok(Some(Arc::new(
+        Run::new(path, mode, baseline, all_files).holding(lock),
+    )))
+}
+
+/// Lock `path` for a baseline update or prune, waiting for another one to
+/// finish.
+fn lock_baseline(path: &Path, shared_mode: Option<u32>) -> Result<std::fs::File> {
+    let file = crate::stash_lock::open_lock_file(path, shared_mode)
+        .wrap_err_with(|| format!("failed to open baseline lock {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            info!(
+                "waiting for another baseline update or prune to finish (it holds {})",
+                path.display()
+            );
+            file.lock()
+                .wrap_err_with(|| format!("failed to lock {}", path.display()))?;
+        }
+        Err(std::fs::TryLockError::Error(err)) => {
+            return Err(err).wrap_err_with(|| format!("failed to lock {}", path.display()));
+        }
+    }
+    Ok(file)
 }
 
 fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String, SkipReason> {

@@ -326,6 +326,9 @@ pub struct Run {
     /// Whether the run selected every file (`--all`).
     all_files: bool,
     steps: Mutex<IndexMap<String, StepState>>,
+    /// Held from reading the file to writing it in an update or prune, so
+    /// two of them do not overwrite each other's changes.
+    _lock: Option<std::fs::File>,
 }
 
 impl Run {
@@ -336,7 +339,14 @@ impl Run {
             baseline,
             all_files,
             steps: Mutex::new(IndexMap::new()),
+            _lock: None,
         }
+    }
+
+    /// Keep `lock` until the run ends.
+    pub fn holding(mut self, lock: Option<std::fs::File>) -> Self {
+        self._lock = lock;
+        self
     }
 
     /// The baseline as the run read it.
@@ -580,15 +590,16 @@ fn write_target(path: &Path) -> std::io::Result<PathBuf> {
     }
     // The chain ends at a file that does not exist yet: follow it by hand.
     let mut target = path.to_path_buf();
-    for _ in 0..MAX_LINKS {
+    for followed in 0..=MAX_LINKS {
         match target.symlink_metadata() {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if meta.file_type().is_symlink() && followed < MAX_LINKS => {
                 let link = std::fs::read_link(&target)?;
                 target = match target.parent() {
                     Some(parent) if link.is_relative() => parent.join(link),
                     _ => link,
                 };
             }
+            Ok(meta) if meta.file_type().is_symlink() => break,
             _ => return Ok(target),
         }
     }
@@ -1037,6 +1048,21 @@ mod tests {
         baseline.write(&start).unwrap();
         assert!(middle.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&end).unwrap(), baseline.render());
+
+        // Forty links to a missing file, as many as the system follows, work.
+        for i in 0..40 {
+            let next = if i == 39 {
+                "far.json".to_string()
+            } else {
+                format!("l{}.json", i + 1)
+            };
+            std::os::unix::fs::symlink(next, dir.path().join(format!("l{i}.json"))).unwrap();
+        }
+        baseline.write(&dir.path().join("l0.json")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("far.json")).unwrap(),
+            baseline.render()
+        );
 
         // A loop is an error, not a hang.
         let looped = dir.path().join("loop.json");
