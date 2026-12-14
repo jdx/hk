@@ -2,8 +2,10 @@ use crate::{
     Result,
     diagnostics::{self, Diagnostic},
     hook::HookContext,
-    step::{CommandEffect, OutputSummary},
+    settings::Settings,
+    step::{CommandEffect, OutputSummary, Step},
 };
+use indexmap::IndexMap;
 use serde::Serialize;
 use std::path::Path;
 mod ci;
@@ -116,6 +118,18 @@ struct StepResult {
     output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skip_reason: Option<String>,
+    /// Under the hidden `--check-diff-only` flag, which `hk lsp` uses, each
+    /// patch `check_diff` printed with the directory it ran in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    patches: Vec<CheckDiffPatch>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CheckDiffPatch {
+    /// Relative to the repository root; absent for the root itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
+    patch: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,7 +209,14 @@ pub fn emit_run_planned(format: OutputFormat, steps: &[String]) -> Result<()> {
     )
 }
 
-pub fn emit_step_completed(format: OutputFormat, name: &str, status: &str) -> Result<()> {
+/// Write a `step_completed` event. `diagnostics` are the step's findings, so a
+/// client can show them before the run ends; see [`finished_step_diagnostics`].
+pub fn emit_step_completed(
+    format: OutputFormat,
+    name: &str,
+    status: &str,
+    diagnostics: &[Diagnostic],
+) -> Result<()> {
     if format != OutputFormat::Jsonl {
         return Ok(());
     }
@@ -206,9 +227,100 @@ pub fn emit_step_completed(format: OutputFormat, name: &str, status: &str) -> Re
             "status": status,
             "duration_ms": 0,
             "effects": [],
-            "diagnostics": [],
+            "diagnostics": diagnostics,
         }),
     )
+}
+
+/// The diagnostics parsed from a finished step's output, as the final result
+/// reports them, for its `step_completed` event. Empty unless the output
+/// format is JSONL, the only one that streams step events.
+pub fn finished_step_diagnostics(ctx: &HookContext, step: &Step) -> Vec<Diagnostic> {
+    if Settings::cli_output_format() != OutputFormat::Jsonl {
+        return vec![];
+    }
+    let (_, output) = step_output(ctx, &step.name, step);
+    let parsed = parse_step_diagnostics(ctx, &step.name, step, output.as_deref());
+    partition_baselined(ctx, &step.name, step, parsed.diagnostics).0
+}
+
+/// A step's findings split into new ones and those the baseline holds.
+fn partition_baselined(
+    ctx: &HookContext,
+    name: &str,
+    step: &Step,
+    diagnostics: Vec<Diagnostic>,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    match &ctx.baseline {
+        Some(baseline) if step.baseline_applies() => baseline.partition(name, diagnostics),
+        _ => (diagnostics, Vec::new()),
+    }
+}
+
+/// A step's retained output and what it holds: its summary output, with the
+/// raw `check` output kept for diagnostics put in front when the summary
+/// lacks it.
+fn step_output(
+    ctx: &HookContext,
+    name: &str,
+    step: &Step,
+) -> (Option<OutputSummary>, Option<String>) {
+    let (mut output_kind, mut output) = ctx
+        .output_by_step
+        .lock()
+        .unwrap()
+        .get(name)
+        .map(|(kind, output)| (Some(kind.clone()), Some(output.clone())))
+        .unwrap_or((None, None));
+    if let Some(diagnostic_output) = ctx.diagnostic_output_by_step.lock().unwrap().get(name) {
+        output_kind.get_or_insert_with(|| step.output_summary.clone());
+        match &mut output {
+            Some(output) if !output.contains(diagnostic_output) => {
+                output.insert_str(0, diagnostic_output)
+            }
+            Some(_) => {}
+            None => output = Some(diagnostic_output.clone()),
+        }
+    }
+    (output_kind, output)
+}
+
+/// Parse a step's diagnostics with its `diagnostic_format`, from each command's
+/// output when they were kept apart, otherwise from `output`.
+fn parse_step_diagnostics(
+    ctx: &HookContext,
+    name: &str,
+    step: &Step,
+    output: Option<&str>,
+) -> diagnostics::ParseResult {
+    let tool = step.diagnostic_tool.as_deref().unwrap_or(name);
+    let diagnostic_segments = ctx.diagnostic_segments_by_step.lock().unwrap();
+    match (step.diagnostic_format, diagnostic_segments.get(name)) {
+        // Each command's output is parsed on its own so its paths can be
+        // rebased from the directory it ran in to the repository root.
+        (Some(format), Some(segments)) if !segments.is_empty() => diagnostics::parse_segments(
+            format,
+            name,
+            tool,
+            segments
+                .iter()
+                .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
+            step.diagnostic_severity.clone(),
+        ),
+        (Some(format), _) => output
+            .filter(|output| !output.is_empty())
+            .map(|output| {
+                diagnostics::parse_with_default(
+                    format,
+                    name,
+                    tool,
+                    output,
+                    step.diagnostic_severity.clone(),
+                )
+            })
+            .unwrap_or_default(),
+        _ => Default::default(),
+    }
 }
 
 /// File-based report formats to write alongside the primary structured
@@ -402,11 +514,19 @@ pub fn emit_run(
     let cancelled = ctx.cancelled_steps.lock().unwrap();
     let run_was_cancelled = run_cancelled || !cancelled.is_empty();
     let skipped = ctx.get_skipped_steps();
-    let outputs = ctx.output_by_step.lock().unwrap();
-    let diagnostic_outputs = ctx.diagnostic_output_by_step.lock().unwrap();
-    let diagnostic_segments = ctx.diagnostic_segments_by_step.lock().unwrap();
     let executed_effects = ctx.command_effects_by_step.lock().unwrap();
     let missing_report_steps = ctx.missing_report_steps.lock().unwrap();
+    let mut patches: IndexMap<String, Vec<CheckDiffPatch>> =
+        std::mem::take(&mut *ctx.check_diff_patches_by_step.lock().unwrap())
+            .into_iter()
+            .map(|(step, patches)| {
+                let patches = patches
+                    .into_iter()
+                    .map(|(dir, patch)| CheckDiffPatch { dir, patch })
+                    .collect();
+                (step, patches)
+            })
+            .collect();
     let timings = ctx.timing.step_wall_times();
     let mut steps = Vec::new();
     let mut missing_reports = Vec::new();
@@ -427,22 +547,8 @@ pub fn emit_run(
             } else {
                 "cancelled"
             };
-            let (mut output_kind, mut output) = outputs
-                .get(name)
-                .map(|(kind, output)| (Some(kind.clone()), Some(output.clone())))
-                .unwrap_or((None, None));
             let step = &group.steps[name];
-            let diagnostic_output = diagnostic_outputs.get(name);
-            if let Some(diagnostic_output) = diagnostic_output {
-                output_kind.get_or_insert_with(|| step.output_summary.clone());
-                match &mut output {
-                    Some(output) if !output.contains(diagnostic_output) => {
-                        output.insert_str(0, diagnostic_output)
-                    }
-                    Some(_) => {}
-                    None => output = Some(diagnostic_output.clone()),
-                }
-            }
+            let (output_kind, output) = step_output(ctx, name, step);
             if missing_report_steps.contains(name)
                 && let Some(report) = step
                     .diagnostic_format
@@ -453,42 +559,9 @@ pub fn emit_run(
                     report,
                 });
             }
-            let tool = step.diagnostic_tool.as_deref().unwrap_or(name);
-            let parsed = match (step.diagnostic_format, diagnostic_segments.get(name)) {
-                // Each command's output is parsed on its own so its paths can be
-                // rebased from the directory it ran in to the repository root.
-                (Some(format), Some(segments)) if !segments.is_empty() => {
-                    diagnostics::parse_segments(
-                        format,
-                        name,
-                        tool,
-                        segments
-                            .iter()
-                            .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
-                        step.diagnostic_severity.clone(),
-                    )
-                }
-                (Some(format), _) => output
-                    .as_deref()
-                    .filter(|output| !output.is_empty())
-                    .map(|output| {
-                        diagnostics::parse_with_default(
-                            format,
-                            name,
-                            tool,
-                            output,
-                            step.diagnostic_severity.clone(),
-                        )
-                    })
-                    .unwrap_or_default(),
-                _ => Default::default(),
-            };
-            let (diagnostics, baselined_diagnostics) = match &ctx.baseline {
-                Some(baseline) if step.baseline_applies() => {
-                    baseline.partition(name, parsed.diagnostics)
-                }
-                _ => (parsed.diagnostics, Vec::new()),
-            };
+            let parsed = parse_step_diagnostics(ctx, name, step, output.as_deref());
+            let (diagnostics, baselined_diagnostics) =
+                partition_baselined(ctx, name, step, parsed.diagnostics);
             steps.push(StepResult {
                 name: name.clone(),
                 status,
@@ -509,12 +582,10 @@ pub fn emit_run(
                 output_kind,
                 output: output.map(cap_output),
                 skip_reason,
+                patches: patches.swap_remove(name).unwrap_or_default(),
             });
         }
     }
-    drop(outputs);
-    drop(diagnostic_outputs);
-    drop(diagnostic_segments);
     drop(missing_report_steps);
     drop(cancelled);
     drop(finished);
@@ -574,6 +645,7 @@ pub fn emit_noop_run(
                 output_kind: None,
                 output: None,
                 skip_reason: Some(skip_reason),
+                patches: vec![],
             })
             .collect(),
     };
@@ -873,6 +945,7 @@ mod tests {
             output_kind: None,
             output: None,
             skip_reason: None,
+            patches: vec![],
         }
     }
 

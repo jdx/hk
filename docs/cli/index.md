@@ -9,15 +9,16 @@ description: "Commands, options, and examples for the hk CLI."
 
 Run the same configured steps locally, in Git hooks, and in CI.
 
-| Task                     | Command                                                   |
-| ------------------------ | --------------------------------------------------------- |
-| Set up a project         | [hk init](/cli/init) and [hk install](/cli/install)       |
-| Check or fix code        | [hk check](/cli/check) and [hk fix](/cli/fix)             |
-| Run a named hook         | [hk run](/cli/run)                                        |
-| Inspect configuration    | [hk config](/cli/config) and [hk validate](/cli/validate) |
-| Test a step definition   | [hk test](/cli/test)                                      |
-| Integrate a coding agent | [hk agent](/cli/agent) and [hk mcp](/cli/mcp)             |
-| Use included file checks | [hk util](/cli/util)                                      |
+| Task                       | Command                                                   |
+| -------------------------- | --------------------------------------------------------- |
+| Set up a project           | [hk init](/cli/init) and [hk install](/cli/install)       |
+| Check or fix code          | [hk check](/cli/check) and [hk fix](/cli/fix)             |
+| Run a named hook           | [hk run](/cli/run)                                        |
+| Inspect configuration      | [hk config](/cli/config) and [hk validate](/cli/validate) |
+| Test a step definition     | [hk test](/cli/test)                                      |
+| Integrate a coding agent   | [hk agent](/cli/agent) and [hk mcp](/cli/mcp)             |
+| Show findings in an editor | [hk lsp](/cli/lsp)                                        |
+| Use included file checks   | [hk util](/cli/util)                                      |
 
 Start with [getting started](/getting_started) for an end-to-end setup. Command-specific flags are listed on each page; the flags below apply globally.
 
@@ -68,6 +69,7 @@ Start with [getting started](/getting_started) for an end-to-end setup. Command-
 - [`hk fix [FLAGS] [FILES]…`](/cli/fix.md)
 - [`hk init [FLAGS]`](/cli/init.md)
 - [`hk install [FLAGS]`](/cli/install.md)
+- [`hk lsp [--stdio]`](/cli/lsp.md)
 - [`hk mcp [--root <PATH>]`](/cli/mcp.md)
 - [`hk migrate <SUBCOMMAND>`](/cli/migrate.md)
 - [`hk migrate pre-commit [FLAGS]`](/cli/migrate/pre-commit.md)

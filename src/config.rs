@@ -437,6 +437,14 @@ impl Config {
         Self::find_project_config_from(start, &Self::project_config_search_paths()).is_some()
     }
 
+    /// The project config hk loads when run from `start` or a directory below
+    /// it, and the project root that config belongs to.
+    pub fn project_config_and_root_from(start: &Path) -> Option<(PathBuf, PathBuf)> {
+        let config = Self::find_project_config_from(start, &Self::project_config_search_paths())?;
+        let root = Self::project_root_of(&config);
+        Some((config, root))
+    }
+
     /// `hk.local.pkl` is picked instead of the shared `hk.pkl`, not merged with
     /// it, so a local file that does not `amends` the shared file silently drops
     /// the whole shared configuration. Say so, unless the warning is hidden.
@@ -1352,7 +1360,7 @@ fn pklr_error_report(error: &pklr::Error) -> eyre::Report {
 /// (`https://user:token@mirror.example/`), and pklr echoes the rewritten URL
 /// in its download errors. The user-info runs through the last `@` before the
 /// path, so a password that itself contains `@` is hidden too.
-fn redact_url_credentials(text: &str) -> String {
+pub(crate) fn redact_url_credentials(text: &str) -> String {
     static USERINFO: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@").unwrap());
     USERINFO.replace_all(text, "${1}***@").into_owned()
@@ -1369,7 +1377,20 @@ fn handle_pklr_eval_error(error: &str, path: &Path) -> eyre::Report {
     if !pkl_file_has_amends(path) && cannot_find_hk_type(error) {
         return missing_amends_error(path);
     }
-    failed_pkl_config_error(path, error)
+    match git_module_not_found_hint(error) {
+        Some(hint) => failed_pkl_config_error(path, &format!("{error}\n\n{hint}")),
+        None => failed_pkl_config_error(path, error),
+    }
+}
+
+/// For an import of a `hk:/git/` module the repository does not have, say
+/// which repository, ref and path were looked in.
+fn git_module_not_found_hint(error: &str) -> Option<String> {
+    let prefix = format!("Import not found: hk:/{}", crate::pkl_git::PREFIX);
+    let start = error.find(&prefix)? + prefix.len();
+    // The URI runs to the end of its line; a path can contain spaces.
+    let rest = error[start..].lines().next()?.trim_end();
+    Some(crate::pkl_git::not_found_message(rest))
 }
 
 /// True when `error` reports an unqualified type that `Config.pkl` declares as
@@ -2028,6 +2049,21 @@ mod tests {
         std::fs::write(&path, "/*\namends \"hk:/Config.pkl\"\n*/\n").unwrap();
         let message = report("Eval error: Cannot find type `Hook`.");
         assert!(message.starts_with("Missing"), "{message}");
+    }
+
+    #[test]
+    fn a_missing_git_module_names_its_repository_ref_and_path() {
+        let hint =
+            git_module_not_found_hint("Import not found: hk:/git/github.com/acme/cfg@v1/lib/x.pkl")
+                .unwrap();
+        assert!(hint.contains("github.com/acme/cfg@v1"), "{hint}");
+        assert!(hint.contains("`lib/x.pkl`"), "{hint}");
+        assert!(git_module_not_found_hint("Import not found: hk:/Nope.pkl").is_none());
+        let spaced = git_module_not_found_hint(
+            "Import not found: hk:/git/h.example/o/r@v1/my dir/x.pkl\nmore",
+        )
+        .unwrap();
+        assert!(spaced.contains("`my dir/x.pkl`"), "{spaced}");
     }
 
     #[test]

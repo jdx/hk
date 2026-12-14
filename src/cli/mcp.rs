@@ -1241,7 +1241,7 @@ const PIPE_DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// Stop a run the way Ctrl-C would: SIGINT lets hk stop its steps and clean up,
 /// and SIGKILL follows only if it has not exited after the grace period.
-async fn stop_child(
+pub(super) async fn stop_child(
     child: &mut tokio::process::Child,
     grace: Duration,
 ) -> std::io::Result<std::process::ExitStatus> {

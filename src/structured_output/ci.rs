@@ -487,6 +487,7 @@ mod tests {
             output_kind: None,
             output: Some("boom | <b>\n".into()),
             skip_reason: None,
+            patches: vec![],
         }
     }
 

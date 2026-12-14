@@ -301,6 +301,10 @@ impl StepOrGroup {
     }
 }
 
+/// A `check_diff` patch and the directory, relative to the repo root, its
+/// command ran in.
+pub type CheckDiffPatch = (Option<String>, String);
+
 type CommandEffectsByStep = IndexMap<String, Vec<(String, Option<CommandEffect>)>>;
 
 /// One command's diagnostic output and the directory it ran in.
@@ -355,6 +359,9 @@ pub struct HookContext {
     /// [`crate::diagnostics::single_document_name`]) whose `check` command
     /// failed without printing that document, so their findings are unknown.
     pub missing_report_steps: std::sync::Mutex<HashSet<String>>,
+    /// Under `--check-diff-only`, each `check_diff` patch a step printed and
+    /// the directory, relative to the repo root, it ran in.
+    pub check_diff_patches_by_step: std::sync::Mutex<IndexMap<String, Vec<CheckDiffPatch>>>,
     /// Command fields and effects actually selected for execution per step.
     pub command_effects_by_step: std::sync::Mutex<CommandEffectsByStep>,
     /// Names of steps that failed during this run. Tracked here because
@@ -446,6 +453,7 @@ impl HookContext {
             diagnostic_output_by_step: StdMutex::new(IndexMap::new()),
             diagnostic_segments_by_step: StdMutex::new(IndexMap::new()),
             missing_report_steps: StdMutex::new(HashSet::new()),
+            check_diff_patches_by_step: StdMutex::new(IndexMap::new()),
             command_effects_by_step: StdMutex::new(IndexMap::new()),
             failed_steps: StdMutex::new(HashSet::new()),
             allowed_failure_steps: StdMutex::new(HashSet::new()),
@@ -585,6 +593,22 @@ impl HookContext {
                 }
             })
             .or_insert_with(|| text.to_string());
+    }
+
+    /// Under `--check-diff-only`, record the patch `stdout` a `check_diff`
+    /// command of `step_name` printed in `dir`, so `hk lsp` can resolve its
+    /// paths against that directory. Output that is not a patch is not
+    /// recorded, so a step that failed without one reports no patch.
+    pub fn record_check_diff_patch(&self, step_name: &str, dir: Option<&str>, stdout: &str) {
+        if !crate::step::check_diff_only() || !crate::step::looks_like_patch(stdout) {
+            return;
+        }
+        let mut patches = self.check_diff_patches_by_step.lock().unwrap();
+        let patches = patches.entry(step_name.to_string()).or_default();
+        let patch = (dir.map(str::to_string), stdout.to_string());
+        if !patches.contains(&patch) {
+            patches.push(patch);
+        }
     }
 
     /// Record that a `check` command of `step_name` failed without printing the

@@ -39,7 +39,7 @@ Enable or disable the evaluated-configuration cache. Use `HK_CACHE=0 hk validate
 
 **Type:** path · **Default:** platform cache directory plus `hk`
 
-Directory for cached configuration and other cache files. On Linux this is typically `~/.cache/hk`; on macOS it is typically `~/Library/Caches/hk`.
+Directory for cached configuration and other cache files. On Linux this is typically `~/.cache/hk`; on macOS it is typically `~/Library/Caches/hk`. Modules fetched from Git repositories are kept in its `git` directory; see [Git repository](/configuration#share-git-cache).
 
 ## `HK_CHECK` {#hk-check}
 
@@ -233,7 +233,7 @@ Package downloads are rewritten as the `https://host/path/name@version.zip` URL,
 Type: `bool`
 Default: `false`
 
-Disables network access in the built-in pklr evaluator. Package imports already present in `HK_PKL_CACHE_DIR`, along with the package embedded for the running version (see `HK_PKL_EMBEDDED`), remain available; a missing package fails immediately with its URL and cache location.
+Disables network access in the built-in pklr evaluator. Package imports already present in `HK_PKL_CACHE_DIR`, along with the package embedded for the running version (see `HK_PKL_EMBEDDED`), remain available; a missing package fails immediately with its URL and cache location. It also stops hk from fetching `hk:/git/` modules: a repository and ref already in `HK_CACHE_DIR` load, and any other fails naming the repository, the ref, and the cache location.
 
 This variable is read directly from the environment before `hk.pkl` is evaluated, so it cannot be configured in `hk.pkl`.
 

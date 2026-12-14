@@ -22,11 +22,16 @@ pub struct Check {
     /// Record this run's findings in the baseline, creating it if needed. Entries for steps and files the run did not check are kept
     #[usage(long)]
     pub update_baseline: bool,
+    /// Run only each step's `check_diff` command and skip steps without one.
+    /// Used by `hk lsp` to read the patches a formatter would apply.
+    #[usage(long, hide)]
+    pub(crate) check_diff_only: bool,
 }
 
 impl Check {
-    pub(crate) async fn run(mut self) -> crate::Result<()> {
-        self.hook.baseline_mode = if self.update_baseline {
+    pub(crate) async fn run(self) -> crate::Result<()> {
+        let mut hook = self.hook;
+        hook.baseline_mode = if self.update_baseline {
             Mode::Update
         } else if self.prune_baseline {
             Mode::Prune
@@ -35,6 +40,12 @@ impl Check {
         } else {
             Mode::Check
         };
-        self.hook.run("check").await
+        if self.check_diff_only {
+            crate::step::set_check_diff_only();
+            // A hook with `fix = true` would otherwise run fix commands.
+            hook.check = true;
+            hook.fix = false;
+        }
+        hook.run("check").await
     }
 }

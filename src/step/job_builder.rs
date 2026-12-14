@@ -197,6 +197,7 @@ impl Step {
         // tool invocation and not every check command accepts file arguments.
         let needs_focused_check = self.check_failed_files
             && matches!(run_type, RunType::Check)
+            && !super::check_diff_only()
             && matches!(
                 self.check_first_cmd(),
                 Some(CheckFirstCmd::Diff(_) | CheckFirstCmd::ListFiles(_))

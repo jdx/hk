@@ -117,6 +117,16 @@ impl Settings {
             .unwrap_or(false)
     }
 
+    /// `--profile` values and `--slow` as passed on the command line.
+    pub fn cli_profiles() -> (Vec<String>, bool) {
+        CLI_SNAPSHOT
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|snapshot| (snapshot.profiles.clone(), snapshot.slow))
+            .unwrap_or_default()
+    }
+
     pub fn cli_output_format() -> crate::structured_output::OutputFormat {
         CLI_SNAPSHOT
             .lock()

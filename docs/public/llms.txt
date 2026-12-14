@@ -18,6 +18,7 @@
 - [mise integration](https://hk.jdx.dev/mise_integration.html): mise manages tools, environments, and tasks. hk selects files and coordinates checks and fixes. Together they let a team share tool versions and run hooks from terminals, editors, and CI.
 - [Troubleshooting](https://hk.jdx.dev/logging.html): Start with a plan and verbose output. They usually show whether the problem is file selection, configuration, or a linter command.
 - [Coding agents](https://hk.jdx.dev/agents.html): hk gives coding agents a narrow, inspectable way to run project checks and fixes. Agents can use structured CLI output everywhere, or the MCP server for persistent runs, cancellation, paged logs,…
+- [Editors](https://hk.jdx.dev/editors.html): hk lsp is a Language Server Protocol server. An editor that starts it gets the findings of every step in your project's check hook, and formatting from their check_diff patches, without a separate…
 - [Configuration examples](https://hk.jdx.dev/reference/examples/): Choose a starting point, save its downloadable Pkl file as hk.pkl, and adapt the tools and paths to your project. Each page includes the exact file it offers for download.
 - [JavaScript and TypeScript](https://hk.jdx.dev/reference/examples/javascript-project.html): Run ESLint before oxfmt, and enable TypeScript checking when you need it.
 - [Python](https://hk.jdx.dev/reference/examples/python-project.html): Use Ruff for linting and formatting, with mypy behind the types profile.
@@ -48,6 +49,7 @@
 - [fix](https://hk.jdx.dev/cli/fix.html): Run the fix hook
 - [init](https://hk.jdx.dev/cli/init.html): Generate a new hk.pkl file for a project
 - [install](https://hk.jdx.dev/cli/install.html): Set up git hooks to run hk.
+- [lsp](https://hk.jdx.dev/cli/lsp.html): Run a language server that shows hk's diagnostics in an editor (experimental)
 - [mcp](https://hk.jdx.dev/cli/mcp.html): Run an MCP server for coding agents over standard input/output
 - [migrate](https://hk.jdx.dev/cli/migrate.html): Migrate from other hook managers to hk
 - [migrate pre-commit](https://hk.jdx.dev/cli/migrate/pre-commit.html): Migrate from pre-commit (or prek) to hk

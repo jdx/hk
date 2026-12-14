@@ -902,6 +902,16 @@
             "global": false
           },
           {
+            "name": "check-diff-only",
+            "usage": "--check-diff-only",
+            "help": "Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply.",
+            "help_first_line": "Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply.",
+            "short": [],
+            "long": ["check-diff-only"],
+            "hide": true,
+            "global": false
+          },
+          {
             "name": "help",
             "usage": "-h --help",
             "help": "Print help",
@@ -1895,6 +1905,47 @@
         "examples": [],
         "headings": []
       },
+      "lsp": {
+        "full_cmd": ["lsp"],
+        "usage": "lsp [--stdio]",
+        "subcommands": {},
+        "args": [],
+        "flags": [
+          {
+            "name": "stdio",
+            "usage": "--stdio",
+            "help": "Accepted and ignored: standard input and output is the only transport. Some editor clients pass it when they start a server",
+            "help_first_line": "Accepted and ignored: standard input and output is the only transport. Some editor clients pass it when they start a server",
+            "short": [],
+            "long": ["stdio"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": ["h"],
+            "long": ["help"],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": false,
+        "args_override_self": true,
+        "help": "Run a language server that shows hk's diagnostics in an editor (experimental)",
+        "help_long": "Run a language server that shows hk's diagnostics in an editor (experimental)\n\nSpeaks the Language Server Protocol on standard input and output. When a file is opened or saved, the server runs the check commands of the `check` hook's steps that select that file, as `hk check <file>` would, and publishes the findings of steps that set `diagnostic_format`. A failing step without a `diagnostic_format` shows as one diagnostic on the first line, with the step's output. Formatting a file returns the edits of the `check_diff` patches of the steps that select it; the server never writes files.\n\nOnly saved content is checked or formatted, because steps read files from disk. Steps in the `slow` profile are skipped unless that profile is enabled: by `--slow` or `--profile slow`, or by `HK_PROFILE` or the `profiles` setting. The project is found from each file's directory, as hk finds `hk.pkl` from the current directory, and changes to `.pkl` files re-check the open files.",
+        "name": "lsp",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
       "mcp": {
         "full_cmd": ["mcp"],
         "usage": "mcp [--root <PATH>]",
@@ -2121,7 +2172,7 @@
         "hide": false,
         "args_override_self": true,
         "help": "Serve hk's Pkl modules to pkl as an external module reader",
-        "help_long": "Serve hk's Pkl modules to pkl as an external module reader\n\npkl starts this command to read `hk:` modules, so a config can `amends \"hk:/Config.pkl\"` and `import \"hk:/Builtins.pkl\"` and get the modules of the installed hk instead of a pinned package. It speaks Pkl's external reader protocol on stdin and stdout and is not meant to be run by hand. Register it in a PklProject:\n\n    evaluatorSettings {\n      externalModuleReaders {\n        [\"hk\"] { executable = \"hk\"; arguments { \"read\" } }\n      }\n    }\n\nor pass `--external-module-reader hk='hk read'` to `pkl eval`.",
+        "help_long": "Serve hk's Pkl modules to pkl as an external module reader\n\npkl starts this command to read `hk:` modules, so a config can `amends \"hk:/Config.pkl\"` and `import \"hk:/Builtins.pkl\"` and get the modules of the installed hk instead of a pinned package. It also serves modules from git repositories, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`, fetching them with the system git into hk's cache. It speaks Pkl's external reader protocol on stdin and stdout and is not meant to be run by hand. Register it in a PklProject:\n\n    evaluatorSettings {\n      externalModuleReaders {\n        [\"hk\"] { executable = \"hk\"; arguments { \"read\" } }\n      }\n    }\n\nor pass `--external-module-reader hk='hk read'` to `pkl eval`.",
         "name": "read",
         "aliases": [],
         "hidden_aliases": [],

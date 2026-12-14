@@ -41,6 +41,20 @@ const MAX_PROGRESS_MESSAGE_CHARS: usize = 2048;
 /// a trailing `…`. ANSI-aware via `console::truncate_str` so escape
 /// sequences don't get split mid-cluster or counted toward the budget.
 /// Returns the input unchanged if it fits.
+/// Set by `hk check --check-diff-only`: check runs run each step's
+/// `check_diff` and skip steps without one, so the patches they print can be
+/// read from the structured result. `hk lsp` uses it to format a file
+/// without writing it.
+static CHECK_DIFF_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_check_diff_only() {
+    CHECK_DIFF_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn check_diff_only() -> bool {
+    CHECK_DIFF_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn truncate_progress_message(s: &str, max_chars: usize) -> String {
     if console::measure_text_width(s) <= max_chars {
         return s.to_string();
@@ -493,10 +507,13 @@ impl Step {
                 crate::baseline::Mode::Update | crate::baseline::Mode::Prune
             )
         });
+        // A diff-only run must run `check_diff` to read its patch, so it
+        // neither reads nor records a cached pass.
         let cache_key = if self.cache
             && job.run_type == RunType::Check
             && !self.interactive
             && !records_baseline
+            && !check_diff_only()
         {
             let key = cache_inputs();
             if let Some(key) = &key
@@ -674,6 +691,13 @@ impl Step {
                 {
                     super::result_cache::record(key);
                 }
+                if ran_check_diff {
+                    ctx.hook_ctx.record_check_diff_patch(
+                        &self.name,
+                        rendered_dir.as_deref(),
+                        &result.stdout,
+                    );
+                }
                 if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                     ctx.hook_ctx.append_diagnostic_output(
                         &self.name,
@@ -721,6 +745,13 @@ impl Step {
             }
             Err(err) => {
                 if let ensembler::Error::ScriptFailed(e) = &err {
+                    if ran_check_diff {
+                        ctx.hook_ctx.record_check_diff_patch(
+                            &self.name,
+                            rendered_dir.as_deref(),
+                            &e.3.stdout,
+                        );
+                    }
                     if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                         ctx.hook_ctx.append_diagnostic_output(
                             &self.name,
@@ -1036,7 +1067,8 @@ impl Step {
     /// Get the command to run for the given run type.
     ///
     /// For Fix mode, returns the fix command if available, otherwise falls back to check.
-    /// For Check mode, returns check, check_diff, or check_list_files (in that preference order).
+    /// For Check mode, returns check, check_diff, or check_list_files (in that preference order),
+    /// or only check_diff under [`check_diff_only`].
     pub fn run_cmd(&self, run_type: RunType) -> Option<&Command> {
         match run_type {
             RunType::Fix => {
@@ -1046,6 +1078,7 @@ impl Step {
                     // we still can run the `check` command.
                     .or(self.run_cmd(RunType::Check))
             }
+            RunType::Check if check_diff_only() => self.check_diff.as_ref(),
             RunType::Check => self
                 .check
                 .as_ref()

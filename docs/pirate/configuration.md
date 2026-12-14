@@ -1,7 +1,7 @@
 ---
 outline: deep
 description: Chart yer ship. Configure hooks, steps (the hands), file selection (the cargo), profiles (the watches), local overrides, and runtime settings.
-sourceHash: e92a6791df3c
+sourceHash: b49152a6341c
 ---
 
 # Configuration, the ship's charts
@@ -366,18 +366,28 @@ If the formatter fails on any file, no patch is printed and hk runs `fix`, which
 
 ### What the lookouts sang out: diagnostics {#diagnostics}
 
-`hk check --sarif`, the `diagnostics` arrays in `--format json` and `--format jsonl` output, and the MCP dashboard all show normalized diagnostics: findings with a file, position, severity, message, and rule. hk builds them by parsing the output of a hand's `check` command, and it can't guess a tool's output format. A hand reports diagnostics only when it sets `diagnostic_format`. Without it the hand still runs, fails, and can carry its raw text in the result's `output` field (separate from `diagnostics`; `output_summary` and other step settings decide when it is present), but its `diagnostics` list and its SARIF results are empty. In `--format jsonl` output, the findings are in the final `run_completed` result; each `step_completed` event carries an empty `diagnostics` array.
+`hk check --sarif`, the `diagnostics` arrays in `--format json` and `--format jsonl` output, and the MCP dashboard all show normalized diagnostics: findings with a file, position, severity, message, and rule. hk builds them by parsing the output of a hand's `check` command, and it can't guess a tool's output format. A hand reports diagnostics only when it sets `diagnostic_format`. Without it the hand still runs, fails, and can carry its raw text in the result's `output` field (separate from `diagnostics`; `output_summary` and other step settings decide when it is present), but its `diagnostics` list and its SARIF results are empty. In `--format jsonl` output, each `step_completed` event carries that hand's findings as soon as it's done, and the final `run_completed` result carries every hand's.
 
-The standing crew are no different. A builtin sets `diagnostic_format` only when the tool's default output is one of the formats below, because hk doesn't add flags that would change what the tool prints. Most builtins don't set it (check a builtin's definition in `pkl/builtins`), so an unchanged builtin hand sings out no diagnostics even when it fails. To get diagnostics from one of those, set `diagnostic_format` on yer own hand, and add the tool's flag for a supported format to its `check` command if ye accept the output changing.
+The standing crew are no different. hk never adds flags to a command, so a builtin that sets `diagnostic_format` either runs a tool whose default output is one of the formats below or passes the tool's own flag for one, as `osv_scanner` and `ox_lint` do for SARIF; a failed hand then shows the parsed findings instead of the raw document. The common lookouts and type checkers sing out diagnostics, including `cargo_clippy`, `cargo_check`, `cargo_fmt`, `rustfmt`, `ruff`, `ty`, `mypy`, `pyright`, `flake8`, `eslint`, `biome`, `stylelint`, `tsc`, `tsserver`, `shellcheck`, `golangci_lint`, `staticcheck` and `actionlint`. Many other builtins don't (check a builtin's definition in `pkl/builtins`), so an unchanged hand from one of those sings out no diagnostics even when it fails. To get diagnostics from one of those, set `diagnostic_format` on yer own hand, and add the tool's flag for a supported format to its `check` command if ye accept the output changing.
 
-| `diagnostic_format` | What hk reads                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gcc`               | Lines like `path:line:column: warning: message [rule]`. The severity and the trailing `[rule]` are optional, and lines that follow a diagnostic are added to its message. |
-| `sarif`             | A SARIF 2.1.0 log. Each result becomes a diagnostic, with its rule and help link.                                                                                         |
-| `eslint-json`       | The JSON array that `eslint --format json` prints.                                                                                                                        |
-| `cargo-json`        | The stream that `cargo check --message-format=json` prints. Each `compiler-message` becomes a diagnostic.                                                                 |
+| `diagnostic_format` | What hk reads                                                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gcc`               | Lines like `path:line:column: warning: message [rule]`. The severity and the trailing `[rule]` are optional, and lines that follow a diagnostic are added to its message.                                                                                          |
+| `gcc-paren`         | Lines like `path:line:column: message (rule)`, as golangci-lint and staticcheck print. Lines that follow a diagnostic are a source excerpt and are not added to its message.                                                                                       |
+| `sarif`             | A SARIF 2.1.0 log. Each result becomes a diagnostic, with its rule and help link, and its rule's title and security severity when the log carries them.                                                                                                            |
+| `eslint-json`       | The JSON array that `eslint --format json` prints.                                                                                                                                                                                                                 |
+| `cargo-json`        | The stream that `cargo check --message-format=json` prints. Each `compiler-message` becomes a diagnostic.                                                                                                                                                          |
+| `rustc`             | rustc's default output, an `error[E0308]: message` header and a ` --> path:line:column` line, which cargo, clippy, ty, deno lint and ruff 0.12 or later also print. The rule is the `[code]` (ruff's leading code), or the lint that a `#[warn(lint)]` note names. |
+| `rustfmt`           | The `Diff in path:line:` hunks that `rustfmt --check` and `cargo fmt --check` print. Each hunk becomes a warning whose message holds the diff.                                                                                                                     |
+| `stylish`           | ESLint's default output: a line naming the file, then a `line:column  severity  message  rule` row per finding. stylelint, and yamllint outside GitHub Actions, print the same rows.                                                                               |
+| `tsc`               | Lines like `path(line,column): error TS2322: message`, which tsc prints when it isn't writing to a terminal.                                                                                                                                                       |
+| `shellcheck`        | ShellCheck's default output: `In path line N:`, the source line, and a `^-- SC2086 (info): message` marker under it for each finding.                                                                                                                              |
+| `pyright`           | pyright's default output: `path:line:column - error: message` lines, with the `(rule)` at the end of the message's last line.                                                                                                                                      |
+| `biome`             | Biome's default output: a `path:line:column category ━━━` header per finding, then its message after a `×`, `!` or `i` marker.                                                                                                                                     |
 
-hk parses the combined stdout and stderr of `check` runs. If a hand captured no `check` output, structured results fall back to the hand's retained `output`, so a failing `fix` command's output can also be parsed. `diagnostic_tool` sets the tool name recorded on each diagnostic, which defaults to the step name. Raw text is reported in the separate `output` field, and `output_summary` and other step settings decide when it is present. Output that can't be parsed usually becomes an entry in the hand's `parse_warnings`, but not always: the `gcc` parser appends an unrecognized line that follows a diagnostic to that diagnostic's message, and the `cargo-json` parser skips valid JSON events that aren't `compiler-message`. This hand reports each line of the compiler's `path:line:column: message` output as a diagnostic:
+A SARIF log can tell two things about a rule that the other formats can't: its title (the rule's `shortDescription`) and, from a security lookout such as osv-scanner, a `security-severity` score from 0.0 to 10.0. hk keeps both. In `--format json` output, a diagnostic from such a hand has `rule_title` and `security_severity`, and `hk check --sarif` writes them as the `rules` of its report's `tool.driver`, along with each rule's help link, whichever format it came from. GitHub code scanning reads a rule's short description and `security-severity` from there, and rates a score above 9.0 as critical and one from 7.0 as high; without the score it has only each result's level, which is `warning` for every osv-scanner advisory. A `security-severity` on a result is used instead of its rule's. In hk's report a rule carries the highest score among its findings, since code scanning rates every alert of a rule by the rule's score, and a finding whose own score or help link differs from its rule's, or that has no rule, keeps it in the result's `properties`. The report is still a single run whose tool is `hk`, so hands that report the same rule id share one rule, and each result's `properties` name the `step` and `tool` it came from.
+
+hk parses the combined stdout and stderr of `check` runs, except that `sarif` and `eslint-json` are single JSON documents: when a command's stdout holds a whole one, hk parses stdout alone, so a tool can log to stderr without spoiling its report. Otherwise they're parsed from the combined output too, which covers a tool that prints its report on stderr. A SARIF log may name files by `file:` URI or relative to a `uriBaseId`; paths under the ship's root are reported relative to it. If a hand captured no `check` output, structured results fall back to the hand's retained `output`, so a failing `fix` command's output can also be parsed. `diagnostic_tool` sets the tool name recorded on each diagnostic, which defaults to the step name. Raw text is reported in the separate `output` field, and `output_summary` and other step settings decide when it is present. Output that can't be parsed usually becomes an entry in the hand's `parse_warnings`, but not always: the `gcc` parser appends an unrecognized line that follows a diagnostic to that diagnostic's message, the `cargo-json` parser skips valid JSON events that aren't `compiler-message`, and the parsers for other tools' default output (every format but `gcc`, `sarif`, `eslint-json` and `cargo-json`) skip the source excerpts, suggestions and summaries around each finding (`rustfmt` keeps each hunk's diff as its message), and report unrecognized lines only when no finding was read, leaving out a tool's success summary. Those parsers ignore terminal color codes. This hand reports each line of the compiler's `path:line:column: message` output as a diagnostic:
 
 ```pkl
 ["compiler"] {
@@ -386,6 +396,15 @@ hk parses the combined stdout and stderr of `check` runs. If a hand captured no 
     diagnostic_tool = "my-compiler"
 }
 ```
+
+A tool that reports in `sarif` or `eslint-json` prints its document whether or not it found anything. When a hand's `check` fails without printing one (a scanner that can't reach its advisory database, a crash, a tool that isn't aboard), the hand's findings are unknown, and a report without them would look complete. So `--sarif` writes no report at all: hk removes a report that an earlier run left at that path, names the hand in an error, and exits non-zero. This holds even when the hand sets `allow_failure` and the hook would otherwise pass, because the error is about the report, not the hook. Without `--sarif` nothing changes, and with it the `--format json` result and the other reports are still written.
+
+```console
+$ hk check --all --sarif hk.sarif
+Error: --sarif report not written to hk.sarif: it would be missing findings: step "audit" failed without printing a SARIF log
+```
+
+A `check` that exits non-zero and prints its document has reported findings (for SARIF, a log in which every run has a `results` array; a run without one carries no results), and one that exits 0 with no output has none; both go into the report as before. hk makes this check only for the `check` command of a `sarif` or `eslint-json` hand. For the other formats, which are read line by line, a failure with nothing parsed may be a finding hk didn't recognize.
 
 ### The findings ye've agreed to live with: baselines {#baselines}
 
@@ -538,7 +557,15 @@ hk check --profile slow
 HK_PROFILE=slow hk check
 ```
 
-A step turns out only when **all** of its positive profile names are enabled. `profiles = List("ci", "slow")` requires both the `ci` and the `slow` watch. A negative profile such as `"!slow"` keeps that step from running when `slow` is enabled. Quote `!slow` when passing it through a shell.
+By default, a hand turns out only when **all** of its positive profile names are enabled. `profiles = List("ci", "slow")` requires both the `ci` and the `slow` watch. A negative profile such as `"!slow"` keeps that hand from running when `slow` is enabled. Quote `!slow` when passing it through a shell.
+
+For other combinations, such as "any of these watches", use `profile_condition`. It is an [expression](#conditions-and-git-status) where `profile('name')` is true when that profile is enabled and not explicitly stood down. It applies in addition to `profiles`.
+
+```pkl
+["oxfmt"] = (Builtins.oxfmt) {
+  profile_condition = "profile('ci') or profile('slow')"
+}
+```
 
 Set the watches on duty at the top level, with CLI flags, Git config, or `HK_PROFILE`. A hook's `env` block configures child commands; it is not the place to select hk's profiles, matey.
 
@@ -622,15 +649,88 @@ Mind: conditions are expr-lang expressions, not Tera templates. Name variables d
 
 ## One set of charts for many ships: share configuration across repositories {#share-configuration}
 
-hk has no setting that fetches its charts from a Git URL. Because `hk.pkl` is a Pkl module, each repository instead amends a shared module and adds what is its own. Each ship still evaluates its own charts and runs its own steps; a change to the shared module reaches a ship when that ship adopts it.
+Because `hk.pkl` is a Pkl module, each repository amends a shared module and adds what is its own. Each ship still evaluates its own charts and runs its own steps; a change to the shared module reaches a ship when that ship adopts it.
 
-| Pattern                                                  | Version pinned by      | Works offline                             | Needs                                       |
-| -------------------------------------------------------- | ---------------------- | ----------------------------------------- | ------------------------------------------- |
-| [Self-hosted package](#share-package)                    | Package version in URL | After the first download, from the locker | Any HTTPS file host                         |
-| [Relative `amends` or a Git submodule](#share-submodule) | Commit                 | Yes                                       | Checkout of the shared files                |
-| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                | No: refetched whenever hk re-evaluates    | Any HTTPS file host; not recommended, matey |
+| Pattern                                                  | Version pinned by           | Works offline                             | Needs                                       |
+| -------------------------------------------------------- | --------------------------- | ----------------------------------------- | ------------------------------------------- |
+| [Git repository](#share-git)                             | Tag or commit SHA in the URI | After the first fetch, from the locker    | `git`, and read access to the repository    |
+| [Self-hosted package](#share-package)                    | Package version in URL      | After the first download, from the locker | Any HTTPS file host                         |
+| [Relative `amends` or a Git submodule](#share-submodule) | Commit                      | Yes                                       | Checkout of the shared files                |
+| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                     | No: refetched whenever hk re-evaluates    | Any HTTPS file host; not recommended, matey |
 
-Use a package when many ships share their charts and ye want versioned releases.
+Use a Git repository when the shared charts are private: hk fetches them with yer own Git credentials, which Pkl's `https:` and `package://` imports can't send. Use a package when ye want versioned releases from a plain file host.
+
+### Charts from a Git repository: amend a module from a Git repository {#share-git}
+
+Keep the shared charts in a Git repository and tag a release. Here the repository `github.com/acme/hk-config` has, at the tag `v1.2.0`:
+
+```pkl [hk.pkl]
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+import "lib/node.pkl"
+
+steps {
+  ["trailing_whitespace"] = Builtins.trailing_whitespace
+  ["prettier"] = node.prettier
+}
+```
+
+```pkl [lib/node.pkl]
+import "hk:/Builtins.pkl"
+
+prettier = (Builtins.prettier) {
+  exclude = "dist/**"
+}
+```
+
+A ship adopts them by tag and signs on hands of its own:
+
+```pkl
+amends "hk:/git/github.com/acme/hk-config@v1.2.0/hk.pkl"
+
+steps {
+  ["typecheck"] { check = "tsc --noEmit" }
+}
+```
+
+The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
+
+- **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). hk refuses a branch, for a branch moves and a copy of it in the locker would go stale without a word. An abbreviated SHA counts as a tag name, and a tag whose name has a `/` in it can't be written in the URI, so name such a commit by its full SHA.
+- **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left ashore. A shared module can import other `.pkl` files but can't `read()` other files from the repository. On a filesystem that ignores letter case, as macOS and Windows usually do, a repository with two `.pkl` paths that differ only in case fails to fetch.
+- The host is a name, with no port or user. To reach a port, a user, or a different URL, use an `insteadOf` rule as shown below.
+
+The shared module amends hk's schema with `hk:/Config.pkl`, as above, or with a pinned `package://` URL when every ship must get the same schema whatever hk she has aboard (see [`hk:` modules and pinned packages](#hk-scheme)).
+
+#### Who may board: authentication {#share-git-auth}
+
+hk sends no credentials of its own. It runs `git fetch`, so whatever lets ye `git clone` the repository lets hk fetch it: a credential helper for HTTPS (such as Git Credential Manager or `gh auth setup-git`), or SSH keys and an SSH agent. To fetch over SSH, add a `url.<base>.insteadOf` rule to yer Git configuration; it can cover one organization or a whole host:
+
+```sh
+git config --global url."git@github.com:acme/".insteadOf "https://github.com/acme/"
+```
+
+The same rule sends the fetch to a mirror, an internal host, or a path on disk. On the harbour-master's side, rig Git with a token before hk runs, for example on GitHub Actions with a token that can read the repository:
+
+```sh
+git config --global url."https://x-access-token:${HK_CONFIG_TOKEN}@github.com/acme/".insteadOf "https://github.com/acme/"
+```
+
+When hk isn't attached to a terminal (under the harbour-master, under a clockwork hand, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0` and, unless ye've rigged yer own SSH command (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`), runs SSH with `BatchMode=yes`, so a missing credential, a key wantin' a passphrase the agent don't hold, or a strange host key fails rather than waitin' on an answer nobody will give. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to hear what Git itself reports.
+
+#### Keeping them in the locker: caching and offline use {#share-git-cache}
+
+hk fetches each repository and ref once, into `git/` under [`HK_CACHE_DIR`](/environment_variables#hk-cache-dir). After that, evaluation reads the files from hk's locker directly: no boat sent ashore and no `git` process, including with [`HK_PKL_OFFLINE=1`](/environment_variables#hk-pkl-offline), when the host is down, and when the remote is gone. Several hk processes can fetch the same ref at once; each finishes with one whole copy.
+
+- To adopt a new version, tag it and change the ref in each ship's `amends` line. A tag moved after hk put it in the locker isn't noticed. [`hk cache clear`](/cli/cache/clear) empties the fetched copies along with the rest of hk's locker, so the next run fetches again.
+- With `HK_PKL_OFFLINE=1`, a ref that hasn't been fetched fails and names the repository, the ref, and the locker's directory.
+- `--safe` doesn't fetch. A ref already in the locker loads; one that isn't fails, and running hk once without `--safe` (`hk validate`, say) fetches it. The MCP server's `start_safe_check` and `start_safe_fix` tools pass `--safe`, so they behave the same; `start_check` fetches. See [security](/security#safe).
+- Under the harbour-master, keep `HK_CACHE_DIR` between runs to skip the fetch, or let hk fetch with the token above.
+
+The fetch never touches the ship hk is sailing in. Inside a Git hook, Git sets `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE`; hk removes them, and the other standing orders `git rev-parse --local-env-vars` lists, before it starts `git`. Nothing is checked out from the fetched repository: hk reads the files from Git's object database, so that repository's hooks, filters, Git LFS, and submodules never run.
+
+#### With the `pkl` CLI and editors {#share-git-pkl}
+
+[`hk read`](/cli/read) serves `hk:/git/` modules as well as hk's own, so the `PklProject` registration and the `--external-module-reader 'hk=hk read'` flag shown in [`hk:` modules and pinned packages](#hk-scheme) cover them, with the same fetching and the same locker. pkl-lsp (0.9.0 and earlier) doesn't resolve `hk:` imports, so an editor using it can't complete or type-check names from a Git module.
 
 ### Publish a versioned package {#share-package}
 
