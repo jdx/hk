@@ -17,6 +17,7 @@ mod config;
 mod fix;
 mod init;
 mod install;
+mod lsp;
 mod mcp;
 mod migrate;
 mod read;
@@ -147,6 +148,7 @@ enum Commands {
     Init(Box<init::Init>),
     #[usage(alias = "i")]
     Install(Box<install::Install>),
+    Lsp(Box<lsp::Lsp>),
     Mcp(Box<mcp::Mcp>),
     Migrate(Box<migrate::Migrate>),
     Read(Box<read::Read>),
@@ -342,9 +344,12 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     logger::init(level);
     if trace_enabled {
         clx::progress::set_output(ProgressOutput::Text);
+        // Stdio protocol servers own stdout: a JSON trace line there would
+        // corrupt the stream the editor or agent host reads.
+        let stdio_server = matches!(args.command, Commands::Lsp(_) | Commands::Mcp(_));
         crate::trace::init_tracing(
             json_trace,
-            output_format != crate::structured_output::OutputFormat::Human,
+            stdio_server || output_format != crate::structured_output::OutputFormat::Human,
         )?;
     }
 
@@ -360,6 +365,7 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         Commands::Agent(_)
             | Commands::Builtins(_)
             | Commands::Init(_)
+            | Commands::Lsp(_)
             | Commands::Mcp(_)
             | Commands::Migrate(_)
             | Commands::Completion(_)
@@ -381,13 +387,14 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         Commands::Agent(cmd) => cmd.run().await,
         Commands::Builtins(cmd) => cmd.run().await,
         Commands::Cache(cmd) => cmd.run().await,
-        Commands::Check(cmd) => cmd.hook.run("check").await,
+        Commands::Check(cmd) => cmd.run().await,
         Commands::Completion(cmd) => cmd.run().await,
         Commands::Config(cmd) => cmd.run().await,
         Commands::Fix(cmd) => cmd.hook.run("fix").await,
         Commands::Generate(_) => unreachable!("removed command handled after parsing"),
         Commands::Init(cmd) => cmd.run().await,
         Commands::Install(cmd) => cmd.run().await,
+        Commands::Lsp(cmd) => cmd.run().await,
         Commands::Mcp(cmd) => cmd.run().await,
         Commands::Migrate(cmd) => cmd.run().await,
         Commands::Read(_) => unreachable!("hk read is served before logging starts"),

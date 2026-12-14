@@ -97,6 +97,10 @@ pub const UNCLASSIFIED: &[(&str, &str)] = &[
     ("check", "runs check steps declared in hk.pkl"),
     ("fix", "runs fix steps declared in hk.pkl"),
     (
+        "lsp",
+        "runs the check steps declared in hk.pkl on files an editor opens",
+    ),
+    (
         "mcp",
         "serves effect-classified project tools to MCP clients",
     ),

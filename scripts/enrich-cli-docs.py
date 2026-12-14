@@ -19,6 +19,8 @@ EXAMPLES = {
     "agent/hooks": ("Print a hook or task snippet to review and merge into your host configuration.", "hk agent hooks --target claude-code\nhk agent hooks --target vscode"),
     "agent/stop-hook": ("Run as the command of a Claude Code or Codex Stop hook; see the hook snippet from hk agent hooks.", "hk agent stop-hook"),
     "agent/mcp": ("Print an MCP configuration for your host, then review its project path.", "hk agent mcp --target codex\nhk agent mcp --target claude-desktop"),
+    "lsp": ("Configure your editor's LSP client to start this command for every file type. Add --slow to include steps in the slow profile.",
+            "hk lsp\nhk lsp --slow"),
     "mcp": ("Start the STDIO MCP server with a fixed project root. Configure your host to launch this command.", "hk mcp --root /absolute/path/to/project"),
     "check": ("Check a full repository or inspect one step before running it.",
               "hk check --all\nhk check --step eslint\nhk check --why eslint\nhk check --plan --json"),
@@ -116,6 +118,7 @@ OVERVIEW = """Run the same configured steps locally, in Git hooks, and in CI.
 | Inspect configuration | [hk config](/cli/config) and [hk validate](/cli/validate) |
 | Test a step definition | [hk test](/cli/test) |
 | Integrate a coding agent | [hk agent](/cli/agent) and [hk mcp](/cli/mcp) |
+| Show findings in an editor | [hk lsp](/cli/lsp) |
 | Use included file checks | [hk util](/cli/util) |
 
 Start with [getting started](/getting_started) for an end-to-end setup. Command-specific flags are listed on each page; the flags below apply globally.
@@ -152,6 +155,8 @@ for path in sorted(CLI.rglob("*.md")):
         extra += "\n## Examples\n\n" + intro + "\n\n```sh\n" + commands + "\n```\n"
     if key.startswith("agent") or key == "mcp":
         guide = "[Coding agents](/agents)"
+    elif key == "lsp":
+        guide = "[Editors](/editors)"
     elif key.startswith("run/"):
         guide = "[Git hooks and stashing](/hooks)"
     elif key.startswith("util"):
