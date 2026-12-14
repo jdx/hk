@@ -14,7 +14,7 @@ hk has no trust prompt and no sandbox. This page tells plainly what it does, so 
 hk executes or evaluates all of these when it loads the charts:
 
 - **The project charts.** hk looks in the current directory, then in each parent directory, for the first directory that has `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl`. `HK_FILE` replaces that search with one path.
-- **Everything the charts import or amend.** That includes local files, `https://` modules, `package://` packages, such as the one that provides `Builtins` and `Config`, and `hk:/git/` modules from a Git repository. Whoever can push a tag to that repository decides what charts pinned to the tag will run.
+- **Everything the charts import or amend.** That includes local files, `https://` modules, `package://` packages, such as the one that provides `Builtins` and `Config`, and `hk:/git/` modules from another ship's Git charts. Whoever can push a tag to that ship decides what charts pinned to the tag will run.
 - **Yer sea chest**, `~/.config/hk/config.pkl` (or `$HK_CONFIG_DIR/config.pkl`). Its hands and hooks are added to every ship's charts. When a ship defines the same hand, the ship's definition wins.
 
 A hand's `check`, `check_list_files`, `check_diff`, and `fix` commands, its `shell` and `prefix`, and a hook's `report` command then run on yer own machine as ye, with yer own standing orders. A hand's `env` and a master chart's `env` are added to those orders. hk exports the master chart's `env` to its own process, so every hand and `report` command inherits it.
@@ -28,11 +28,11 @@ hk evaluates Pkl with its built-in evaluator, not the `pkl` binary. On a cache m
 - **Read standing orders** (environment variables) with `read("env:NAME")`. hk records the variables the charts read and includes their values in its locker's cache key.
 - **Read local files** with `read("file:///path")` or a relative path. Nothing restricts the path to the ship's own directory.
 - **Send a boat ashore.** The charts can `import` or `amends` an `https://` module, `read` an `https://` URL, or import a `package://` package. Packages are downloaded to `HK_PKL_CACHE_DIR`.
-- **Fetch from a Git repository with yer own credentials.** An `hk:/git/<host>/<repository>@<ref>/<path>` import makes hk run the system `git fetch` for `https://<host>/<repository>`, once per repository and ref; the files are kept in `HK_CACHE_DIR`. See [Git repository](/configuration#share-git).
+- **Fetch from another ship with yer own credentials.** An `hk:/git/<host>/<repository>@<ref>/<path>` import makes hk run the system `git fetch` for `https://<host>/<repository>`, once per ship and ref; the files are kept in `HK_CACHE_DIR`. See [Git repository](/configuration#share-git).
 
 Apart from that `git`, the evaluator has no facility for running a process. Commands run later, when the hands run.
 
-A Git fetch uses yer Git configuration: credential helpers, SSH keys and agent, `core.sshCommand`, and `url.<base>.insteadOf` rules, so the charts can make hk fetch any repository ye can read. hk sends the fetched files nowhere; they only become charts. hk runs `git` without the standing orders that tie it to the current ship (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest of `git rev-parse --local-env-vars`), in a new empty repository in hk's locker, with no hooks. It checks nothing out and reads only regular `.pkl` files from Git's object database, so the fetched repository's hooks, filters, Git LFS, symlinks and submodules never run or resolve, and a module path can't leave the fetched tree.
+A Git fetch uses yer Git configuration: credential helpers, SSH keys and agent, `core.sshCommand`, and `url.<base>.insteadOf` rules, so the charts can make hk fetch from any ship ye can read. hk sends the fetched files nowhere; they only become charts. hk runs `git` without the standing orders that tie it to the current ship (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest of `git rev-parse --local-env-vars`), in a new, empty vessel in hk's locker, with no hooks. It checks nothing out and reads only regular `.pkl` files from Git's object database, so the fetched ship's hooks, filters, Git LFS, symlinks and submodules never run or resolve, and a module path can't leave the fetched tree.
 
 hk does not pin or verify a checksum for a downloaded module or package. The version in the URL, as in `https://github.com/jdx/hk/releases/download/vX.Y.Z/hk@X.Y.Z.zip`, is the only pin. The only check is that a downloaded package is a readable archive.
 

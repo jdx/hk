@@ -243,9 +243,11 @@ fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
 }
 
 /// Fetch the module's repository at its ref and extract its `.pkl` files to
-/// `dest/tree`. The work happens in a temporary directory beside `dest`,
-/// which is renamed into place when complete, so a concurrent hk sees either
-/// nothing or a whole tree. When two fetch at once, the first rename wins.
+/// `dest/tree`. The work happens in a temporary directory beside `dest`:
+/// the scratch repository in `repo.git` and the result in `out`, which alone
+/// is renamed into place when complete, so a concurrent hk sees either
+/// nothing or a whole tree and never the repository. When two fetch at
+/// once, the first rename wins.
 fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
     let root = cache_root();
     std::fs::create_dir_all(&root)
@@ -255,7 +257,8 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
         .tempdir_in(&root)
         .map_err(|e| format!("failed to create a directory in {}: {e}", root.display()))?;
     let git_dir = staging.path().join("repo.git");
-    let tree = staging.path().join("tree");
+    let out = staging.path().join("out");
+    let tree = out.join("tree");
 
     let url = module.remote_url();
     let what = module.display_repo();
@@ -269,7 +272,7 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
     };
     let commit = match init_and_fetch(&git_dir, &url, module, format) {
         Err(err) if format == "sha1" && err.contains("mismatched algorithms") => {
-            std::fs::remove_dir_all(&git_dir)
+            remove_dir_forced(&git_dir)
                 .map_err(|e| format!("failed to remove {}: {e}", git_dir.display()))?;
             init_and_fetch(&git_dir, &url, module, "sha256")?
         }
@@ -277,30 +280,25 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
     };
     extract_pkl_files(&git_dir, &commit, &tree)
         .map_err(|err| format!("failed to extract {what} (commit {commit}): {err}"))?;
-    std::fs::remove_dir_all(&git_dir).ok();
     let meta = serde_json::json!({
         "url": url,
         "ref": module.rev.as_str(),
         "commit": commit,
     });
-    std::fs::write(staging.path().join("source.json"), meta.to_string())
-        .map_err(|e| format!("failed to write to {}: {e}", staging.path().display()))?;
+    std::fs::write(out.join("source.json"), meta.to_string())
+        .map_err(|e| format!("failed to write to {}: {e}", out.display()))?;
 
-    let staged = staging.keep();
-    match std::fs::rename(&staged, dest) {
+    let renamed = std::fs::rename(&out, dest);
+    // Git makes its objects read-only, which Windows will not delete as is.
+    remove_dir_forced(staging.path()).ok();
+    match renamed {
         Ok(()) => Ok(()),
-        Err(_) if dest.join("tree").is_dir() => {
-            // Another hk finished first; its copy is the same commit.
-            std::fs::remove_dir_all(&staged).ok();
-            Ok(())
-        }
-        Err(err) => {
-            std::fs::remove_dir_all(&staged).ok();
-            Err(format!(
-                "failed to move the fetched copy of {what} to {}: {err}",
-                dest.display()
-            ))
-        }
+        // Another hk finished first; its copy is the same commit.
+        Err(_) if dest.join("tree").is_dir() => Ok(()),
+        Err(err) => Err(format!(
+            "failed to move the fetched copy of {what} to {}: {err}",
+            dest.display()
+        )),
     }
 }
 
@@ -353,8 +351,17 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
     match &module.rev {
         Rev::Tag(tag) => {
             let refspec = format!("+refs/tags/{tag}:refs/hk/fetched");
-            let args = fetch_args(&[&refspec], true);
-            if let Err(err) = git_strs(git_dir, &args) {
+            let mut fetched = git_strs(git_dir, &fetch_args(&[&refspec], true));
+            // A server or mirror that refuses shallow fetches may still
+            // serve the whole history.
+            if let Err(err) = &fetched
+                && !err.contains("couldn't find remote ref")
+                && !err.contains("mismatched algorithms")
+            {
+                debug!("shallow fetch of {what} failed, fetching full history: {err}");
+                fetched = git_strs(git_dir, &fetch_args(&[&refspec], false));
+            }
+            if let Err(err) = fetched {
                 if err.contains("couldn't find remote ref") {
                     let hint = if tag.len() >= 7 && tag.chars().all(|c| c.is_ascii_hexdigit()) {
                         " A commit must be named by its full SHA."
@@ -529,6 +536,33 @@ fn storable_path(path: &str) -> bool {
     })
 }
 
+/// Remove `path` and everything in it. Windows will not delete a read-only
+/// file, and git makes its objects read-only, so clear that and retry.
+fn remove_dir_forced(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            fn make_writable(path: &Path) {
+                if let Ok(meta) = std::fs::symlink_metadata(path) {
+                    let mut perms = meta.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    let _ = std::fs::set_permissions(path, perms);
+                    if meta.is_dir()
+                        && let Ok(entries) = std::fs::read_dir(path)
+                    {
+                        for entry in entries.flatten() {
+                            make_writable(&entry.path());
+                        }
+                    }
+                }
+            }
+            make_writable(path);
+            std::fs::remove_dir_all(path)
+        }
+        result => result,
+    }
+}
+
 /// `git` for the scratch repository `git_dir`, with the variables that tie
 /// git to the caller's repository removed, so a fetch from inside a git hook
 /// cannot touch the project, and with hooks read from a directory that does
@@ -540,11 +574,26 @@ fn git_command(git_dir: &Path) -> Command {
             cmd.env_remove(name);
         }
     }
-    // With nobody at a terminal (CI, an agent, the MCP server), a password
-    // prompt would hang the run; fail instead. Credential helpers and an SSH
-    // agent still apply.
+    // hk recognizes some failures by git's messages, which are translated.
+    cmd.env("LC_ALL", "C");
+    // With nobody at a terminal (CI, an agent, the MCP server), a password,
+    // passphrase or host key prompt would hang the run; fail instead.
+    // Credential helpers and an SSH agent still apply. git's own prompts
+    // honor GIT_TERMINAL_PROMPT; SSH opens /dev/tty itself, so git runs in
+    // a new session without a controlling terminal.
     if !console::user_attended_stderr() {
         cmd.env("GIT_TERMINAL_PROMPT", "0");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid is async-signal-safe and touches no memory.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+        }
     }
     let no_hooks = git_dir.join("no-hooks");
     cmd.arg("-c")
@@ -569,7 +618,9 @@ fn run(mut cmd: Command) -> Result<String, String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        // An `insteadOf` rule can put a token in the URL git reports.
+        let stderr =
+            crate::config::redact_url_credentials(String::from_utf8_lossy(&output.stderr).trim());
         Err(if stderr.is_empty() {
             format!("git exited with {}", output.status)
         } else {

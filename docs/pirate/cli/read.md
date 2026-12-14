@@ -13,7 +13,7 @@ sourceHash: f6f4d059201e
 
 Hand hk's Pkl modules to pkl as an external module reader
 
-pkl hails this call to read `hk:` modules, so yer charts can `amends "hk:/Config.pkl"` and `import "hk:/Builtins.pkl"` and get the modules of the hk aboard instead of a pinned package, with no boat sent ashore. It also hands over modules from git repositories, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`, sending a boat ashore once with the system git and keepin' them in hk's locker. It speaks Pkl's external reader protocol on stdin and stdout and isn't meant to be hailed by hand. Enter it in a PklProject:
+pkl hails this call to read `hk:` modules, so yer charts can `amends "hk:/Config.pkl"` and `import "hk:/Builtins.pkl"` and get the modules of the hk aboard instead of a pinned package, with no boat sent ashore. It also hands over modules from other ships' git charts, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`, sending a boat ashore once with the system git and keepin' them in hk's locker. It speaks Pkl's external reader protocol on stdin and stdout and isn't meant to be hailed by hand. Enter it in a PklProject:
 
     evaluatorSettings {
       externalModuleReaders {

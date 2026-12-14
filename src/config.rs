@@ -1350,7 +1350,7 @@ fn pklr_error_report(error: &pklr::Error) -> eyre::Report {
 /// (`https://user:token@mirror.example/`), and pklr echoes the rewritten URL
 /// in its download errors. The user-info runs through the last `@` before the
 /// path, so a password that itself contains `@` is hidden too.
-fn redact_url_credentials(text: &str) -> String {
+pub(crate) fn redact_url_credentials(text: &str) -> String {
     static USERINFO: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@").unwrap());
     USERINFO.replace_all(text, "${1}***@").into_owned()
@@ -1378,7 +1378,8 @@ fn handle_pklr_eval_error(error: &str, path: &Path) -> eyre::Report {
 fn git_module_not_found_hint(error: &str) -> Option<String> {
     let prefix = format!("Import not found: hk:/{}", crate::pkl_git::PREFIX);
     let start = error.find(&prefix)? + prefix.len();
-    let rest = error[start..].split_whitespace().next()?;
+    // The URI runs to the end of its line; a path can contain spaces.
+    let rest = error[start..].lines().next()?.trim_end();
     Some(crate::pkl_git::not_found_message(rest))
 }
 
@@ -2046,6 +2047,11 @@ mod tests {
         assert!(hint.contains("github.com/acme/cfg@v1"), "{hint}");
         assert!(hint.contains("`lib/x.pkl`"), "{hint}");
         assert!(git_module_not_found_hint("Import not found: hk:/Nope.pkl").is_none());
+        let spaced = git_module_not_found_hint(
+            "Import not found: hk:/git/h.example/o/r@v1/my dir/x.pkl\nmore",
+        )
+        .unwrap();
+        assert!(spaced.contains("`my dir/x.pkl`"), "{spaced}");
     }
 
     #[test]

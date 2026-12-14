@@ -302,3 +302,20 @@ PKL
     run find "$TEST_TEMP_DIR" -maxdepth 1 -name 'ran-*'
     assert_output ""
 }
+
+@test "a token in an insteadOf URL stays out of fetch errors" {
+    # Port 9 (discard) on loopback refuses the connection, so no network.
+    git config --global url."https://hk-user:SECRET-TOKEN@127.0.0.1:9/".insteadOf "https://secret.example.com/"
+    echo 'amends "hk:/git/secret.example.com/acme/cfg@v1/hk.pkl"' >hk.pkl
+
+    run hk validate
+    assert_failure
+    assert_output --partial "failed to fetch secret.example.com/acme/cfg@v1"
+    refute_output --partial "SECRET-TOKEN"
+
+    if command -v pkl >/dev/null 2>&1; then
+        run pkl eval --external-module-reader "hk=$(command -v hk) read" hk.pkl
+        assert_failure
+        refute_output --partial "SECRET-TOKEN"
+    fi
+}
