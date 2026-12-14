@@ -217,6 +217,15 @@ impl Baseline {
     /// written through, and an existing file keeps its permissions.
     pub fn write(&self, path: &Path) -> Result<()> {
         use std::io::Write;
+        self.entries
+            .values()
+            .try_fold(0usize, |sum, count| sum.checked_add(*count))
+            .ok_or_else(|| {
+                eyre::eyre!(
+                    "failed to write baseline {}: finding counts are too large",
+                    path.display()
+                )
+            })?;
         let write = || -> std::io::Result<()> {
             let target = match path.symlink_metadata() {
                 Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)?,
@@ -287,6 +296,9 @@ struct StepState {
     /// A check of this step failed without findings hk could read, or was
     /// stopped, so its findings are not all known.
     unknown: bool,
+    /// Whether an update passed a failed check of this step on findings it
+    /// would record.
+    accepted: bool,
     /// Findings outside the repository, which the file cannot record.
     outside: usize,
 }
@@ -449,6 +461,25 @@ impl Run {
     }
 
     /// Steps whose findings this run did not all learn.
+    /// Record that an update passed a failed check of `step` because it
+    /// would record the check's findings.
+    pub fn mark_accepted(&self, step: &str) {
+        self.with_state(step, |state| state.accepted = true);
+    }
+
+    /// Steps an update passed a failed check of without recording its
+    /// findings, as the step's findings are not all known and its entries
+    /// are kept.
+    pub fn unrecorded_steps(&self) -> Vec<String> {
+        self.steps
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, state)| state.unknown && state.accepted)
+            .map(|(step, _)| step.clone())
+            .collect()
+    }
+
     pub fn unknown_steps(&self) -> Vec<String> {
         self.steps
             .lock()
@@ -940,6 +971,29 @@ mod tests {
         baseline.write(&fresh).unwrap();
         let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
         assert_ne!(mode & 0o077, 0, "a new file is not owner-only: {mode:o}");
+    }
+
+    #[test]
+    fn write_refuses_counts_that_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.json");
+        std::fs::write(&path, "old").unwrap();
+        let mut baseline = baseline_of(&[finding(FILE_A, 1, "r", "m")]);
+        baseline
+            .entries
+            .insert(Key::of(&finding(FILE_B, 1, "r", "n")).unwrap(), usize::MAX);
+        assert!(baseline.write(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+    }
+
+    #[test]
+    fn an_update_that_could_not_record_what_it_passed_says_so() {
+        let run = run(&[], Mode::Update);
+        run.judge("lint", &[finding(FILE_A, 1, "r", "m")]);
+        run.mark_accepted("lint");
+        assert!(run.unrecorded_steps().is_empty());
+        run.mark_unknown("lint");
+        assert_eq!(run.unrecorded_steps(), vec!["lint".to_string()]);
     }
 
     #[test]

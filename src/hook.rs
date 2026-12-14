@@ -2714,6 +2714,15 @@ fn finish_baseline(
             let after = updated.total();
             if baseline.mode == Mode::Update {
                 info!("{path}: {after} finding{} recorded", plural(after));
+                // A check passed only because its findings would be recorded,
+                // but they were not: the run must not pass on them.
+                let unrecorded = baseline.unrecorded_steps();
+                if !unrecorded.is_empty() {
+                    eyre::bail!(
+                        "{}: a check failed on findings this update did not record, as the step's findings are not all known; fix what kept them from being read and update again",
+                        unrecorded.join(", ")
+                    );
+                }
             } else {
                 let removed = before.saturating_sub(after);
                 info!(

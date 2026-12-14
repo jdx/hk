@@ -266,6 +266,11 @@ for f in "$@"; do
         status=1
     done
 done
+if [ -n "$EMPTY_WHEN_CLEAN" ] && [ -z "$results" ]; then
+    # Valid JSON, but not a report of what was analyzed.
+    printf '{"runs":[{}]}\n'
+    exit 0
+fi
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"sarif-todo"}},"results":[%s]}]}\n' "$results"
 exit $status
 EOF
@@ -305,6 +310,14 @@ EOF
     git checkout -q c.txt
     TRUNCATE=1 run hk check --all
     assert_failure
+
+    # An update that passed a failed job on findings it then could not
+    # record, as another job's report was incomplete, fails.
+    rm hk-baseline.json
+    for i in 1 2 3 4 5 6; do printf 'clean\n' > "clean$i.txt"; done
+    HK_JOBS=4 EMPTY_WHEN_CLEAN=1 run hk check --all --update-baseline
+    assert_failure
+    assert_output --partial "a check failed on findings this update did not record"
 }
 
 @test "baseline: a passing check whose output can't be read keeps its entries" {

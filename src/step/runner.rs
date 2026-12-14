@@ -906,7 +906,11 @@ impl Step {
             return false;
         }
         baseline.record_checked(&self.name, &job.files);
-        judged.new == 0
+        let pass = judged.new == 0;
+        if pass && baseline.mode == crate::baseline::Mode::Update {
+            baseline.mark_accepted(&self.name);
+        }
+        pass
     }
 
     /// Leave out `check_diff` or `check_list_files` when it can't run with the
