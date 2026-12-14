@@ -424,7 +424,7 @@ The key is a SHA-256 of:
 
 - the hk version, the hand's name, the rendered command, the working directory, and the hand's `env`, `shell` and `stdin`;
 - the contents of each file in the cargo (not its modification time), or of the files `cache_inputs` matches;
-- the contents of every file named in `cache_config` that sits beside one of those files, in the hand's directory, or in any of their parent directories up to the filesystem root, including directories above the ship. Tools that look for their configuration upward stop at the first file they find, so hk keys on all of them;
+- the contents of every file named in `cache_config` that sits beside one of those files, in the hand's directory, or in any of their parent directories up to the filesystem root, including directories above the ship. Some tools stop at the first such file they find and others, such as EditorConfig (which `shfmt` reads), combine every one up to a file marked `root = true`, so hk keys on all of them;
 - for each executable named in `cache_tools`, the file it resolves to on the `PATH` the command sees, with that file's size, modification time and inode. Bringing another version aboard, at a new path or over the old file, changes the key.
 
 hk does not cache the check at all when it can't tell which version a tool is:
@@ -439,7 +439,7 @@ hk could ask the quartermaster which executable a shim runs, but `mise which` ta
 
 Change any of these inputs and the check runs again. Only a passing check is recorded, and only checks are skipped: `fix` commands always run.
 
-#### Inspections that read more than their cargo
+#### Inspections that read more than their cargo {#checks-that-read-more-than-their-files}
 
 `cache_inputs` globs (relative to the root of the ship, files git ignores excluded) replace the cargo in the key, so a whole-workspace check such as `cargo clippy` is skipped whenever none of them changed, however a hook selected the cargo. If none of the globs match a file, hk does not cache the check. If only some match, the key covers just the files that matched. `cache_config` adds to either the cargo or `cache_inputs`:
 

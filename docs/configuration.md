@@ -440,7 +440,7 @@ The key is a SHA-256 of:
 
 - the hk version, the step name, the rendered command, the working directory, and the step's `env`, `shell` and `stdin`;
 - the contents of each file in the job (not its modification time), or of the files `cache_inputs` matches;
-- the contents of every file named in `cache_config` that sits beside one of those files, in the step's directory, or in any of their parent directories up to the filesystem root, including directories above the repository. Tools that look for their configuration upward stop at the first file they find, so hk keys on all of them;
+- the contents of every file named in `cache_config` that sits beside one of those files, in the step's directory, or in any of their parent directories up to the filesystem root, including directories above the repository. Some tools stop at the first such file they find and others, such as EditorConfig (which `shfmt` reads), combine every one up to a file marked `root = true`, so hk keys on all of them;
 - for each executable named in `cache_tools`, the file it resolves to on the `PATH` the command sees, with that file's size, modification time and inode. Installing another version, at a new path or over the old file, changes the key.
 
 hk does not cache the check at all when it cannot tell which version a tool is:
