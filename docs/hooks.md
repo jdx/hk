@@ -181,7 +181,11 @@ Steps run concurrently, up to the job limit, unless coordination requires them t
 
 Locks prevent simultaneous writes; they do not choose the final style when tools disagree. Configure compatible rules or declare an explicit dependency.
 
-In a fix run, a step that only checks can pass before another step fixes the same file. To check each file once, after its fixes, add `depends` on the fixer to the check step. To catch the cases you have not ordered, set `recheck_after_fix = true` in `hk.pkl` (or `HK_RECHECK_AFTER_FIX=1`). It is off by default because it reads every file a fixer writes before and after the fix. With it on, when a fix changes the contents of a file that a check already passed, hk runs that check again on the same files after every step has finished, keeping the order of the first run (groups, `exclusive` and `depends`), and the run fails if the fixed file no longer passes. The progress line shows the second run as `(again, fmt changed its files)`.
+In a fix run, a step that only checks runs after the fixers of its files. Each of its jobs starts once every step in the same group that can fix one of the job's files has finished with them, so the check reads the files the run leaves behind, and a tool that caches results by file contents, such as mypy, is not run on contents about to change. A check of files no fixer selects starts straight away. This needs no `depends`.
+
+A check can still pass before a fix changes its files when a fixer `depends` on the check or is in a later group. To catch those, set `recheck_after_fix = true` in `hk.pkl` (or `HK_RECHECK_AFTER_FIX=1`). It is off by default because it reads every file a fixer writes before and after the fix. With it on, when a fix changes the contents of a file that a check already passed, hk runs that check again on the same files after every step has finished, keeping the order of the first run (groups, `exclusive` and `depends`), and the run fails if the fixed file no longer passes. The progress line shows the second run as `(again, fmt changed its files)`.
+
+Two cases are outside both the ordering and the recheck: a `fix` command that changes a file its step's `glob` does not select, and a check with `stomp = true`, which takes no locks and can read a file while a fixer is writing it.
 
 ## Allowing a step to fail
 

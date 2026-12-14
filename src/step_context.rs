@@ -1,4 +1,5 @@
 use crate::{
+    file_rw_locks::{FixerFiles, FixerId},
     hook::HookContext,
     step::{SharedBatchJobs, Step},
     step_depends::StepDepends,
@@ -24,6 +25,38 @@ pub struct StepContext {
     pub jobs_total: Mutex<usize>,
     pub jobs_remaining: Arc<Mutex<usize>>,
     pub status: Mutex<StepStatus>,
+    /// The files this step may still change, announced in a fix run so that
+    /// jobs that only check them wait for it. `None` for a step that fixes
+    /// nothing, outside a fix run, and once the step has finished.
+    pub fixer_files: Mutex<Option<FixerFiles>>,
+    /// The announced fixers this step's jobs do not wait for when they only
+    /// check, because those fixers wait for this step.
+    pub fixers_not_awaited: Arc<[FixerId]>,
+}
+
+/// Ends a step's fixer announcement when dropped, so that jobs waiting to
+/// check its files start however the step's task ends.
+pub struct FixerStepDone(pub Arc<StepContext>);
+
+impl Drop for FixerStepDone {
+    fn drop(&mut self) {
+        self.0.fixer_files.lock().unwrap().take();
+    }
+}
+
+/// Tells a step's fixer announcement that one of its jobs has finished with
+/// its files, when dropped.
+pub struct FixerJobDone {
+    ctx: Arc<StepContext>,
+    files: Vec<PathBuf>,
+}
+
+impl Drop for FixerJobDone {
+    fn drop(&mut self) {
+        if let Some(fixer_files) = &*self.ctx.fixer_files.lock().unwrap() {
+            fixer_files.finish_job(&self.files);
+        }
+    }
 }
 
 #[derive(Default, strum::EnumIs)]
@@ -37,6 +70,26 @@ pub enum StepStatus {
 }
 
 impl StepContext {
+    /// Narrow this step's fixer announcement to the files of its `jobs`.
+    pub fn set_fixer_jobs(&self, jobs: &[crate::step_job::StepJob]) {
+        if let Some(fixer_files) = &*self.fixer_files.lock().unwrap() {
+            fixer_files.set_jobs(jobs.iter().map(|job| job.files.as_slice()));
+        }
+    }
+
+    /// A guard that reports a job over `files` finished when dropped, if this
+    /// step announced the files it fixes.
+    pub fn fixer_job(self: &Arc<Self>, files: &[PathBuf]) -> Option<FixerJobDone> {
+        self.fixer_files
+            .lock()
+            .unwrap()
+            .is_some()
+            .then(|| FixerJobDone {
+                ctx: self.clone(),
+                files: files.to_vec(),
+            })
+    }
+
     pub fn set_jobs_total(&self, count: usize) {
         *self.jobs_total.lock().unwrap() = count;
         *self.jobs_remaining.lock().unwrap() = count;
@@ -281,6 +334,8 @@ mod tests {
             jobs_total: Default::default(),
             jobs_remaining: Default::default(),
             status: Default::default(),
+            fixer_files: Default::default(),
+            fixers_not_awaited: Default::default(),
         }
     }
 

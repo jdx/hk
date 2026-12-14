@@ -37,7 +37,7 @@ After every timed sample, [tak](https://github.com/jdx/tak) checks that the resu
 
 ## Tool configurations
 
-Each configuration uses the tool's fastest setting that cannot cause overlapping writes. hk runs its steps in parallel and uses file locks to keep them from colliding. In fix runs the type checkers also take write locks, because mypy and tsc declare that their commands write caches. pre-commit and prek give each batch different files, and run black, ruff, and mypy as one process each with `require_serial`: black and ruff use every CPU themselves, and mypy needs all its files together. lefthook and prek also run read-only work concurrently, and run fixers concurrently where no file matches two of them.
+Each configuration uses the tool's fastest setting that cannot cause overlapping writes. hk runs its steps in parallel and uses file locks to keep them from colliding. In fix runs the type checkers start once the fixers of their files have finished, as they do in the other configurations, and take write locks, because mypy and tsc declare that their commands write caches. pre-commit and prek give each batch different files, and run black, ruff, and mypy as one process each with `require_serial`: black and ruff use every CPU themselves, and mypy needs all its files together. lefthook and prek also run read-only work concurrently, and run fixers concurrently where no file matches two of them.
 
 | Tool | Fixing | Checking |
 | --- | --- | --- |

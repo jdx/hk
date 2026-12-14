@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Result,
+    file_rw_locks::{FixerFiles, FixerId},
     hook::{HookContext, StepOrGroup},
     step::{CommandPrefix, Pattern, RunType, Script, SharedBatchJobs, Step},
     step_context::StepContext,
@@ -21,6 +22,15 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+/// How the steps of a group in a fix run wait for its fixers, by step name.
+#[derive(Default)]
+struct FixerWaits {
+    /// The files each fixer step may still change.
+    announced: HashMap<String, FixerFiles>,
+    /// The fixers each step that only checks does not wait for.
+    not_awaited: HashMap<String, Arc<[FixerId]>>,
+}
 
 #[serde_as]
 #[derive(Debug, Clone, Default, Deserialize, Serialize, Eq, PartialEq)]
@@ -240,6 +250,7 @@ impl StepGroup {
             .map(Arc::new)
             .collect::<Vec<_>>();
         let batch_jobs = Arc::new(SharedBatchJobs::new(steps.clone()));
+        let mut fixer_waits = self.announce_fixers(&ctx.hook_ctx)?;
         *ctx.hook_ctx.step_contexts.lock().unwrap() = self
             .steps
             .values()
@@ -257,6 +268,11 @@ impl StepGroup {
                         jobs_remaining: Arc::new(Mutex::new(0)),
                         jobs_total: Mutex::new(0),
                         status: Default::default(),
+                        fixer_files: Mutex::new(fixer_waits.announced.remove(&s.name)),
+                        fixers_not_awaited: fixer_waits
+                            .not_awaited
+                            .remove(&s.name)
+                            .unwrap_or_default(),
                     }),
                 )
             })
@@ -282,6 +298,7 @@ impl StepGroup {
                 let step_ctx = step_ctx.clone();
                 let hook_ctx = ctx.hook_ctx.clone();
                 async move {
+                    let _fixer_done = crate::step_context::FixerStepDone(step_ctx.clone());
                     let result = step
                         .clone()
                         .run_all_jobs(step_ctx.clone(), semaphore, fail_fast)
@@ -385,6 +402,130 @@ impl StepGroup {
             }
         }
         result
+    }
+
+    /// In a fix run, announce the files each fixer step of this group may
+    /// change, before any step starts: a job that only checks files then
+    /// waits until no fixer is left on them (see [`crate::file_rw_locks`]),
+    /// whichever of the two is ready first.
+    ///
+    /// A group with nothing but fixers, or with none, announces nothing.
+    fn announce_fixers(&self, hook_ctx: &HookContext) -> Result<FixerWaits> {
+        if hook_ctx.run_type != RunType::Fix
+            || self.steps.values().all(|step| step.fixes())
+            || !self.steps.values().any(|step| step.fixes())
+        {
+            return Ok(Default::default());
+        }
+        let files = hook_ctx.files();
+        let mut waits = FixerWaits::default();
+        let mut selected: HashMap<&str, HashSet<PathBuf>> = HashMap::new();
+        for step in self.steps.values().filter(|step| step.fixes()) {
+            let files = step.filter_files(&files)?;
+            waits.announced.insert(
+                step.name.clone(),
+                hook_ctx.file_locks.announce_fixer(&files),
+            );
+            selected.insert(&step.name, files.into_iter().collect());
+        }
+        // No fixer waits for a check unless one `depends` on a step of this
+        // group, so every check waits for every fixer of its files.
+        let in_group = |dep: &String| self.steps.contains_key(dep);
+        if !self
+            .steps
+            .values()
+            .any(|step| step.fixes() && step.depends.iter().any(in_group))
+        {
+            return Ok(waits);
+        }
+        for step in self.steps.values().filter(|step| step.waits_for_fixers()) {
+            let files = step.filter_files(&files)?;
+            selected.insert(&step.name, files.into_iter().collect());
+        }
+        let share_files = |check: &str, fixer: &str| !selected[check].is_disjoint(&selected[fixer]);
+        for (check, fixers) in self.fixers_not_awaited(share_files) {
+            let fixers = fixers
+                .iter()
+                .filter_map(|fixer| waits.announced.get(*fixer))
+                .map(FixerFiles::id)
+                .collect();
+            waits.not_awaited.insert(check.to_string(), fixers);
+        }
+        Ok(waits)
+    }
+
+    /// For each step that only checks, the fixer steps it must not wait for.
+    /// A stomp step takes no locks and waits for no fixer, so it has no entry
+    /// and claims nothing; only its `depends` count.
+    ///
+    /// A check waits for every fixer of its files, unless the fixer already
+    /// waits for the check: it `depends` on it, or on a step that waits for
+    /// it, where a check waits for the steps it `depends` on and for the
+    /// fixers it has claimed. Waiting for such a fixer would leave the two
+    /// waiting for each other. Checks claim fixers in the order the steps are
+    /// declared, so which fixers a check waits for never depends on timing.
+    ///
+    /// `share_files` says whether a check and a fixer select a file in
+    /// common. Those pairs claim first: a pair with no file in common has
+    /// nothing to wait for, and must not cost another check a fixer of its
+    /// files. The other pairs claim afterwards, where no wait forbids it,
+    /// because a step can name files later that it does not select now.
+    fn fixers_not_awaited(
+        &self,
+        share_files: impl Fn(&str, &str) -> bool,
+    ) -> HashMap<&str, Vec<&str>> {
+        /// Whether `from` waits for `to`, directly or through other steps.
+        fn waits_for<'a>(waits: &HashMap<&'a str, Vec<&'a str>>, from: &'a str, to: &str) -> bool {
+            let mut seen = HashSet::new();
+            let mut pending = vec![from];
+            while let Some(step) = pending.pop() {
+                for &next in waits.get(step).into_iter().flatten() {
+                    if next == to {
+                        return true;
+                    }
+                    if seen.insert(next) {
+                        pending.push(next);
+                    }
+                }
+            }
+            false
+        }
+        let mut waits: HashMap<&str, Vec<&str>> = self
+            .steps
+            .values()
+            .map(|step| {
+                let depends = step
+                    .depends
+                    .iter()
+                    .filter_map(|dep| self.steps.get(dep))
+                    .map(|dep| dep.name.as_str())
+                    .collect();
+                (step.name.as_str(), depends)
+            })
+            .collect();
+        let mut not_awaited: HashMap<&str, Vec<&str>> = HashMap::new();
+        let checks = || self.steps.values().filter(|step| step.waits_for_fixers());
+        let fixers = || self.steps.values().filter(|step| step.fixes());
+        let pairs = || checks().flat_map(|check| fixers().map(move |fixer| (check, fixer)));
+        for sharing in [true, false] {
+            for (check, fixer) in pairs() {
+                if share_files(&check.name, &fixer.name) != sharing {
+                    continue;
+                }
+                if waits_for(&waits, &fixer.name, &check.name) {
+                    not_awaited
+                        .entry(check.name.as_str())
+                        .or_default()
+                        .push(fixer.name.as_str());
+                } else {
+                    waits
+                        .entry(check.name.as_str())
+                        .or_default()
+                        .push(fixer.name.as_str());
+                }
+            }
+        }
+        not_awaited
     }
 
     pub(crate) fn files_in_contention_for(
@@ -529,6 +670,101 @@ mod tests {
         // A second failure racing in keeps the flag.
         mark_failure_abort(&failed, &aborted);
         assert!(aborted.load(Ordering::SeqCst));
+    }
+
+    /// A group of steps, each `(name, whether it fixes, depends)`.
+    fn group_of(steps: &[(&str, bool, &[&str])]) -> StepGroup {
+        let steps = steps.iter().map(|&(name, fixes, depends)| {
+            let command = Some("true".parse().unwrap());
+            let step = Step {
+                name: name.to_string(),
+                depends: depends.iter().map(|dep| dep.to_string()).collect(),
+                check: if fixes { None } else { command.clone() },
+                fix: if fixes { command } else { None },
+                ..Default::default()
+            };
+            (name.to_string(), step)
+        });
+        StepGroup {
+            steps: steps.collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_check_does_not_wait_for_the_fixers_that_depend_on_it() {
+        let group = group_of(&[
+            ("lint", false, &[]),
+            ("fmt", true, &[]),
+            ("after-lint", true, &["lint"]),
+            ("after-both", true, &["fmt", "after-lint"]),
+            ("after-fmt", true, &["fmt", "missing"]),
+            ("looped", true, &["looped", "fmt"]),
+            ("lint-after-fmt", false, &["fmt"]),
+        ]);
+        // `lint-after-fmt` waits for every fixer, the ones behind `lint` too.
+        assert_eq!(
+            group.fixers_not_awaited(|_, _| true),
+            HashMap::from([("lint", vec!["after-lint", "after-both"])])
+        );
+    }
+
+    #[test]
+    fn checks_do_not_wait_for_each_other_through_fixers() {
+        // `first` waits for `after-second`, which waits for `second`. Were
+        // `second` to wait for `after-first`, which waits for `first`, the
+        // four would wait for one another.
+        let group = group_of(&[
+            ("first", false, &[]),
+            ("second", false, &[]),
+            ("after-second", true, &["second"]),
+            ("after-first", true, &["first"]),
+        ]);
+        assert_eq!(
+            group.fixers_not_awaited(|_, _| true),
+            HashMap::from([
+                ("first", vec!["after-first"]),
+                ("second", vec!["after-second", "after-first"]),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_stomp_check_claims_no_fixer() {
+        // `first` waits for no fixer, so `after-first` does not wait for
+        // `second` through it, and `second` can wait for `after-first`.
+        let mut group = group_of(&[
+            ("first", false, &[]),
+            ("second", false, &[]),
+            ("after-second", true, &["second"]),
+            ("after-first", true, &["first"]),
+        ]);
+        group.steps.get_mut("first").unwrap().stomp = true;
+        assert_eq!(
+            group.fixers_not_awaited(|_, _| true),
+            HashMap::from([("second", vec!["after-second"])])
+        );
+    }
+
+    #[test]
+    fn a_check_waits_first_for_the_fixers_of_its_files() {
+        // `first` and `after-second` share no file, so `first` has nothing to
+        // wait for there. `second` shares one with `after-first` and waits
+        // for it; `first` then cannot wait for `after-second`.
+        let group = group_of(&[
+            ("first", false, &[]),
+            ("second", false, &[]),
+            ("after-second", true, &["second"]),
+            ("after-first", true, &["first"]),
+        ]);
+        let share_files = |check: &str, fixer: &str| (check, fixer) == ("second", "after-first");
+        assert_eq!(
+            group.fixers_not_awaited(share_files),
+            HashMap::from([
+                ("first", vec!["after-second", "after-first"]),
+                ("second", vec!["after-second"]),
+            ])
+        );
     }
 
     #[test]

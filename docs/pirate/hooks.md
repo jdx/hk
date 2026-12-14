@@ -1,6 +1,6 @@
 ---
 description: Rig yer Git hooks, learn how hk picks the staged cargo, and command the fixes, the stowing of the hold, and the order the hands work in.
-sourceHash: 2525beddde2b
+sourceHash: 854370b12f06
 ---
 
 # Git hooks and stowing the hold
@@ -31,12 +31,12 @@ With the generated configuration:
 
 Step patterns, exclusions, ignore rules, and settings sift this selection further. Turning stashing on also changes the default selection to staged files.
 
-For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method decides whether untracked files are picked: `git` and `patch-file` pick tracked files only; `none` also picks the untracked files hk discovers. When ye leave `--stash` off, `HK_STASH` overrides the hook's setting.
+For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method decides whether untracked files are picked: `git` and `patch-file` pick tracked files only; `none` also picks the untracked files hk discovers. When ye leave `--stash` off, `HK_STASH`, then `git config hk.stash`, override the hook's setting.
 
-`HK_STASH_UNTRACKED=0` stops hk discovering untracked files or stowing them in the hold. Setting it to `1` allows discovery and stashing, but still leaves untracked files out of `--all` when stashing is on.
+`HK_STASH_UNTRACKED=0`, or `git config hk.stashUntracked false`, stops hk discovering untracked files or stowing them in the hold. Setting the variable to `1` allows discovery and stashing, but still leaves untracked files out of `--all` when stashing is on.
 
 ::: warning Mind ye: staged paths are not staged contents
-`--staged` does not stow unstaged changes in the hold. If a file carries both staged and unstaged edits, the command sees its working-tree contents, dock cargo and all. Use a hook set up with stashing when the staged version must be kept apart on its own. The one exception is the Git hook that `hk install --global` rigs across the whole fleet, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and pays no heed to `HK_STASH`, so a partial voyage stays partial.
+`--staged` does not stow unstaged changes in the hold. If a file carries both staged and unstaged edits, the command sees its working-tree contents, dock cargo and all. Use a hook set up with stashing when the staged version must be kept apart on its own. The one exception is the Git hook that `hk install --global` rigs across the whole fleet, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and pays no heed to `HK_STASH` and `hk.stash`, so a partial voyage stays partial.
 :::
 
 Use `hk run pre-commit --plan` to read the passage plan: the steps and files it picks, before any of them run.
@@ -99,9 +99,9 @@ Linters still work on whole files. Loading one hunk aboard does not keep a forma
 | `"patch-file"`      | For now, another name for the Git stash implementation |
 | `"none"` or `false` | Leave unstaged work where it lies                      |
 
-A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no stash setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
+A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no stash setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash), or for yer own clone, `git config hk.stash`.
 
-Untracked files are stowed along with the rest by default. `HK_STASH_UNTRACKED=0` also stops hk discovering them, which can help on very large worktrees but changes which files get picked.
+Untracked files are stowed along with the rest by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also stops hk discovering them, which can help on very large worktrees but changes which files get picked. It also means hk does not stage new files that a sailmaker creates, even ones matching an explicit [`stage`](/configuration) glob; add those with `git add`. When `HK_STASH_UNTRACKED` is set, it overrides `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
 
 Files marked with `git add -N` (intent to add) have no staged content, so hk sets them aside as well, even with `HK_STASH_UNTRACKED=0`. Steps don't receive them, and afterward hk brings them back up and marks them intent-to-add again.
 
@@ -182,7 +182,11 @@ All hands haul at once, up to the job limit, unless coordination makes some of t
 
 Locks stop two hands writing the same file at once; they don't choose the final style when tools disagree. Configure rules that agree, or declare an explicit dependency.
 
-In a fix run, a lookout can pass the cargo before a sailmaker mends the same file. To inspect each file once, after its mending, add `depends` on the sailmaker to the lookout's step. To catch the ones ye haven't ordered, set `recheck_after_fix = true` in `hk.pkl` (or `HK_RECHECK_AFTER_FIX=1`). It stays furled by default, for it reads every file a sailmaker touches before and after the mend. With it hoisted, when a mend changes the contents of a file a lookout already passed, hk sends that lookout over the same files again once every hand is done, keeping the order of the first run (groups, `exclusive` and `depends`), and the run fails if the mended file no longer passes. The progress line marks the second look `(again, fmt changed its files)`.
+In a fix run, a lookout waits for the sailmakers of its files. Each of its jobs starts once every step in the same group that can mend one of the job's files has finished with them, so the lookout reads the files the run leaves behind, and a tool that caches results by file contents, such as mypy, is not run on contents about to change. A lookout over files no sailmaker selects starts straight away. This needs no `depends`.
+
+A lookout can still pass the cargo before a mend changes its files when a sailmaker `depends` on the lookout or is in a later group. To catch those, set `recheck_after_fix = true` in `hk.pkl` (or `HK_RECHECK_AFTER_FIX=1`). It stays furled by default, for it reads every file a sailmaker touches before and after the mend. With it hoisted, when a mend changes the contents of a file a lookout already passed, hk sends that lookout over the same files again once every hand is done, keeping the order of the first run (groups, `exclusive` and `depends`), and the run fails if the mended file no longer passes. The progress line marks the second look `(again, fmt changed its files)`.
+
+Two cases lie outside both the ordering and the second look: a `fix` command that changes a file its step's `glob` does not select, and a lookout with `stomp = true`, which takes no locks and can read a file while a sailmaker is mending it.
 
 ## Letting a hand fail {#allowing-a-step-to-fail}
 
@@ -204,6 +208,11 @@ on a standing order, an environment variable:
 So `KNOWN_BROKEN=true git commit` will show a failed `cargo-check` but let
 the commit sail, while an ordinary `git commit` is still blocked by the same
 failure and hauled back to port.
+
+`allow_failure` decides the hook's result, not what a report may leave out. With
+`--sarif`, a `sarif` or `eslint-json` step whose check fails without printing
+its report still makes hk exit non-zero and write no SARIF file; see
+[diagnostics](/configuration#diagnostics).
 
 ## Commit-message hooks: the name ye christen her with {#commit-message-hooks}
 

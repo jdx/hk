@@ -732,6 +732,20 @@ impl Step {
         self.check_diff.is_some() && (self.apply_check_diff != Some(false) || self.fix.is_none())
     }
 
+    /// Whether a fix run can change files through this step: it has a `fix`
+    /// command, or a `check_diff` whose patch hk applies. Any other step only
+    /// checks, and in a fix run its jobs wait for the fixers of their files.
+    pub fn fixes(&self) -> bool {
+        self.fix.is_some() || self.applies_check_diff()
+    }
+
+    /// Whether the jobs of this step wait, in a fix run, for the fixers of
+    /// their files: it only checks, and it takes file locks. A stomp step
+    /// takes none, so it waits for nothing.
+    pub fn waits_for_fixers(&self) -> bool {
+        !self.fixes() && !self.stomp
+    }
+
     /// Whether fix mode can run `check_diff` under read locks and take write
     /// locks only on the files its patch names, to apply it. That needs a
     /// command declared read-only (`effect = "read"`); any other command could
