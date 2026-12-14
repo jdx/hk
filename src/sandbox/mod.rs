@@ -176,6 +176,8 @@ pub(crate) struct CommandSandbox {
     #[cfg(unix)]
     tmp_fd: Option<std::os::fd::OwnedFd>,
     writable: Vec<PathBuf>,
+    // Read only by the Linux and macOS launchers.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     network: bool,
 }
 
@@ -559,7 +561,13 @@ mod tests {
         let err = CommandSandbox::new(&root, &[&root], &["scratch/../..".to_string()], false)
             .err()
             .expect("scratch/../.. was accepted");
-        assert!(err.to_string().contains("does not exist"), "{err}");
+        // Windows resolves `..` before `scratch` exists, so it sees the
+        // repository's parent and refuses that instead.
+        let err = err.to_string();
+        assert!(
+            err.contains("does not exist") || err.contains("contains the work tree"),
+            "{err}"
+        );
         assert!(!root.join("scratch").exists());
         // An entry inside the work tree is still created.
         assert!(CommandSandbox::new(&root, &[&root], &[".cache/tool".to_string()], false).is_ok());
