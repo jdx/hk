@@ -52,12 +52,14 @@ mod types;
 
 // Re-export public API
 pub(crate) use command::argv_runner;
+pub(crate) use diff::patch_file_in_memory;
 pub(crate) use execution::drain_aborted_jobs;
 pub(crate) use execution::recheck_stale_checks;
 pub use expr_env::{EXPR_CTX, eval_condition};
 pub(crate) use git_env::without_local_git_env;
 pub(crate) use job_builder::SharedBatchJobs;
 pub(crate) use process_tree::cancel_running_steps;
+pub(crate) use runner::{check_diff_only, set_check_diff_only};
 pub use shell::ShellType;
 pub(crate) use shell::split_shell;
 #[cfg(test)]

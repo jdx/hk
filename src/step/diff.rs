@@ -128,6 +128,49 @@ impl Step {
     }
 }
 
+/// The contents of `file` after the patch `diff` printed for it, worked out in
+/// memory from `contents`; nothing is written. `Ok(None)` means the patch has
+/// no hunks for `file`.
+///
+/// `file` is relative to `base`, the directory the patch's absolute paths are
+/// made relative to. A step's `dir` can make the patch's paths relative to a
+/// subdirectory, so a file patch is for `file` when its path, with git's `a/`
+/// or `b/` prefix or without, is a trailing part of `file`. Only patches for
+/// one file are expected, as a run on that single file prints.
+pub(crate) fn patch_file_in_memory(
+    diff: &str,
+    base: &Path,
+    file: &Path,
+    contents: &str,
+) -> std::result::Result<Option<String>, String> {
+    if !looks_like_patch(diff) {
+        return Err("the output is not a unified diff".into());
+    }
+    let diff = normalize_diff_paths(diff);
+    let diff = relativize_diff_paths(&diff, base);
+    let diff = &*end_hunks_without_final_newline(&diff);
+    let mut current: Option<String> = None;
+    for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
+        let file_patch = file_patch.map_err(|err| err.to_string())?;
+        let PatchKind::Text(patch) = file_patch.patch() else {
+            return Err("binary patches are not supported".into());
+        };
+        let names_file = |strip: usize| match file_patch.operation().strip_prefix(strip) {
+            FileOperation::Modify { original, modified } => [original, modified]
+                .iter()
+                .any(|path| file.ends_with(Path::new(path.as_ref()))),
+            _ => false,
+        };
+        if !(names_file(0) || names_file(1)) {
+            continue;
+        }
+        let base_contents = current.as_deref().unwrap_or(contents);
+        let patched = diffy::apply(base_contents, patch).map_err(|err| err.to_string())?;
+        current = Some(patched);
+    }
+    Ok(current)
+}
+
 /// Why a patch wasn't applied.
 #[derive(Debug, PartialEq)]
 enum PatchError {
@@ -1117,5 +1160,47 @@ mod apply_patch_tests {
     fn output_without_a_patch_is_an_error() {
         let dir = dir_with(&[]);
         assert!(apply_patch("Issues were detected.\n", 0, dir.path()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod patch_file_in_memory_tests {
+    use super::patch_file_in_memory;
+    use std::path::Path;
+
+    const PATCH: &str = "--- a/x.txt\n+++ b/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+
+    #[test]
+    fn applies_a_patch_whose_path_is_relative_to_a_step_dir() {
+        let base = Path::new("/repo");
+        for file in ["x.txt", "sub/x.txt"] {
+            assert_eq!(
+                patch_file_in_memory(PATCH, base, Path::new(file), "one\ntwo\n").unwrap(),
+                Some("one\nTWO\n".to_string()),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_patches_for_other_files() {
+        let patched =
+            patch_file_in_memory(PATCH, Path::new("/repo"), Path::new("y.txt"), "one\ntwo\n");
+        assert_eq!(patched.unwrap(), None);
+    }
+
+    #[test]
+    fn makes_absolute_paths_relative_to_the_base() {
+        let patch = "--- /repo/x.txt\n+++ /repo/x.txt\n@@ -1 +1 @@\n-a\n+b\n";
+        let patched = patch_file_in_memory(patch, Path::new("/repo"), Path::new("x.txt"), "a\n");
+        assert_eq!(patched.unwrap(), Some("b\n".to_string()));
+    }
+
+    #[test]
+    fn rejects_output_that_is_no_patch_or_does_not_apply() {
+        let base = Path::new("/repo");
+        let file = Path::new("x.txt");
+        assert!(patch_file_in_memory("x.txt: not formatted\n", base, file, "one\ntwo\n").is_err());
+        assert!(patch_file_in_memory(PATCH, base, file, "other\ncontents\n").is_err());
     }
 }

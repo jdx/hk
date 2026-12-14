@@ -116,6 +116,7 @@ impl StepContext {
                     crate::settings::Settings::cli_output_format(),
                     &self.step.name,
                     "cancelled",
+                    &[],
                 );
                 self.progress.prop("show_step_progress", &false);
                 self.update_progress();
@@ -146,6 +147,10 @@ impl StepContext {
                     crate::settings::Settings::cli_output_format(),
                     &self.step.name,
                     "failed",
+                    &crate::structured_output::finished_step_diagnostics(
+                        &self.hook_ctx,
+                        &self.step,
+                    ),
                 );
                 self.progress.prop("show_step_progress", &false);
                 self.update_progress();
@@ -165,6 +170,10 @@ impl StepContext {
                     crate::settings::Settings::cli_output_format(),
                     &self.step.name,
                     "passed",
+                    &crate::structured_output::finished_step_diagnostics(
+                        &self.hook_ctx,
+                        &self.step,
+                    ),
                 );
                 self.progress.prop("show_step_progress", &false);
                 self.update_progress();

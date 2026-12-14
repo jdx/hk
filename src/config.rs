@@ -437,6 +437,14 @@ impl Config {
         Self::find_project_config_from(start, &Self::project_config_search_paths()).is_some()
     }
 
+    /// The project config hk loads when run from `start` or a directory below
+    /// it, and the project root that config belongs to.
+    pub fn project_config_and_root_from(start: &Path) -> Option<(PathBuf, PathBuf)> {
+        let config = Self::find_project_config_from(start, &Self::project_config_search_paths())?;
+        let root = Self::project_root_of(&config);
+        Some((config, root))
+    }
+
     /// `hk.local.pkl` is picked instead of the shared `hk.pkl`, not merged with
     /// it, so a local file that does not `amends` the shared file silently drops
     /// the whole shared configuration. Say so, unless the warning is hidden.

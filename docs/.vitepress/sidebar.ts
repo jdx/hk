@@ -42,6 +42,7 @@ export const sidebar: SidebarItem[] = [
       { text: "mise integration", link: "/mise_integration" },
       { text: "Troubleshooting", link: "/logging" },
       { text: "Coding agents", link: "/agents" },
+      { text: "Editors", link: "/editors" },
       {
         text: "Configuration examples",
         link: "/reference/examples/",

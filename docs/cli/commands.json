@@ -870,6 +870,16 @@
             ]
           },
           {
+            "name": "check-diff-only",
+            "usage": "--check-diff-only",
+            "help": "Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply.",
+            "help_first_line": "Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply.",
+            "short": [],
+            "long": ["check-diff-only"],
+            "hide": true,
+            "global": false
+          },
+          {
             "name": "help",
             "usage": "-h --help",
             "help": "Print help",
@@ -1859,6 +1869,47 @@
         "help_long": "Set up git hooks to run hk.\n\nThe recommended setup is `hk install --global`, which installs hooks once into the user's global git config (`~/.gitconfig`, or `~/.config/git/config` when that is the one git uses) so every repository on the machine picks them up automatically. In a project without an `hk.pkl`, the installed hook exits silently — no-op — so it's safe to enable everywhere. Requires Git 2.54+.\n\nWithout `--global`, hooks are installed into the current repo only. On Git 2.54+ this uses config-based hooks (`hook.<name>.command`), which keeps `.git/hooks/` untouched and composes cleanly with other hook managers. On older Git it falls back to writing script shims.\n\nIf hk is already configured globally (any `hook.hk-*` entry in the global git config), the per-repo install is skipped — and any stale local hooks are cleaned up — so the global install remains the single source of truth and hk doesn't fire twice per event. Pass `--force-local` to install local hooks anyway. The skip does not apply with `--legacy` or on Git older than 2.54, which cannot read the global hooks: there the local script shims are installed.",
         "name": "install",
         "aliases": ["i"],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
+      "lsp": {
+        "full_cmd": ["lsp"],
+        "usage": "lsp [--stdio]",
+        "subcommands": {},
+        "args": [],
+        "flags": [
+          {
+            "name": "stdio",
+            "usage": "--stdio",
+            "help": "Accepted and ignored: standard input and output is the only transport. Some editor clients pass it when they start a server",
+            "help_first_line": "Accepted and ignored: standard input and output is the only transport. Some editor clients pass it when they start a server",
+            "short": [],
+            "long": ["stdio"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": ["h"],
+            "long": ["help"],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": false,
+        "args_override_self": true,
+        "help": "Run a language server that shows hk's diagnostics in an editor (experimental)",
+        "help_long": "Run a language server that shows hk's diagnostics in an editor (experimental)\n\nSpeaks the Language Server Protocol on standard input and output. When a file is opened or saved, the server runs the check commands of the `check` hook's steps that select that file, as `hk check <file>` would, and publishes the findings of steps that set `diagnostic_format`. A failing step without a `diagnostic_format` shows as one diagnostic on the first line, with the step's output. Formatting a file returns the edits of the `check_diff` patches of the steps that select it; the server never writes files.\n\nOnly saved content is checked or formatted, because steps read files from disk. Steps in the `slow` profile are skipped unless `--slow` or `--profile slow` is passed. The project is found from each file's directory, as hk finds `hk.pkl` from the current directory, and changes to `.pkl` files re-check the open files.",
+        "name": "lsp",
+        "aliases": [],
         "hidden_aliases": [],
         "examples": [],
         "headings": []

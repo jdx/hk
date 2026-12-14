@@ -1,0 +1,210 @@
+//! Running `hk check` for the language server: one subprocess per request,
+//! read as a stream of JSONL events, and stopped when it is superseded.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+};
+use tokio_util::sync::CancellationToken;
+
+/// How long a superseded or cancelled run gets to stop its steps before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// How long to keep reading output after hk has exited, in case a step that
+/// outlived it still holds the pipe open.
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// Most bytes of hk's stderr kept to explain a run that produced no result.
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+/// How a run of `hk check` ended.
+pub(super) enum Outcome {
+    /// hk finished and wrote its result: the `run_completed` event's data.
+    Completed(Value),
+    /// The run was superseded or cancelled and stopped.
+    Cancelled,
+    /// hk could not run, or exited without a result, usually because its
+    /// configuration failed to load.
+    Failed(String),
+}
+
+/// The `hk` arguments that check `file` (absolute) with the check hook,
+/// running only check commands, never fixes.
+pub(super) fn check_args(
+    profiles: &[OsString],
+    file: &Path,
+    check_diff_only: bool,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = profiles.to_vec();
+    args.extend(
+        [
+            "--no-progress",
+            "check",
+            "--check",
+            "--no-stage",
+            "--format",
+            "jsonl",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    );
+    if check_diff_only {
+        args.push("--check-diff-only".into());
+    }
+    args.push("--".into());
+    args.push(file.into());
+    args
+}
+
+/// The `hk` executable to run: this one.
+fn hk_executable() -> std::io::Result<PathBuf> {
+    std::env::current_exe()
+}
+
+/// Run hk with `args` in `dir`, calling `on_event` with each JSONL event's
+/// name and data as it arrives, until it exits or `cancel` fires.
+pub(super) async fn run_hk(
+    dir: &Path,
+    args: &[OsString],
+    cancel: &CancellationToken,
+    mut on_event: impl FnMut(&str, &Value),
+) -> Outcome {
+    let executable = match hk_executable() {
+        Ok(executable) => executable,
+        Err(err) => return Outcome::Failed(format!("failed to locate the hk executable: {err}")),
+    };
+    let mut command = Command::new(executable);
+    command
+        .current_dir(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // Its own process group, so a run that does not stop can be killed with its steps.
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => return Outcome::Failed(format!("failed to start hk: {err}")),
+    };
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    let stderr = child.stderr.take().unwrap();
+    let stderr_task = tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let _ = stderr
+            .take(MAX_STDERR_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .await;
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let mut result = None;
+    let mut handle_line = |line: &str| {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let (Some(name), Some(data)) = (event["event"].as_str(), event.get("data")) else {
+            return;
+        };
+        if name == "run_completed" {
+            result = Some(data.clone());
+        }
+        on_event(name, data);
+    };
+    let mut exited = false;
+    loop {
+        tokio::select! {
+            line = stdout.next_line() => match line {
+                Ok(Some(line)) => handle_line(&line),
+                Ok(None) | Err(_) => break,
+            },
+            _ = child.wait(), if !exited => exited = true,
+            _ = cancel.cancelled() => {
+                let _ = super::super::mcp::stop_child(&mut child, STOP_GRACE).await;
+                return Outcome::Cancelled;
+            }
+        }
+        if exited {
+            // Read what hk wrote before it exited, but do not wait on a pipe
+            // that a step outliving hk keeps open.
+            let _ = tokio::time::timeout(DRAIN_GRACE, async {
+                while let Ok(Some(line)) = stdout.next_line().await {
+                    handle_line(&line);
+                }
+            })
+            .await;
+            break;
+        }
+    }
+    drop(handle_line);
+    let status = tokio::select! {
+        status = child.wait() => status,
+        _ = cancel.cancelled() => {
+            let _ = super::super::mcp::stop_child(&mut child, STOP_GRACE).await;
+            return Outcome::Cancelled;
+        }
+    };
+    if let Some(result) = result {
+        return Outcome::Completed(result);
+    }
+    let stderr = tokio::time::timeout(DRAIN_GRACE, stderr_task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    let reason = first_paragraph(&stderr).unwrap_or_else(|| match status {
+        Ok(status) => format!("hk exited ({status}) without a result"),
+        Err(err) => format!("failed to wait for hk: {err}"),
+    });
+    Outcome::Failed(reason)
+}
+
+/// The first blank-line-separated paragraph of `text`, without terminal colors.
+fn first_paragraph(text: &str) -> Option<String> {
+    let text = console::strip_ansi_codes(text);
+    let paragraph = text.trim().split("\n\n").next()?.trim();
+    (!paragraph.is_empty()).then(|| paragraph.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_args_never_fix_and_end_options_before_the_file() {
+        let args = check_args(&["--slow".into()], Path::new("/p/-odd name.rs"), false);
+        assert_eq!(
+            args,
+            [
+                "--slow",
+                "--no-progress",
+                "check",
+                "--check",
+                "--no-stage",
+                "--format",
+                "jsonl",
+                "--",
+                "/p/-odd name.rs"
+            ]
+            .map(OsString::from)
+        );
+        let args = check_args(&[], Path::new("/p/a.rs"), true);
+        assert!(args.contains(&OsString::from("--check-diff-only")));
+    }
+
+    #[test]
+    fn first_paragraph_strips_colors() {
+        assert_eq!(
+            first_paragraph("\n\x1b[31mError\x1b[0m: bad config\nmore\n\ndetail").as_deref(),
+            Some("Error: bad config\nmore")
+        );
+        assert_eq!(first_paragraph("  \n"), None);
+    }
+}
