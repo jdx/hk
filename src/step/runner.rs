@@ -833,7 +833,13 @@ impl Step {
                 return false;
             }
         };
-        let text = crate::diagnostics::parsed_text(format, &output.stdout, &output.combined_output);
+        // Cargo prints its JSON on stdout and its progress (`Checking ...`)
+        // on stderr, which would read as lines that are not Cargo JSON.
+        let text = if format == DiagnosticFormat::CargoJson {
+            output.stdout.as_str()
+        } else {
+            crate::diagnostics::parsed_text(format, &output.stdout, &output.combined_output)
+        };
         let tool = self.diagnostic_tool.as_deref().unwrap_or(&self.name);
         let parsed = crate::diagnostics::parse_segments(
             format,

@@ -2693,7 +2693,7 @@ fn finish_baseline(
         }
         for step in baseline.unknown_steps() {
             warn!(
-                "{step}: failed without findings hk could read, or was stopped; its baseline entries were kept"
+                "{step}: its findings are not all known (a check failed without findings hk could read, printed output hk could not fully read, or was stopped); its baseline entries were kept"
             );
         }
     }

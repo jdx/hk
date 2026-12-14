@@ -378,3 +378,50 @@ EOF
     assert_output --partial "3 findings in the baseline (hk-baseline.json) not shown"
     refute_output --partial "a.txt:2:1"
 }
+
+@test "baseline: cargo-json is matched on stdout, past Cargo's progress on stderr" {
+    # Like `cargo clippy --message-format=json`: JSON on stdout, progress on
+    # stderr, exit 101 when it finds something.
+    cat <<'EOF' > cargo.sh
+#!/bin/sh
+echo "    Checking proj v0.1.0" >&2
+status=0
+for f in "$@"; do
+    for line in $(grep -n TODO "$f" | cut -d: -f1); do
+        printf '{"reason":"compiler-message","message":{"message":"TODO left","level":"warning","code":{"code":"todo"},"spans":[{"file_name":"%s","line_start":%s,"column_start":1,"is_primary":true}]}}\n' "$f" "$line"
+        status=101
+    done
+done
+echo "    Finished dev profile" >&2
+exit $status
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["clippy"] {
+                glob = "*.txt"
+                check = "sh cargo.sh {{files}}"
+                diagnostic_format = "cargo-json"
+            }
+        }
+    }
+}
+EOF
+    git add . && git commit -qm cargo
+
+    run hk check --all --update-baseline
+    assert_success
+    run jq -r '.findings | map(.count // 1) | add' hk-baseline.json
+    assert_output "3"
+    run hk check --all
+    assert_success
+
+    # A fixed finding is pruned, which needs the passing run's files counted.
+    printf 'clean\n' > a.txt
+    run hk check --all --prune-baseline
+    assert_success
+    run jq -r '.findings | map(.count // 1) | add' hk-baseline.json
+    assert_output "2"
+}
