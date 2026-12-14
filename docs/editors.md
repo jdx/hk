@@ -18,9 +18,9 @@ Checks never fix: the server passes `--check`, so a `check` hook with `fix = tru
 
 ### Which steps run
 
-The server runs the steps of the `check` hook. For each file it finds the project the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from the directory that holds that config. A file outside any hk project gets no diagnostics and no edits, and a file that no step selects gets none either.
+The server runs the steps of the `check` hook. For each file it finds the project the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that project's root, which is the directory above `.config` for a `.config/hk.pkl`. hk stashes nothing for these runs, whatever the hook's `stash` setting, so steps read the saved file and other unstaged changes stay where they are. A file outside any hk project gets no diagnostics and no edits, and a file that no step selects gets none either.
 
-Steps in the `slow` profile sit out unless the server is started with `--slow` (or `--profile slow`), so a slow type check does not hold up every save. Other `--profile` flags are passed on to each check too.
+Steps in the `slow` profile sit out unless that profile is enabled, so a slow type check does not hold up every save. Start the server with `--slow` (or `--profile slow`) to enable it, or set `HK_PROFILE` or the `profiles` setting, which each check reads too. Other `--profile` flags are passed on to each check too.
 
 When a file is saved again while its check is still running, the server stops that check, with its steps, and starts a new one. Results of the stopped check are never shown.
 
@@ -54,7 +54,7 @@ Other editors have not been tested. Any LSP client that can start a command for 
 
 - **Saved files only.** Steps read files from disk, so the server checks the saved file, not unsaved changes in the editor. Diagnostics refer to the saved contents and can be out of place in a buffer edited since.
 - **Formatting needs a saved buffer.** The edits are computed from the saved file, so a format request for a buffer whose text differs from the file on disk is refused with an error: save, then format. An editor that formats before writing the file (format on save) therefore gets that error when the buffer has unsaved changes. If the file or the buffer changes while hk computes the edits, the request fails instead of returning edits for other contents.
-- **Only `check_diff` formats.** A step formats only if it defines `check_diff`. Steps with only a `fix` command are not used for formatting, since running them would write the file. When two steps both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A patch longer than the 64 KiB a step's output is capped at in a structured result is skipped too.
+- **Only `check_diff` formats.** A step formats only if it defines `check_diff`. Steps with only a `fix` command are not used for formatting, since running them would write the file. When two steps both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A `check_diff` that fails without printing a patch, such as a formatter that cannot parse the file, makes the formatting request fail with its output.
 - **Findings in other files are not shown.** Only findings for the checked file are published. A step that checks a whole workspace, such as a type checker, can report others; they appear when those files are opened or saved.
 - **Columns.** hk does not know whether a tool counts columns in characters or bytes. The server treats them as characters, so a finding on a line with multi-byte characters can be a few columns off.
 

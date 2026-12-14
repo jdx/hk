@@ -59,7 +59,8 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// The LSP position of byte `offset` in `text`.
-pub(super) fn position_at(text: &str, offset: usize, encoding: Encoding) -> Value {
+#[cfg(test)]
+fn position_at(text: &str, offset: usize, encoding: Encoding) -> Value {
     let offset = offset.min(text.len());
     let before = &text[..offset];
     let line = before.matches('\n').count();
@@ -191,7 +192,16 @@ pub(super) fn text_edits(old: &str, new: &str, encoding: Encoding) -> Vec<Value>
     // Lines with their terminators, as `from_lines` splits them.
     let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
     let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
-    let old_offset = |line: usize| -> usize { old_lines[..line].iter().map(|l| l.len()).sum() };
+    // The position where line `line` of `old` starts. Past the last line of
+    // a text that does not end with a newline, that is the end of the text.
+    let line_start = |line: usize| -> Value {
+        match line.checked_sub(1).map(|last| old_lines[last]) {
+            Some(last) if line == old_lines.len() && !last.ends_with('\n') => {
+                json!({"line": line - 1, "character": encoding.width(last)})
+            }
+            _ => json!({"line": line, "character": 0}),
+        }
+    };
     // Adjacent changed hunks become one edit, so no two edits touch.
     let mut changes: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
     for op in diff.ops() {
@@ -212,8 +222,8 @@ pub(super) fn text_edits(old: &str, new: &str, encoding: Encoding) -> Vec<Value>
         .map(|(old_range, new_range)| {
             json!({
                 "range": {
-                    "start": position_at(old, old_offset(old_range.start), encoding),
-                    "end": position_at(old, old_offset(old_range.end), encoding),
+                    "start": line_start(old_range.start),
+                    "end": line_start(old_range.end),
                 },
                 "newText": new_lines[new_range].concat(),
             })
@@ -365,5 +375,23 @@ mod tests {
         assert!(names_file(&json!({"path": "/repo/src/a.rs"}), base, file));
         assert!(names_file(&json!({}), base, file));
         assert!(!names_file(&json!({"path": "a.rs"}), base, file));
+    }
+
+    #[test]
+    fn edits_at_the_end_of_text_without_a_final_newline_end_on_its_last_line() {
+        let old = "a\n😀b";
+        let edits = text_edits(old, "a\n😀c", Encoding::Utf16);
+        assert_eq!(
+            edits,
+            [json!({
+                "range": {
+                    "start": {"line": 1, "character": 0},
+                    "end": {"line": 1, "character": 3},
+                },
+                "newText": "😀c",
+            })]
+        );
+        let edits = text_edits(old, "a\n😀c", Encoding::Utf8);
+        assert_eq!(apply(old, &edits), "a\n😀c");
     }
 }

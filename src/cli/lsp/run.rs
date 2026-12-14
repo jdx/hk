@@ -36,7 +36,8 @@ pub(super) enum Outcome {
 }
 
 /// The `hk` arguments that check `file` (absolute) with the check hook,
-/// running only check commands, never fixes.
+/// running only check commands, never fixes. Nothing is stashed, so steps
+/// read the saved file and other files' unstaged changes stay in place.
 pub(super) fn check_args(
     profiles: &[OsString],
     file: &Path,
@@ -49,6 +50,8 @@ pub(super) fn check_args(
             "check",
             "--check",
             "--no-stage",
+            "--stash",
+            "none",
             "--format",
             "jsonl",
         ]
@@ -69,9 +72,12 @@ fn hk_executable() -> std::io::Result<PathBuf> {
 }
 
 /// Run hk with `args` in `dir`, calling `on_event` with each JSONL event's
-/// name and data as it arrives, until it exits or `cancel` fires.
+/// name and data as it arrives, until it exits or `cancel` fires. `config`,
+/// when given, is passed as `HK_FILE`, so a relative `HK_FILE` the server was
+/// started with does not resolve differently from `dir`.
 pub(super) async fn run_hk(
     dir: &Path,
+    config: Option<&Path>,
     args: &[OsString],
     cancel: &CancellationToken,
     mut on_event: impl FnMut(&str, &Value),
@@ -88,6 +94,9 @@ pub(super) async fn run_hk(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    if let Some(config) = config {
+        command.env("HK_FILE", config);
+    }
     // Its own process group, so a run that does not stop can be killed with its steps.
     #[cfg(unix)]
     command.process_group(0);
@@ -112,6 +121,9 @@ pub(super) async fn run_hk(
         }
         String::from_utf8_lossy(&kept).into_owned()
     });
+    // A process that outlives hk can hold its stderr open; stop reading when
+    // this run ends, whichever way it does.
+    let _stop_stderr = AbortOnDrop(stderr_task.abort_handle());
     let mut result = None;
     let mut handle_line = |line: &str| {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
@@ -178,6 +190,15 @@ pub(super) async fn run_hk(
     Outcome::Failed(reason)
 }
 
+/// Aborts a task when dropped.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The first blank-line-separated paragraph of `text`, without terminal colors.
 fn first_paragraph(text: &str) -> Option<String> {
     let text = console::strip_ansi_codes(text);
@@ -200,6 +221,8 @@ mod tests {
                 "check",
                 "--check",
                 "--no-stage",
+                "--stash",
+                "none",
                 "--format",
                 "jsonl",
                 "--",

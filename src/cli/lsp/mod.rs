@@ -39,8 +39,9 @@ use run::Outcome;
 /// files.
 ///
 /// Only saved content is checked or formatted, because steps read files from
-/// disk. Steps in the `slow` profile are skipped unless `--slow` or
-/// `--profile slow` is passed. The project is found from each file's directory,
+/// disk. Steps in the `slow` profile are skipped unless that profile is
+/// enabled: by `--slow` or `--profile slow`, or by `HK_PROFILE` or the
+/// `profiles` setting. The project is found from each file's directory,
 /// as hk finds `hk.pkl` from the current directory, and changes to `.pkl` files
 /// re-check the open files.
 #[derive(usage_rs::Args)]
@@ -86,6 +87,9 @@ fn serve(
         params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"]
             .as_bool()
             .unwrap_or(false);
+    let versioned_edits = params["capabilities"]["workspace"]["workspaceEdit"]["documentChanges"]
+        .as_bool()
+        .unwrap_or(false);
     let resolve_code_actions =
         params["capabilities"]["textDocument"]["codeAction"]["resolveSupport"]["properties"]
             .as_array()
@@ -114,6 +118,7 @@ fn serve(
         inner: Arc::new(Inner {
             connection: connection.clone(),
             encoding,
+            versioned_edits,
             profile_args,
             state: Mutex::new(State::default()),
             active_runs: (Mutex::new(0), Condvar::new()),
@@ -173,6 +178,9 @@ struct Server {
 struct Inner {
     connection: Arc<Connection>,
     encoding: Encoding,
+    /// Whether the client takes a versioned `documentChanges` edit, which it
+    /// refuses to apply to a newer version of the document.
+    versioned_edits: bool,
     /// `--profile` and `--slow` as `hk lsp` was given them, for each run.
     profile_args: Vec<OsString>,
     state: Mutex<State>,
@@ -209,16 +217,22 @@ struct Project {
     /// The git work tree root hk changes to, which diagnostic and patch paths
     /// are relative to.
     base: PathBuf,
+    /// The configuration file found, passed to hk when the server was started
+    /// with `HK_FILE`, which may be relative to another directory.
+    config: Option<PathBuf>,
 }
 
 impl Project {
     fn of(file: &Path) -> Option<Project> {
-        let (_, root) = Config::project_config_and_root_from(file.parent()?)?;
+        let (config, root) = Config::project_config_and_root_from(file.parent()?)?;
         let root = root.canonicalize().unwrap_or(root);
+        let config = crate::env::HK_FILE
+            .is_some()
+            .then(|| config.canonicalize().unwrap_or(config));
         let base = xx::file::find_up(&root, &[".git"])
             .and_then(|git| git.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| root.clone());
-        Some(Project { root, base })
+        Some(Project { root, base, config })
     }
 }
 
@@ -322,10 +336,8 @@ impl Server {
                     .unwrap_or_default()
                     .to_string();
                 self.spawn_request(request.id, move |inner, cancel| async move {
-                    match inner.format(&uri, &cancel).await {
-                        Ok(edits) => Ok(json!(edits)),
-                        Err(error) => Err(error),
-                    }
+                    let formatted = inner.format(&uri, &cancel).await?;
+                    Ok(json!(formatted.map(|formatted| formatted.edits)))
                 });
             }
             "textDocument/codeAction" => {
@@ -350,9 +362,13 @@ impl Server {
                     // Asked for by kind, as on save or from a source action
                     // menu: work out the edit now.
                     self.spawn_request(request.id, move |inner, cancel| async move {
+                        // Errors, such as a buffer with unsaved changes, mean
+                        // no action: code actions on save are asked for
+                        // before the buffer is written, and an error there
+                        // would interrupt every save.
                         Ok(match inner.format(&uri, &cancel).await {
-                            Ok(Some(edits)) if !edits.is_empty() => {
-                                json!([fix_all_action(&uri, Some(edits))])
+                            Ok(Some(formatted)) if !formatted.edits.is_empty() => {
+                                json!([inner.fix_all_action(&uri, Some(&formatted))])
                             }
                             _ => json!([]),
                         })
@@ -362,7 +378,7 @@ impl Server {
                     // works out if the action is picked.
                     self.inner.respond(Response::new_ok(
                         request.id,
-                        json!([fix_all_action(&uri, None)]),
+                        json!([self.inner.fix_all_action(&uri, None)]),
                     ));
                 } else {
                     self.inner.respond(Response::new_ok(request.id, json!([])));
@@ -374,8 +390,8 @@ impl Server {
                     .unwrap_or_default()
                     .to_string();
                 self.spawn_request(request.id, move |inner, cancel| async move {
-                    let edits = inner.format(&uri, &cancel).await?.unwrap_or_default();
-                    Ok(fix_all_action(&uri, Some(edits)))
+                    let formatted = inner.format(&uri, &cancel).await?.unwrap_or_default();
+                    Ok(inner.fix_all_action(&uri, Some(&formatted)))
                 });
             }
             _ => self.inner.respond(Response::new_err(
@@ -474,18 +490,11 @@ impl Server {
     }
 }
 
-/// The code action that applies every step's `check_diff` patch; `edits`
-/// is `None` until it is resolved.
-fn fix_all_action(uri: &str, edits: Option<Vec<Value>>) -> Value {
-    let mut action = json!({
-        "title": "Apply hk check_diff fixes",
-        "kind": FIX_ALL_KIND,
-        "data": {"uri": uri},
-    });
-    if let Some(edits) = edits {
-        action["edit"] = json!({"changes": {uri: edits}});
-    }
-    action
+/// The edits that format a document, and the version they were made for.
+#[derive(Default)]
+struct Formatted {
+    edits: Vec<Value>,
+    version: i64,
 }
 
 struct ResponseError {
@@ -521,6 +530,29 @@ impl Drop for RunGuard {
 }
 
 impl Inner {
+    /// The code action that applies every step's `check_diff` patch;
+    /// `formatted` is `None` until it is resolved. A client that supports it
+    /// gets an edit for the version formatted, which it does not apply to a
+    /// newer one; other clients get plain changes.
+    fn fix_all_action(&self, uri: &str, formatted: Option<&Formatted>) -> Value {
+        let mut action = json!({
+            "title": "Apply hk check_diff fixes",
+            "kind": FIX_ALL_KIND,
+            "data": {"uri": uri},
+        });
+        if let Some(Formatted { edits, version }) = formatted {
+            action["edit"] = if self.versioned_edits {
+                json!({"documentChanges": [{
+                    "textDocument": {"uri": uri, "version": version},
+                    "edits": edits,
+                }]})
+            } else {
+                json!({"changes": {uri: edits}})
+            };
+        }
+        action
+    }
+
     fn send(&self, message: Message) {
         let _ = self.connection.sender.send(message);
     }
@@ -542,20 +574,6 @@ impl Inner {
             "window/logMessage",
             json!({"type": kind, "message": message}),
         );
-    }
-
-    /// Show `message` as an error, once per message.
-    fn show_error_once(&self, message: &str) {
-        let first = self
-            .state
-            .lock()
-            .unwrap()
-            .shown_errors
-            .insert(message.to_string());
-        self.log(1, message);
-        if first {
-            self.notify("window/showMessage", json!({"type": 1, "message": message}));
-        }
     }
 
     fn publish(&self, uri: &str, diagnostics: Vec<Value>) {
@@ -617,13 +635,20 @@ impl Inner {
         format!("hk could not check files in {}: ", project.root.display())
     }
 
-    /// Whether `generation` is still the latest check of `uri`.
-    fn is_current(&self, uri: &str, generation: u64) -> bool {
-        let state = self.state.lock().unwrap();
-        state
+    /// Run `f` on the state if `generation` is still the latest check of
+    /// `uri`, deciding and acting under one lock.
+    fn if_current<R>(
+        &self,
+        uri: &str,
+        generation: u64,
+        f: impl FnOnce(&mut State) -> R,
+    ) -> Option<R> {
+        let mut state = self.state.lock().unwrap();
+        let current = state
             .documents
             .get(uri)
-            .is_some_and(|document| document.check.as_ref().map(|(g, _)| *g) == Some(generation))
+            .is_some_and(|document| document.check.as_ref().map(|(g, _)| *g) == Some(generation));
+        current.then(|| f(&mut state))
     }
 
     fn finish_check(
@@ -685,33 +710,45 @@ impl Inner {
     ) {
         let args = run::check_args(&self.profile_args, path, false);
         // Positions are worked out from the saved contents the steps read.
-        let text = || std::fs::read_to_string(path).unwrap_or_default();
-        let outcome = run::run_hk(&project.root, &args, cancel, |event, data| {
-            if event != "step_completed" {
-                return;
-            }
-            let Some(name) = data["name"].as_str() else {
-                return;
-            };
-            if let Some(diagnostics) = self.step_diagnostics(data, path, project, &text(), false) {
-                let update = IndexMap::from([(name.to_string(), diagnostics)]);
-                self.update_diagnostics(uri, generation, update, false);
-            }
-        })
+        // A file saved again while they run makes the findings stale: they
+        // are dropped, and the check that save starts replaces them.
+        let checked = std::fs::read_to_string(path).unwrap_or_default();
+        let still_saved = || std::fs::read_to_string(path).ok().as_deref() == Some(&*checked);
+        let outcome = run::run_hk(
+            &project.root,
+            project.config.as_deref(),
+            &args,
+            cancel,
+            |event, data| {
+                if event != "step_completed" || !still_saved() {
+                    return;
+                }
+                let Some(name) = data["name"].as_str() else {
+                    return;
+                };
+                if let Some(diagnostics) =
+                    self.step_diagnostics(data, path, project, &checked, false)
+                {
+                    let update = IndexMap::from([(name.to_string(), diagnostics)]);
+                    self.update_diagnostics(uri, generation, update, false);
+                }
+            },
+        )
         .await;
+        let prefix = Self::check_error_prefix(project);
         match outcome {
             Outcome::Completed(result) => {
                 // The project loads again, so a later failure is shown again;
                 // a run that a newer check replaced says nothing about that.
-                if self.is_current(uri, generation) {
-                    let prefix = Self::check_error_prefix(project);
-                    self.state
-                        .lock()
-                        .unwrap()
+                self.if_current(uri, generation, |state| {
+                    state
                         .shown_errors
                         .retain(|message| !message.starts_with(&prefix));
+                });
+                if !still_saved() {
+                    self.finish_check(uri, generation, None);
+                    return;
                 }
-                let text = text();
                 let diagnostics = result["steps"]
                     .as_array()
                     .into_iter()
@@ -720,7 +757,7 @@ impl Inner {
                         let name = step["name"].as_str()?.to_string();
                         Some((
                             name,
-                            self.step_diagnostics(step, path, project, &text, true)?,
+                            self.step_diagnostics(step, path, project, &checked, true)?,
                         ))
                     })
                     .collect();
@@ -728,16 +765,22 @@ impl Inner {
             }
             Outcome::Cancelled => {}
             Outcome::Failed(reason) => {
-                // A run a later save or reload replaced says nothing about
-                // the current state.
-                if cancel.is_cancelled() || !self.is_current(uri, generation) {
-                    return;
-                }
                 // Usually the configuration failed to load, which every file
-                // of the project hits, so the error names the project.
-                let prefix = Self::check_error_prefix(project);
-                self.show_error_once(&format!("{prefix}{reason}"));
-                self.finish_check(uri, generation, Some(IndexMap::new()));
+                // of the project hits, so the error names the project. A run
+                // a later save or reload replaced says nothing about the
+                // current state, so it shows nothing.
+                let message = format!("{prefix}{reason}");
+                let shown = self.if_current(uri, generation, |state| {
+                    if state.shown_errors.insert(message.clone()) {
+                        // Sent under the lock, so a newer check cannot
+                        // clear the error before it is shown.
+                        self.notify("window/showMessage", json!({"type": 1, "message": message}));
+                    }
+                });
+                if shown.is_some() {
+                    self.log(1, &message);
+                    self.finish_check(uri, generation, Some(IndexMap::new()));
+                }
             }
         }
     }
@@ -750,7 +793,7 @@ impl Inner {
         &self,
         uri: &str,
         cancel: &CancellationToken,
-    ) -> std::result::Result<Option<Vec<Value>>, ResponseError> {
+    ) -> std::result::Result<Option<Formatted>, ResponseError> {
         let (path, text, version) = {
             let state = self.state.lock().unwrap();
             let document = state.documents.get(uri).ok_or_else(|| {
@@ -778,7 +821,14 @@ impl Inner {
             ));
         }
         let args = run::check_args(&self.profile_args, &path, true);
-        let result = match run::run_hk(&project.root, &args, cancel, |_, _| {}).await {
+        let run = run::run_hk(
+            &project.root,
+            project.config.as_deref(),
+            &args,
+            cancel,
+            |_, _| {},
+        );
+        let result = match run.await {
             Outcome::Completed(result) => result,
             Outcome::Cancelled => {
                 return Err(ResponseError::new(
@@ -797,15 +847,25 @@ impl Inner {
         let mut formatted = saved.clone();
         for step in result["steps"].as_array().into_iter().flatten() {
             let name = step["name"].as_str().unwrap_or("step");
+            let patches = step["patches"].as_array().map_or(&[][..], Vec::as_slice);
+            // `check_diff` exits non-zero when it prints a patch; failing
+            // without one is an error, such as a file the formatter cannot
+            // parse, not a formatted file.
+            if step["status"] == "failed" && patches.is_empty() {
+                let output = step["output"].as_str().unwrap_or_default().trim();
+                let mut message = format!("hk: step `{name}` failed without a patch");
+                if !output.is_empty() {
+                    message.push_str(": ");
+                    message.extend(output.chars().take(2000));
+                }
+                return Err(ResponseError::new(ErrorCode::RequestFailed, message));
+            }
             // Each patch is read in the directory its `check_diff` ran in.
-            for patch in step["patches"].as_array().into_iter().flatten() {
+            for patch in patches {
                 let dir = project.base.join(patch["dir"].as_str().unwrap_or_default());
                 let dir = dir.canonicalize().unwrap_or(dir);
-                let Ok(file) = real_path.strip_prefix(&dir) else {
-                    continue;
-                };
                 let text = patch["patch"].as_str().unwrap_or_default();
-                match crate::step::patch_file_in_memory(text, &dir, file, &formatted) {
+                match crate::step::patch_file_in_memory(text, &dir, &real_path, &formatted) {
                     Ok(Some(patched)) => formatted = patched,
                     Ok(None) => {}
                     Err(reason) => self.log(
@@ -829,6 +889,9 @@ impl Inner {
                 "the file changed while hk was formatting it",
             ));
         }
-        Ok(Some(convert::text_edits(&saved, &formatted, self.encoding)))
+        Ok(Some(Formatted {
+            edits: convert::text_edits(&saved, &formatted, self.encoding),
+            version,
+        }))
     }
 }

@@ -472,7 +472,13 @@ impl Step {
                 cache_inputs: self.cache_inputs.as_deref(),
             })
         };
-        let cache_key = if self.cache && job.run_type == RunType::Check && !self.interactive {
+        // A diff-only run must run `check_diff` to read its patch, so it
+        // neither reads nor records a cached pass.
+        let cache_key = if self.cache
+            && job.run_type == RunType::Check
+            && !self.interactive
+            && !check_diff_only()
+        {
             let key = cache_inputs();
             if let Some(key) = &key
                 && super::result_cache::hit(key)

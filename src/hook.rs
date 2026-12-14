@@ -594,9 +594,10 @@ impl HookContext {
 
     /// Under `--check-diff-only`, record the patch `stdout` a `check_diff`
     /// command of `step_name` printed in `dir`, so `hk lsp` can resolve its
-    /// paths against that directory.
+    /// paths against that directory. Output that is not a patch is not
+    /// recorded, so a step that failed without one reports no patch.
     pub fn record_check_diff_patch(&self, step_name: &str, dir: Option<&str>, stdout: &str) {
-        if !crate::step::check_diff_only() || stdout.trim().is_empty() {
+        if !crate::step::check_diff_only() || !crate::step::looks_like_patch(stdout) {
             return;
         }
         let mut patches = self.check_diff_patches_by_step.lock().unwrap();

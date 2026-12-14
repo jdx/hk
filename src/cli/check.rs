@@ -17,9 +17,13 @@ pub struct Check {
 
 impl Check {
     pub async fn run(self) -> crate::Result<()> {
+        let mut hook = self.hook;
         if self.check_diff_only {
             crate::step::set_check_diff_only();
+            // A hook with `fix = true` would otherwise run fix commands.
+            hook.check = true;
+            hook.fix = false;
         }
-        self.hook.run("check").await
+        hook.run("check").await
     }
 }

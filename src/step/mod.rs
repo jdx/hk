@@ -52,7 +52,7 @@ mod types;
 
 // Re-export public API
 pub(crate) use command::argv_runner;
-pub(crate) use diff::patch_file_in_memory;
+pub(crate) use diff::{looks_like_patch, patch_file_in_memory};
 pub(crate) use execution::drain_aborted_jobs;
 pub(crate) use execution::recheck_stale_checks;
 pub use expr_env::{EXPR_CTX, eval_condition};
@@ -150,6 +150,12 @@ fn hunk_lengths(line: &str) -> Option<(usize, usize)> {
 /// If some header pairs use git's `a/` and `b/` and others don't, the prefixes
 /// are removed, so one strip level applies to the whole patch.
 pub(crate) fn normalize_diff_paths(diff: &str) -> String {
+    normalize_diff_paths_in(diff, std::path::Path::new("."))
+}
+
+/// [`normalize_diff_paths`] for a patch printed in `dir`, where a tool's side
+/// directories (such as terraform's `old/` and `new/`) are looked for.
+pub(crate) fn normalize_diff_paths_in(diff: &str, dir: &std::path::Path) -> String {
     let lines = diff_lines(diff);
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     // The index in `out` of each header pair's `---` line.
@@ -164,7 +170,7 @@ pub(crate) fn normalize_diff_paths(diff: &str) -> String {
             && let (next_content, next_ending) = split_line_ending(next)
             && let Some(next_path) = next_content.strip_prefix("+++ ")
         {
-            let (old_path, new_path) = strip_labels(after_prefix, next_path)
+            let (old_path, new_path) = strip_labels(after_prefix, next_path, dir)
                 .unwrap_or_else(|| (after_prefix.to_string(), next_path.to_string()));
             let (old_path, new_path) = (quote_literal(&old_path), quote_literal(&new_path));
             headers.push(out.len());
@@ -327,7 +333,7 @@ pub(crate) fn creations_use_git_prefixes(diff: &str, base: &std::path::Path) -> 
 
 /// The header paths with a tool's side labels removed, or `None` if the pair
 /// carries none that hk knows.
-fn strip_labels(old: &str, new: &str) -> Option<(String, String)> {
+fn strip_labels(old: &str, new: &str, dir: &std::path::Path) -> Option<(String, String)> {
     // `go fix -diff`: both sides labelled.
     if let Some(old_path) = old.strip_suffix(" (old)")
         && let Some(new_path) = new.strip_suffix(" (new)")
@@ -338,7 +344,7 @@ fn strip_labels(old: &str, new: &str) -> Option<(String, String)> {
     if let Some(pair) = strip_side_suffixes(old, new) {
         return Some(pair);
     }
-    if let Some(pair) = relabel_sides(old, new) {
+    if let Some(pair) = relabel_sides(old, new, dir) {
         return Some(pair);
     }
     // gofmt: ".orig" on the "---" line only.
@@ -385,8 +391,9 @@ const SIDE_DIRECTORIES: &[(&str, &str)] = &[
 /// `a/<path>` and `b/<path>` for header paths `<old>/<path>` and `<new>/<path>`
 /// under a known pair of side directories, or `None` for any other pair.
 /// Tab-separated timestamps are kept.
-fn relabel_sides(old: &str, new: &str) -> Option<(String, String)> {
-    relabel_sides_with(old, new, |dir| std::path::Path::new(dir).is_dir())
+/// The side directories are looked for in `dir`.
+fn relabel_sides(old: &str, new: &str, dir: &std::path::Path) -> Option<(String, String)> {
+    relabel_sides_with(old, new, |side| dir.join(side).is_dir())
 }
 
 /// [`relabel_sides`], with `is_dir` telling whether a top-level directory

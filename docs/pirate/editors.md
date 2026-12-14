@@ -1,5 +1,5 @@
 ---
-sourceHash: 8230c6f61be1
+sourceHash: ba9304744ab6
 ---
 
 # Hosts at the chart table: editors
@@ -22,9 +22,9 @@ A check never mends the canvas: the server passes `--check`, so a `check` hook w
 
 ### Which hands haul {#which-steps-run}
 
-The server musters the hands of the `check` hook. For each file it finds the ship the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from the directory that holds those charts. A file outside any hk ship gets no diagnostics and no edits, and so does a file that no hand selects.
+The server musters the hands of the `check` hook. For each file it finds the ship the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that ship's root, which is the deck above `.config` for a `.config/hk.pkl`. hk stows nothing in the stash for these runs, whatever the hook's `stash` setting, so hands read the saved file and other unstaged changes stay where they lie. A file outside any hk ship gets no diagnostics and no edits, and so does a file that no hand selects.
 
-Hands in the `slow` profile sit this one out unless the server is started with `--slow` (or `--profile slow`), so a slow type check doesn't hold up every save. Other `--profile` flags are passed on to each check too.
+Hands in the `slow` profile sit this one out unless that profile is enabled, so a slow type check doesn't hold up every save. Start the server with `--slow` (or `--profile slow`) to call them up, or set `HK_PROFILE` or the `profiles` setting, which each check reads too. Other `--profile` flags are passed on to each check too.
 
 When a file is saved again while its check is still hauling, the server stops that check, its hands with it, and starts a new one. What the stopped check found is never shown.
 
@@ -58,7 +58,7 @@ No other host has been tried yet. Any LSP client that can start a command for al
 
 - **Saved files only.** The hands read files from disk, so the server inspects the saved file, not unsaved changes in the host. Diagnostics point at the saved contents and can sit out of place in a buffer edited since.
 - **Formatting needs a saved buffer.** The edits are worked out from the saved file, so a format request for a buffer whose text differs from the file on disk is refused with an error: save, then format. A host that formats before writing the file (format on save) gets that error when the buffer has unsaved changes. If the file or the buffer changes while hk works out the edits, the request fails rather than return edits for other contents.
-- **Only `check_diff` formats.** A hand formats only if it defines `check_diff`. Hands with only a `fix` command aren't used for formatting, since running them would write the file. When two hands both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A patch longer than the 64 KiB a hand's output is capped at in a structured result is skipped too.
+- **Only `check_diff` formats.** A hand formats only if it defines `check_diff`. Hands with only a `fix` command aren't used for formatting, since running them would write the file. When two hands both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A `check_diff` that fails without printing a patch, such as a formatter that can't make sense of the file, makes the formatting request fail with its output.
 - **Findings in other files aren't shown.** Only findings for the checked file are published. A hand that inspects a whole workspace, such as a type checker, can report others; they show when those files are opened or saved.
 - **Columns.** hk can't tell whether a tool counts columns in characters or bytes. The server takes them as characters, so a finding on a line with multi-byte characters can be a few columns off.
 

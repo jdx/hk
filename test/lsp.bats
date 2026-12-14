@@ -37,6 +37,7 @@ hooks {
             ["todo"] { glob = "*.txt"; check = "./lint.sh {{files}}"; diagnostic_format = "gcc" }
             ["upper"] { glob = "*.txt"; check = "! grep -q hello {{files}}"; check_diff = "./fmt.sh {{files}}" }
             ["subfmt"] { dir = "sub"; glob = "*.up"; check = "! grep -q hello {{files}}"; check_diff = "../fmt.sh {{files}}" }
+            ["badfmt"] { glob = "*.bad"; check_diff = "echo cannot parse; exit 2" }
             ["nofmt"] { glob = "*.md"; check = "echo nope; exit 1" }
             ["sleepy"] {
                 glob = "*.slow"
@@ -53,6 +54,7 @@ EOF
     mkdir sub
     printf 'hello\n' > sub/main.up
     printf 'hello\n' > main.up
+    printf 'x\n' > broken.bad
     git add -A
     git commit -qm init
 }
@@ -115,5 +117,6 @@ exited 0"
     assert_success
     assert_output "initialized hk
 formatting in a step dir edits sub/main.up
+failed formatter: hk: step \`badfmt\` failed without a patch: cannot parse
 exited 0"
 }

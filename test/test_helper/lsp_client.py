@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -82,11 +83,48 @@ def wait_for(predicate, what):
             return message
 
 
+def descendants(pid):
+    """The pids of every process below `pid`."""
+    table = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+    children = {}
+    for line in table.splitlines():
+        child, parent = (int(field) for field in line.split())
+        children.setdefault(parent, []).append(child)
+    found, pending = [], [pid]
+    while pending:
+        for child in children.get(pending.pop(), []):
+            found.append(child)
+            pending.append(child)
+    return found
+
+
+def stop_server():
+    """Ask the server to shut down, which stops its checks; failing that, kill
+    it and every process it started, whose checks run in their own groups."""
+    if server.poll() is not None:
+        return
+    try:
+        send({"id": -1, "method": "shutdown", "params": None})
+        send({"method": "exit", "params": None})
+        server.wait(timeout=15)
+        return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for pid in descendants(server.pid):
+        for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+            try:
+                kill()
+            except OSError:
+                pass
+    server.kill()
+    server.wait()
+
+
 def fail(reason):
     print(f"FAIL: {reason}", file=sys.stderr)
     for message in received:
         print(json.dumps(message), file=sys.stderr)
-    server.kill()
+    stop_server()
     sys.exit(1)
 
 
@@ -264,7 +302,7 @@ def scenario_unselected():
     found = diagnostics(uri, what="a publish for a file outside the project")
     check(found == [], f"outside file has diagnostics {found}")
     reply = format_request(uri)
-    check(reply.get("result") is None, f"outside file formatted: {reply}")
+    check("result" in reply and reply["result"] is None, f"outside file formatted: {reply}")
     print("outside file: no diagnostics, no edits")
     shutdown()
 
@@ -345,6 +383,11 @@ def scenario_subdir():
     ]
     check(reply["result"] == expected, f"unexpected edits {reply['result']}")
     print("formatting in a step dir edits sub/main.up")
+
+    # A formatter that fails without a patch is an error, not a clean file.
+    reply = format_request(open_file("broken.bad"))
+    check("error" in reply, f"a failed formatter returned edits: {reply}")
+    print(f"failed formatter: {reply['error']['message']}")
     shutdown()
 
 
@@ -359,5 +402,4 @@ SCENARIOS = {
 try:
     SCENARIOS[sys.argv[1]]()
 finally:
-    if server.poll() is None:
-        server.kill()
+    stop_server()

@@ -355,7 +355,7 @@ Run a language server that shows hk's diagnostics in an editor (experimental)
 
 Speaks the Language Server Protocol on standard input and output. When a file is opened or saved, the server runs the check commands of the `check` hook's steps that select that file, as `hk check <file>` would, and publishes the findings of steps that set `diagnostic_format`. A failing step without a `diagnostic_format` shows as one diagnostic on the first line, with the step's output. Formatting a file returns the edits of the `check_diff` patches of the steps that select it; the server never writes files.
 
-Only saved content is checked or formatted, because steps read files from disk. Steps in the `slow` profile are skipped unless `--slow` or `--profile slow` is passed. The project is found from each file's directory, as hk finds `hk.pkl` from the current directory, and changes to `.pkl` files re-check the open files.
+Only saved content is checked or formatted, because steps read files from disk. Steps in the `slow` profile are skipped unless that profile is enabled: by `--slow` or `--profile slow`, or by `HK_PROFILE` or the `profiles` setting. The project is found from each file's directory, as hk finds `hk.pkl` from the current directory, and changes to `.pkl` files re-check the open files.
 """#
     flag --stdio help="Accepted and ignored: standard input and output is the only transport. Some editor clients pass it when they start a server"
     flag "-h --help" help="Print help" action=help builtin=#true
