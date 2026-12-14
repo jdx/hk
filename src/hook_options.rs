@@ -142,6 +142,10 @@ pub(crate) struct HookOptions {
     /// first. Empty for a run with a single range or none.
     #[usage(skip)]
     pub ref_ranges: Vec<(String, String)>,
+    /// What this run does with the findings baseline; set by `hk check`'s
+    /// baseline flags. Other commands use the baseline as it is.
+    #[usage(skip)]
+    pub baseline_mode: crate::baseline::Mode,
 }
 
 impl HookOptions {

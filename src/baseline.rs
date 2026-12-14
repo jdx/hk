@@ -1,0 +1,810 @@
+//! A findings baseline: the findings a project already has, recorded in a
+//! committed file so that `hk check` fails only on findings that are not in it.
+//!
+//! A finding is matched by its step, its file, its rule and the first line of
+//! its message, never by its line or column, so code that moves keeps matching.
+//! The file holds how many findings share each key; a run that finds more of
+//! them than that has new ones.
+//!
+//! Only a step with a `diagnostic_format` whose `check` command runs in a check
+//! run is matched (see `Step::baseline_applies`). A job of such a step that
+//! exits non-zero passes when hk parsed at least one finding from its output,
+//! the parse was clean and every finding is in the baseline. Anything else
+//! keeps failing as it did without a baseline.
+
+use crate::Result;
+use crate::diagnostics::{Diagnostic, uri};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The version of the file format written by this hk.
+const VERSION: u32 = 1;
+
+/// What a check run does with the baseline file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Pass a check whose failure is only findings the baseline holds.
+    #[default]
+    Check,
+    /// Accept every finding, then record this run's findings in the file.
+    Update,
+    /// Match as in `Check`, then drop entries this run no longer finds.
+    Prune,
+    /// Ignore the baseline file.
+    Off,
+}
+
+/// What a finding is matched by. Line and column are left out so a finding
+/// that moves keeps matching.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Key {
+    pub step: String,
+    /// Relative to the repository root, with `/` separators.
+    pub path: Option<String>,
+    pub rule: Option<String>,
+    /// The first non-blank line of the message, trimmed.
+    pub message: String,
+}
+
+impl Key {
+    /// The key of `diagnostic`, or `None` when its file is outside the
+    /// repository, which a committed baseline cannot name.
+    pub fn of(diagnostic: &Diagnostic) -> Option<Key> {
+        let path = match &diagnostic.path {
+            Some(path) => Some(repo_path(path)?),
+            None => None,
+        };
+        Some(Key {
+            step: diagnostic.step.clone(),
+            path,
+            rule: diagnostic.rule.clone(),
+            message: first_line(&diagnostic.message).to_string(),
+        })
+    }
+
+    fn render(&self, count: usize) -> String {
+        #[derive(Serialize)]
+        struct Line<'a> {
+            step: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            path: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            rule: Option<&'a str>,
+            message: &'a str,
+            #[serde(skip_serializing_if = "is_one")]
+            count: usize,
+        }
+        serde_json::to_string(&Line {
+            step: &self.step,
+            path: self.path.as_deref(),
+            rule: self.rule.as_deref(),
+            message: &self.message,
+            count,
+        })
+        .expect("a baseline entry serializes")
+    }
+}
+
+fn is_one(count: &usize) -> bool {
+    *count == 1
+}
+
+fn one() -> usize {
+    1
+}
+
+fn first_line(message: &str) -> &str {
+    message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+}
+
+/// `path` relative to the repository root with `/` separators, or `None` for
+/// an absolute path outside it.
+fn repo_path(path: &str) -> Option<String> {
+    let as_path = Path::new(path);
+    let mut path = if as_path.is_absolute() {
+        uri::repo_relative(as_path)?.to_string_lossy().into_owned()
+    } else {
+        path.to_string()
+    };
+    if cfg!(windows) {
+        path = path.replace('\\', "/");
+    }
+    let mut rest = path.as_str();
+    while let Some(stripped) = rest.strip_prefix("./") {
+        rest = stripped;
+    }
+    Some(rest.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileEntry {
+    step: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    rule: Option<String>,
+    message: String,
+    #[serde(default = "one")]
+    count: usize,
+}
+
+#[derive(Deserialize)]
+struct File {
+    version: u32,
+    #[serde(default)]
+    findings: Vec<FileEntry>,
+}
+
+/// The recorded findings: how many of each key a run may report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Baseline {
+    pub entries: BTreeMap<Key, usize>,
+}
+
+impl Baseline {
+    pub fn parse(text: &str) -> Result<Self> {
+        let file: File = serde_json::from_str(text)?;
+        if file.version != VERSION {
+            eyre::bail!(
+                "unsupported baseline version {} (this hk reads version {VERSION})",
+                file.version
+            );
+        }
+        let mut entries = BTreeMap::new();
+        for entry in file.findings.into_iter().filter(|entry| entry.count > 0) {
+            let key = Key {
+                step: entry.step,
+                path: entry.path,
+                rule: entry.rule,
+                message: entry.message,
+            };
+            *entries.entry(key).or_default() += entry.count;
+        }
+        Ok(Self { entries })
+    }
+
+    /// The file's text: sorted, one finding per line, no timestamps.
+    pub fn render(&self) -> String {
+        let mut out = format!("{{\n  \"version\": {VERSION},\n  \"findings\": [");
+        let lines = self
+            .entries
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(key, count)| format!("\n    {}", key.render(*count)))
+            .collect::<Vec<_>>();
+        if lines.is_empty() {
+            out.push_str("]\n}\n");
+        } else {
+            out.push_str(&lines.join(","));
+            out.push_str("\n  ]\n}\n");
+        }
+        out
+    }
+
+    /// The baseline at `path`, or `None` when there is no file.
+    pub fn load(path: &Path) -> Result<Option<Self>> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text)
+                .map(Some)
+                .map_err(|err| eyre::eyre!("failed to read baseline {}: {err}", path.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(eyre::eyre!(
+                "failed to read baseline {}: {err}",
+                path.display()
+            )),
+        }
+    }
+
+    pub fn write(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, self.render())
+            .map_err(|err| eyre::eyre!("failed to write baseline {}: {err}", path.display()))
+    }
+
+    pub fn total(&self) -> usize {
+        self.entries.values().sum()
+    }
+}
+
+/// A finished job's findings after matching.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Judged {
+    pub new: usize,
+    pub baselined: usize,
+}
+
+#[derive(Debug, Default)]
+struct StepState {
+    /// How many findings of each key this run may still report.
+    remaining: HashMap<Key, usize>,
+    /// Every finding matched so far, and whether the baseline held it. A
+    /// finding two jobs both print is matched once.
+    seen: IndexMap<Diagnostic, bool>,
+    /// Files whose check finished with its findings known.
+    checked: BTreeSet<String>,
+    /// A check of this step failed without findings hk could read, or was
+    /// stopped, so its findings are not all known.
+    unknown: bool,
+    /// Findings outside the repository, which the file cannot record.
+    outside: usize,
+}
+
+impl StepState {
+    /// Whether this run says what the findings of `key` are now: its file was
+    /// checked, or reported on. A finding with no file is in scope when every
+    /// file was selected, or when this run reported one.
+    fn in_scope(&self, key: &Key, all_files: bool) -> bool {
+        match &key.path {
+            Some(path) => {
+                self.checked.contains(path)
+                    || self
+                        .seen
+                        .keys()
+                        .filter_map(Key::of)
+                        .any(|seen| seen.path.as_deref() == Some(path.as_str()))
+            }
+            None => all_files || self.seen.keys().any(|diagnostic| diagnostic.path.is_none()),
+        }
+    }
+}
+
+/// The baseline of one hook run and what the run found.
+#[derive(Debug)]
+pub struct Run {
+    pub path: PathBuf,
+    pub mode: Mode,
+    baseline: Baseline,
+    /// Whether the run selected every file (`--all`).
+    all_files: bool,
+    steps: Mutex<IndexMap<String, StepState>>,
+}
+
+impl Run {
+    pub fn new(path: PathBuf, mode: Mode, baseline: Baseline, all_files: bool) -> Self {
+        Self {
+            path,
+            mode,
+            baseline,
+            all_files,
+            steps: Mutex::new(IndexMap::new()),
+        }
+    }
+
+    /// The baseline as the run read it.
+    pub fn recorded(&self) -> &Baseline {
+        &self.baseline
+    }
+
+    fn with_state<T>(&self, step: &str, f: impl FnOnce(&mut StepState) -> T) -> T {
+        let mut steps = self.steps.lock().unwrap();
+        let state = steps.entry(step.to_string()).or_insert_with(|| StepState {
+            remaining: self
+                .baseline
+                .entries
+                .iter()
+                .filter(|(key, _)| key.step == step)
+                .map(|(key, count)| (key.clone(), *count))
+                .collect(),
+            ..Default::default()
+        });
+        f(state)
+    }
+
+    /// Match `diagnostics`, one job's findings, against what is left of the
+    /// baseline for `step`, using up an entry for each finding it holds.
+    pub fn judge(&self, step: &str, diagnostics: &[Diagnostic]) -> Judged {
+        let update = self.mode == Mode::Update;
+        self.with_state(step, |state| {
+            let mut judged = Judged::default();
+            for diagnostic in diagnostics {
+                let held = match state.seen.get(diagnostic) {
+                    Some(held) => *held,
+                    None => {
+                        let key = Key::of(diagnostic);
+                        if key.is_none() {
+                            state.outside += 1;
+                        }
+                        let held = update
+                            || key
+                                .and_then(|key| state.remaining.get_mut(&key))
+                                .filter(|left| **left > 0)
+                                .map(|left| *left -= 1)
+                                .is_some();
+                        state.seen.insert(diagnostic.clone(), held);
+                        held
+                    }
+                };
+                if held {
+                    judged.baselined += 1;
+                } else {
+                    judged.new += 1;
+                }
+            }
+            judged
+        })
+    }
+
+    /// Record that the check of `files` finished and its findings are known.
+    pub fn record_checked(&self, step: &str, files: &[PathBuf]) {
+        self.with_state(step, |state| {
+            state.checked.extend(
+                files
+                    .iter()
+                    .filter_map(|file| repo_path(&file.to_string_lossy())),
+            );
+        });
+    }
+
+    /// Record that a check of `step` ended without its findings known.
+    pub fn mark_unknown(&self, step: &str) {
+        self.with_state(step, |state| state.unknown = true);
+    }
+
+    /// Split a step's findings into the new ones and the ones the baseline
+    /// holds, as the run's jobs judged them.
+    pub fn partition(
+        &self,
+        step: &str,
+        diagnostics: Vec<Diagnostic>,
+    ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+        let mut new = Vec::new();
+        let mut baselined = Vec::new();
+        for diagnostic in diagnostics {
+            let held = self
+                .steps
+                .lock()
+                .unwrap()
+                .get(step)
+                .and_then(|state| state.seen.get(&diagnostic).copied());
+            // A finding no job judged (from output kept some other way) is
+            // judged now, against what the jobs left.
+            let held = held
+                .unwrap_or_else(|| self.judge(step, std::slice::from_ref(&diagnostic)).new == 0);
+            if held {
+                baselined.push(diagnostic);
+            } else {
+                new.push(diagnostic);
+            }
+        }
+        (new, baselined)
+    }
+
+    /// How many findings the baseline held, per step, in run order.
+    pub fn baselined_counts(&self) -> Vec<(String, usize)> {
+        self.steps
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(step, state)| (step.clone(), state.seen.values().filter(|h| **h).count()))
+            .filter(|(_, count)| *count > 0)
+            .collect()
+    }
+
+    /// Steps whose findings this run did not all learn.
+    pub fn unknown_steps(&self) -> Vec<String> {
+        self.steps
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, state)| state.unknown)
+            .map(|(step, _)| step.clone())
+            .collect()
+    }
+
+    /// Findings outside the repository, which the file cannot record.
+    pub fn outside_count(&self) -> usize {
+        self.steps
+            .lock()
+            .unwrap()
+            .values()
+            .map(|state| state.outside)
+            .sum()
+    }
+
+    /// Entries this run shows no longer occur, with how many of each: their
+    /// file is gone, or the run checked it and found fewer. Entries of steps
+    /// or files the run did not check are not judged.
+    pub fn stale(&self) -> Vec<(Key, usize)> {
+        let steps = self.steps.lock().unwrap();
+        self.baseline
+            .entries
+            .iter()
+            .filter_map(|(key, count)| {
+                if file_is_gone(key) {
+                    return Some((key.clone(), *count));
+                }
+                let state = steps.get(&key.step).filter(|state| !state.unknown)?;
+                if !state.in_scope(key, self.all_files) {
+                    return None;
+                }
+                let left = state.remaining.get(key).copied().unwrap_or(0);
+                (left > 0).then(|| (key.clone(), left))
+            })
+            .collect()
+    }
+
+    /// The baseline to write after an update or prune, or `None` in a run
+    /// that only checks.
+    ///
+    /// Only what the run checked changes: the entries of a step and file
+    /// it checked are replaced with what it found (update), or cut down to
+    /// what it found (prune). Entries for files that no longer exist are
+    /// dropped. A step whose findings are not all known keeps its entries.
+    pub fn updated(&self) -> Option<Baseline> {
+        if !matches!(self.mode, Mode::Update | Mode::Prune) {
+            return None;
+        }
+        let mut out = self.baseline.clone();
+        out.entries.retain(|key, _| !file_is_gone(key));
+        let steps = self.steps.lock().unwrap();
+        for (step, state) in steps.iter().filter(|(_, state)| !state.unknown) {
+            let in_scope = |key: &Key| key.step == *step && state.in_scope(key, self.all_files);
+            match self.mode {
+                Mode::Update => {
+                    out.entries.retain(|key, _| !in_scope(key));
+                    for key in state.seen.keys().filter_map(Key::of) {
+                        *out.entries.entry(key).or_default() += 1;
+                    }
+                }
+                Mode::Prune => {
+                    for (key, count) in out.entries.iter_mut().filter(|(key, _)| in_scope(key)) {
+                        let left = state.remaining.get(key).copied().unwrap_or(0);
+                        *count = count.saturating_sub(left);
+                    }
+                    out.entries.retain(|_, count| *count > 0);
+                }
+                Mode::Check | Mode::Off => unreachable!(),
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The line a step's summary ends with when `count` of its findings were in
+/// the baseline (or, in an update, recorded in it).
+pub fn summary_note(run: &Run, count: usize) -> String {
+    let findings = if count == 1 { "finding" } else { "findings" };
+    let path = run.path.display();
+    match run.mode {
+        Mode::Update => format!("{count} {findings} recorded in the baseline ({path})"),
+        _ => format!("{count} {findings} in the baseline ({path}) not shown"),
+    }
+}
+
+fn file_is_gone(key: &Key) -> bool {
+    key.path
+        .as_deref()
+        .is_some_and(|path| Path::new(path).symlink_metadata().is_err())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::{Position, Range, Severity};
+
+    fn finding(path: &str, line: u64, rule: &str, message: &str) -> Diagnostic {
+        Diagnostic {
+            step: "lint".into(),
+            tool: "lint".into(),
+            severity: Severity::Error,
+            message: message.into(),
+            path: Some(path.into()),
+            range: Some(Range {
+                start: Position { line, column: 1 },
+                end: None,
+            }),
+            rule: Some(rule.into()),
+            help_url: None,
+            rule_title: None,
+            security_severity: None,
+            fix: None,
+        }
+    }
+
+    fn baseline_of(findings: &[Diagnostic]) -> Baseline {
+        let mut baseline = Baseline::default();
+        for finding in findings {
+            *baseline
+                .entries
+                .entry(Key::of(finding).unwrap())
+                .or_default() += 1;
+        }
+        baseline
+    }
+
+    fn run(findings: &[Diagnostic], mode: Mode) -> Run {
+        Run::new("b.json".into(), mode, baseline_of(findings), false)
+    }
+
+    #[test]
+    fn moved_findings_still_match() {
+        let run = run(&[finding("a.rs", 10, "r", "bad")], Mode::Check);
+        let judged = run.judge("lint", &[finding("a.rs", 42, "r", "bad")]);
+        assert_eq!(
+            judged,
+            Judged {
+                new: 0,
+                baselined: 1
+            }
+        );
+    }
+
+    #[test]
+    fn one_more_duplicate_than_recorded_is_new() {
+        let run = run(
+            &[
+                finding("a.rs", 1, "r", "bad"),
+                finding("a.rs", 2, "r", "bad"),
+            ],
+            Mode::Check,
+        );
+        let judged = run.judge(
+            "lint",
+            &[
+                finding("a.rs", 5, "r", "bad"),
+                finding("a.rs", 6, "r", "bad"),
+                finding("a.rs", 7, "r", "bad"),
+            ],
+        );
+        assert_eq!(
+            judged,
+            Judged {
+                new: 1,
+                baselined: 2
+            }
+        );
+    }
+
+    #[test]
+    fn counts_are_shared_across_jobs() {
+        let run = run(&[finding("a.rs", 1, "r", "bad")], Mode::Check);
+        assert_eq!(run.judge("lint", &[finding("a.rs", 1, "r", "bad")]).new, 0);
+        // A second job reporting another copy finds the entry used up...
+        assert_eq!(run.judge("lint", &[finding("a.rs", 9, "r", "bad")]).new, 1);
+        // ...but the same finding printed again by another job is not a new one.
+        assert_eq!(
+            run.judge("lint", &[finding("a.rs", 1, "r", "bad")]),
+            Judged {
+                new: 0,
+                baselined: 1
+            }
+        );
+    }
+
+    #[test]
+    fn step_file_rule_and_message_all_count() {
+        let run = run(&[finding("a.rs", 1, "r", "bad")], Mode::Check);
+        let mut other_step = finding("a.rs", 1, "r", "bad");
+        other_step.step = "other".into();
+        for diagnostic in [
+            finding("b.rs", 1, "r", "bad"),
+            finding("a.rs", 1, "s", "bad"),
+            finding("a.rs", 1, "r", "worse"),
+            other_step.clone(),
+        ] {
+            let step = diagnostic.step.clone();
+            assert_eq!(run.judge(&step, &[diagnostic]).new, 1);
+        }
+    }
+
+    #[test]
+    fn only_the_first_message_line_counts() {
+        let run = run(
+            &[finding("a.rs", 1, "r", "bad thing\n  10 | let x = 1;")],
+            Mode::Check,
+        );
+        let judged = run.judge("lint", &[finding("a.rs", 3, "r", "  bad thing\n  12 | x")]);
+        assert_eq!(judged.new, 0);
+    }
+
+    #[test]
+    fn render_is_sorted_and_parses_back() {
+        let mut baseline = baseline_of(&[
+            finding("b.rs", 1, "r", "z"),
+            finding("a.rs", 1, "r", "say \"hi\""),
+            finding("a.rs", 2, "r", "say \"hi\""),
+        ]);
+        let mut pathless = finding("x", 1, "r", "whole project");
+        pathless.path = None;
+        pathless.rule = None;
+        *baseline
+            .entries
+            .entry(Key::of(&pathless).unwrap())
+            .or_default() += 1;
+        let text = baseline.render();
+        assert_eq!(
+            text,
+            r#"{
+  "version": 1,
+  "findings": [
+    {"step":"lint","message":"whole project"},
+    {"step":"lint","path":"a.rs","rule":"r","message":"say \"hi\"","count":2},
+    {"step":"lint","path":"b.rs","rule":"r","message":"z"}
+  ]
+}
+"#
+        );
+        assert_eq!(Baseline::parse(&text).unwrap(), baseline);
+        assert_eq!(
+            Baseline::default().render(),
+            "{\n  \"version\": 1,\n  \"findings\": []\n}\n"
+        );
+    }
+
+    #[test]
+    fn parse_rejects_other_versions_and_merges_repeats() {
+        assert!(Baseline::parse(r#"{"version":2,"findings":[]}"#).is_err());
+        let baseline = Baseline::parse(
+            r#"{"version":1,"findings":[
+                {"step":"s","path":"a","message":"m"},
+                {"step":"s","path":"a","message":"m","count":2},
+                {"step":"s","path":"b","message":"m","count":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(baseline.total(), 3);
+        assert_eq!(baseline.entries.len(), 1);
+    }
+
+    #[test]
+    fn paths_are_relative_with_forward_slashes() {
+        let mut diagnostic = finding("./src/a.rs", 1, "r", "m");
+        assert_eq!(
+            Key::of(&diagnostic).unwrap().path.as_deref(),
+            Some("src/a.rs")
+        );
+        let cwd = std::env::current_dir().unwrap();
+        diagnostic.path = Some(cwd.join("src").join("a.rs").to_string_lossy().into_owned());
+        assert_eq!(
+            Key::of(&diagnostic).unwrap().path.as_deref(),
+            Some("src/a.rs")
+        );
+        let outside = if cfg!(windows) {
+            r"Z:\elsewhere\a.rs"
+        } else {
+            "/elsewhere/a.rs"
+        };
+        diagnostic.path = Some(outside.into());
+        assert!(Key::of(&diagnostic).is_none());
+    }
+
+    // These use files in the crate (`src/...`) because entries for files that
+    // no longer exist are always stale.
+    const FILE_A: &str = "src/baseline.rs";
+    const FILE_B: &str = "src/main.rs";
+
+    #[test]
+    fn stale_entries_only_for_checked_files() {
+        let run = run(
+            &[finding(FILE_A, 1, "r", "m"), finding(FILE_B, 1, "r", "m")],
+            Mode::Check,
+        );
+        // Only FILE_A was checked (a partial selection), and it is clean now.
+        run.judge("lint", &[]);
+        run.record_checked("lint", &[PathBuf::from(FILE_A)]);
+        let stale = run.stale();
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].0.path.as_deref(), Some(FILE_A));
+    }
+
+    #[test]
+    fn entries_of_missing_files_are_stale() {
+        let run = run(&[finding("no/such/file.rs", 1, "r", "m")], Mode::Check);
+        assert_eq!(run.stale().len(), 1);
+        let run = Run::new(
+            "b.json".into(),
+            Mode::Prune,
+            baseline_of(&[finding("no/such/file.rs", 1, "r", "m")]),
+            false,
+        );
+        assert_eq!(run.updated().unwrap().total(), 0);
+    }
+
+    #[test]
+    fn unknown_steps_keep_their_entries() {
+        let run = run(&[finding(FILE_A, 1, "r", "m")], Mode::Prune);
+        run.record_checked("lint", &[PathBuf::from(FILE_A)]);
+        run.mark_unknown("lint");
+        assert!(run.stale().is_empty());
+        assert_eq!(run.updated().unwrap().total(), 1);
+    }
+
+    #[test]
+    fn prune_cuts_counts_to_what_was_found() {
+        let run = run(
+            &[
+                finding(FILE_A, 1, "r", "m"),
+                finding(FILE_A, 2, "r", "m"),
+                finding(FILE_A, 3, "r", "gone"),
+                finding(FILE_B, 1, "r", "unchecked"),
+            ],
+            Mode::Prune,
+        );
+        let judged = run.judge(
+            "lint",
+            &[finding(FILE_A, 7, "r", "m"), finding(FILE_A, 8, "r", "new")],
+        );
+        assert_eq!(
+            judged,
+            Judged {
+                new: 1,
+                baselined: 1
+            }
+        );
+        run.record_checked("lint", &[PathBuf::from(FILE_A)]);
+        let updated = run.updated().unwrap();
+        let messages = updated
+            .entries
+            .iter()
+            .map(|(key, count)| (key.message.as_str(), *count))
+            .collect::<Vec<_>>();
+        // `new` is not added by a prune, `gone` is dropped, `m` drops to one,
+        // and FILE_B, not checked, keeps its entry.
+        assert_eq!(messages, vec![("m", 1), ("unchecked", 1)]);
+    }
+
+    #[test]
+    fn update_replaces_only_what_was_checked() {
+        let run = run(
+            &[
+                finding(FILE_A, 1, "r", "old"),
+                finding(FILE_B, 1, "r", "unchecked"),
+            ],
+            Mode::Update,
+        );
+        let judged = run.judge(
+            "lint",
+            &[
+                finding(FILE_A, 1, "r", "new"),
+                finding(FILE_A, 2, "r", "new"),
+            ],
+        );
+        // An update accepts every finding.
+        assert_eq!(
+            judged,
+            Judged {
+                new: 0,
+                baselined: 2
+            }
+        );
+        run.record_checked("lint", &[PathBuf::from(FILE_A)]);
+        let updated = run.updated().unwrap();
+        let messages = updated
+            .entries
+            .iter()
+            .map(|(key, count)| (key.message.as_str(), *count))
+            .collect::<Vec<_>>();
+        assert_eq!(messages, vec![("new", 2), ("unchecked", 1)]);
+    }
+
+    #[test]
+    fn partition_follows_the_jobs() {
+        let run = run(&[finding("a.rs", 1, "r", "bad")], Mode::Check);
+        run.judge(
+            "lint",
+            &[
+                finding("a.rs", 1, "r", "bad"),
+                finding("a.rs", 2, "r", "bad"),
+            ],
+        );
+        let (new, baselined) = run.partition(
+            "lint",
+            vec![
+                finding("a.rs", 1, "r", "bad"),
+                finding("a.rs", 2, "r", "bad"),
+            ],
+        );
+        assert_eq!(baselined.len(), 1);
+        assert_eq!(baselined[0].range.as_ref().unwrap().start.line, 1);
+        assert_eq!(new.len(), 1);
+    }
+}

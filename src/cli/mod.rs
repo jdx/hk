@@ -363,7 +363,7 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         Commands::Agent(cmd) => cmd.run().await,
         Commands::Builtins(cmd) => cmd.run().await,
         Commands::Cache(cmd) => cmd.run().await,
-        Commands::Check(cmd) => cmd.hook.run("check").await,
+        Commands::Check(cmd) => cmd.run().await,
         Commands::Completion(cmd) => cmd.run().await,
         Commands::Config(cmd) => cmd.run().await,
         Commands::Fix(cmd) => cmd.hook.run("fix").await,

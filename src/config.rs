@@ -1082,6 +1082,7 @@ impl Config {
     /// when it is loaded as a subproject.
     fn ignored_subproject_settings(&self) -> Vec<&'static str> {
         [
+            ("baseline", self.baseline.is_some()),
             ("default_branch", self.default_branch.is_some()),
             ("display_skip_reasons", self.display_skip_reasons.is_some()),
             ("exclude", self.exclude.is_some()),
@@ -1567,6 +1568,8 @@ pub struct Config {
     pub hooks: IndexMap<String, Hook>,
     /// Preferred default branch to compare against (e.g. "main"). If not set, hk will detect it.
     pub default_branch: Option<String>,
+    /// Path to the findings baseline; see the `baseline` setting.
+    pub baseline: Option<String>,
     #[serde(skip)]
     #[serde(default)]
     pub path: PathBuf,

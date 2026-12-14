@@ -1,0 +1,308 @@
+#!/usr/bin/env bats
+
+setup() {
+    load 'test_helper/common_setup'
+    _common_setup
+    # A linter that reports each TODO in its files in gcc format and exits 1
+    # when it finds one, or exits 2 without findings when CRASH is set.
+    cat <<'EOF' > lint.sh
+#!/bin/sh
+if [ -n "$CRASH" ]; then
+    echo "lint: config error" >&2
+    exit 2
+fi
+status=0
+for f in "$@"; do
+    grep -n TODO "$f" | while IFS=: read -r line _; do
+        echo "$f:$line:1: error: TODO left in code [todo]"
+    done
+    if grep -q TODO "$f"; then status=1; fi
+done
+exit $status
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["todo"] {
+                glob = "*.txt"
+                check = "sh lint.sh {{files}}"
+                diagnostic_format = "gcc"
+                batch = true
+                batch_min_files = 1
+            }
+            ["plain"] {
+                glob = "*.txt"
+                check = "! grep -q FIXME {{files}}"
+            }
+        }
+    }
+}
+EOF
+    printf 'one\nTODO a\n' > a.txt
+    printf 'TODO b1\nTODO b2\n' > b.txt
+    printf 'clean\n' > c.txt
+    git add .
+    git commit -qm init
+}
+
+teardown() {
+    _common_teardown
+}
+
+@test "baseline: no file means every finding fails, as before" {
+    run hk check --all
+    assert_failure
+    assert_output --partial "a.txt:2:1: error: TODO left in code"
+    assert_file_not_exists hk-baseline.json
+}
+
+@test "baseline: update writes a sorted file and later checks pass" {
+    run hk check --all --update-baseline
+    assert_success
+    assert_output --partial "3 findings recorded"
+    run cat hk-baseline.json
+    assert_output '{
+  "version": 1,
+  "findings": [
+    {"step":"todo","path":"a.txt","rule":"todo","message":"TODO left in code"},
+    {"step":"todo","path":"b.txt","rule":"todo","message":"TODO left in code","count":2}
+  ]
+}'
+    # Writing it again changes nothing.
+    cp hk-baseline.json before.json
+    run hk check --all --update-baseline
+    assert_success
+    run cmp hk-baseline.json before.json
+    assert_success
+
+    run hk check --all
+    assert_success
+    assert_output --partial "3 findings matched the baseline in hk-baseline.json"
+}
+
+@test "baseline: a new finding fails and only it is reported" {
+    hk check --all --update-baseline
+    printf 'TODO c\n' >> c.txt
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "3 findings matched the baseline in hk-baseline.json"
+    # The step's summary (the live progress still streams the tool's output).
+    run cat .git/hk/output/todo.log
+    assert_output --partial "c.txt:2:1: error: TODO left in code [todo]"
+    assert_output --partial "3 findings in the baseline (hk-baseline.json) not shown"
+    refute_output --partial "a.txt:2:1"
+    refute_output --partial "b.txt:1:1"
+}
+
+@test "baseline: moved findings still match" {
+    hk check --all --update-baseline
+    printf 'new line\nanother\n' | cat - a.txt > moved && mv moved a.txt
+
+    run hk check --all
+    assert_success
+}
+
+@test "baseline: one more copy of a recorded finding is new" {
+    hk check --all --update-baseline
+    printf 'TODO b3\n' >> b.txt
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "b.txt:3:1: error: TODO left in code"
+    assert_output --partial "3 findings in the baseline (hk-baseline.json) not shown"
+}
+
+@test "baseline: a step that fails without findings still fails" {
+    hk check --all --update-baseline
+
+    CRASH=1 run hk check --all
+    assert_failure
+    assert_output --partial "lint: config error"
+}
+
+@test "baseline: a crashed step keeps its entries in an update" {
+    hk check --all --update-baseline
+    cp hk-baseline.json before.json
+
+    CRASH=1 run hk check --all --update-baseline
+    assert_failure
+    assert_output --partial "its baseline entries were kept"
+    run cmp hk-baseline.json before.json
+    assert_success
+}
+
+@test "baseline: steps without diagnostic_format are unaffected" {
+    hk check --all --update-baseline
+    printf 'FIXME\n' >> c.txt
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "plain"
+}
+
+@test "baseline: --no-baseline reports every finding" {
+    hk check --all --update-baseline
+
+    run hk check --all --no-baseline
+    assert_failure
+    assert_output --partial "a.txt:2:1: error: TODO left in code"
+}
+
+@test "baseline: a partial file selection does not treat the rest as fixed" {
+    hk check --all --update-baseline
+    cp hk-baseline.json before.json
+
+    # Checking only a.txt says nothing about b.txt.
+    run hk check a.txt
+    assert_success
+    refute_output --partial "no longer occur"
+    run hk check a.txt --prune-baseline
+    assert_success
+    run cmp hk-baseline.json before.json
+    assert_success
+    run hk check a.txt --update-baseline
+    assert_success
+    run cmp hk-baseline.json before.json
+    assert_success
+
+    # A file it did check and found clean loses its entries.
+    printf 'one\n' > a.txt
+    run hk check a.txt --prune-baseline
+    assert_success
+    assert_output --partial "1 finding that no longer occurs removed, 2 left"
+    run cat hk-baseline.json
+    assert_output '{
+  "version": 1,
+  "findings": [
+    {"step":"todo","path":"b.txt","rule":"todo","message":"TODO left in code","count":2}
+  ]
+}'
+}
+
+@test "baseline: fixed findings are reported as stale and pruned" {
+    hk check --all --update-baseline
+    printf 'TODO b1\n' > b.txt
+    git rm -q a.txt
+
+    run hk check --all
+    assert_success
+    assert_output --partial "2 findings in hk-baseline.json no longer occur"
+
+    # A prune never adds a new finding.
+    printf 'TODO c\n' >> c.txt
+    run hk check --all --prune-baseline
+    assert_failure
+    assert_output --partial "c.txt:2:1"
+    run cat hk-baseline.json
+    assert_output '{
+  "version": 1,
+  "findings": [
+    {"step":"todo","path":"b.txt","rule":"todo","message":"TODO left in code"}
+  ]
+}'
+}
+
+@test "baseline: structured outputs leave out or mark baselined findings" {
+    hk check --all --update-baseline
+    printf 'TODO c\n' >> c.txt
+
+    run bash -c "hk --format json check --all --sarif out.sarif --gitlab-code-quality gl.json 2>/dev/null"
+    assert_failure
+    run jq -r '.steps[] | select(.name == "todo") | [.status, (.diagnostics | length), (.baselined_diagnostics | length), .diagnostics[0].path] | @tsv' <<<"$output"
+    assert_success
+    assert_output $'failed\t1\t3\tc.txt'
+    run jq -r '[.runs[0].results[] | .baselineState] | sort | join(",")' out.sarif
+    assert_output "new,unchanged,unchanged,unchanged"
+    run jq -r 'length' gl.json
+    assert_output "1"
+}
+
+@test "baseline: a fix run is unaffected and refuses to update" {
+    hk check --all --update-baseline
+
+    run hk fix --all
+    assert_failure
+    run hk check --all --fix --update-baseline
+    assert_failure
+    assert_output --partial "need a run of check commands"
+}
+
+@test "baseline: the setting moves the file" {
+    HK_BASELINE=.hk/base.json run hk check --all --update-baseline
+    assert_success
+    assert_file_exists .hk/base.json
+    assert_file_not_exists hk-baseline.json
+    HK_BASELINE=.hk/base.json run hk check --all
+    assert_success
+    run hk check --all
+    assert_failure
+}
+
+@test "baseline: a corrupt file fails the run" {
+    echo '{"version": 9, "findings": []}' > hk-baseline.json
+    run hk check --all
+    assert_failure
+    assert_output --partial "unsupported baseline version 9"
+}
+
+@test "baseline: a batched SARIF step is matched job by job" {
+    # Prints one SARIF log per invocation; with batch and HK_JOBS=2 the files
+    # are split across jobs, so the step's output is several documents.
+    cat <<'EOF' > sarif.sh
+#!/bin/sh
+if [ -n "$TRUNCATE" ]; then
+    printf '{"runs":[{"results":['
+    exit 1
+fi
+status=0
+results=""
+for f in "$@"; do
+    for line in $(grep -n TODO "$f" | cut -d: -f1); do
+        [ -n "$results" ] && results="$results,"
+        results="$results{\"ruleId\":\"todo\",\"level\":\"error\",\"message\":{\"text\":\"TODO left\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"$f\"},\"region\":{\"startLine\":$line}}}]}"
+        status=1
+    done
+done
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"sarif-todo"}},"results":[%s]}]}\n' "$results"
+exit $status
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["todo"] {
+                glob = "*.txt"
+                check = "sh sarif.sh {{files}}"
+                diagnostic_format = "sarif"
+                batch = true
+                batch_min_files = 1
+            }
+        }
+    }
+}
+EOF
+    git add . && git commit -qm sarif
+
+    run hk check --all --update-baseline
+    assert_success
+    run jq -r '.findings | map(.count // 1) | add' hk-baseline.json
+    assert_output "3"
+    run hk check --all
+    assert_success
+
+    printf 'TODO c\n' >> c.txt
+    run hk check --all
+    assert_failure
+    run cat .git/hk/output/todo.log
+    assert_output --partial "c.txt:2"
+    refute_output --partial "a.txt:2"
+
+    # A log cut short is not a list of findings, whatever the baseline holds.
+    git checkout -q c.txt
+    TRUNCATE=1 run hk check --all
+    assert_failure
+}

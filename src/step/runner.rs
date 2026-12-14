@@ -458,7 +458,19 @@ impl Step {
                 cache_inputs: self.cache_inputs.as_deref(),
             })
         };
-        let cache_key = if self.cache && job.run_type == RunType::Check && !self.interactive {
+        // Updating or pruning the baseline needs every check to report its
+        // findings, so none is skipped as already passed.
+        let records_baseline = ctx.hook_ctx.baseline.as_ref().is_some_and(|baseline| {
+            matches!(
+                baseline.mode,
+                crate::baseline::Mode::Update | crate::baseline::Mode::Prune
+            )
+        });
+        let cache_key = if self.cache
+            && job.run_type == RunType::Check
+            && !self.interactive
+            && !records_baseline
+        {
             let key = cache_inputs();
             if let Some(key) = &key
                 && super::result_cache::hit(key)
@@ -598,7 +610,29 @@ impl Step {
         if self.interactive {
             clx::progress::resume();
         }
+        let baseline_pass =
+            self.judge_baseline(ctx, job, run_cmd, rendered_dir.as_deref(), &exec_result);
         match exec_result {
+            // The check failed only on findings the baseline holds. It is not
+            // recorded in the result cache: that would outlive the baseline.
+            Err(ensembler::Error::ScriptFailed(e)) if baseline_pass => {
+                debug!("{self}: every finding is in the baseline, passing");
+                ctx.hook_ctx.append_diagnostic_output(
+                    &self.name,
+                    rendered_dir.as_deref(),
+                    &e.3.stdout,
+                    &e.3.stderr,
+                    &e.3.combined_output,
+                );
+                self.save_output_summary(
+                    ctx,
+                    job,
+                    &e.3.stdout,
+                    &e.3.stderr,
+                    &e.3.combined_output,
+                    false,
+                );
+            }
             Ok(result) => {
                 // A `check_list_files` that exits 0 but lists files is
                 // misconfigured; do not remember it as a pass.
@@ -743,6 +777,93 @@ impl Step {
 }
 
 impl Step {
+    /// Whether the findings baseline covers this step: it parses diagnostics
+    /// from its `check` command, and that command decides its result in a
+    /// check run. A step that runs `check_diff` or `check_list_files` first to
+    /// focus `check` (`check_failed_files`) fails on that command's result
+    /// whatever `check` reports, so the baseline cannot cover it.
+    pub(crate) fn baseline_applies(&self) -> bool {
+        self.diagnostic_format.is_some()
+            && self.check.as_ref().is_some_and(|check| !check.is_empty())
+            && !(self.check_failed_files
+                && matches!(
+                    self.check_first_cmd(),
+                    Some(CheckFirstCmd::Diff(_) | CheckFirstCmd::ListFiles(_))
+                ))
+    }
+
+    /// Match the findings of a finished job against the run's baseline, and
+    /// return whether the job failed only on findings the baseline holds, so
+    /// that it passes.
+    ///
+    /// Only a job running this step's `check` in a check run is matched. A
+    /// failed job passes only when hk read at least one finding from its
+    /// output with no parse warnings, the command exited with a status (not a
+    /// signal) other than the shell's "not executable" and "not found", a
+    /// single-document format printed its whole report, and every finding is
+    /// in the baseline. Any other failure fails as it would without one.
+    fn judge_baseline(
+        &self,
+        ctx: &StepContext,
+        job: &StepJob,
+        run_cmd: &Command,
+        dir: Option<&str>,
+        result: &std::result::Result<ensembler::CmdResult, ensembler::Error>,
+    ) -> bool {
+        let Some(baseline) = &ctx.hook_ctx.baseline else {
+            return false;
+        };
+        let Some(format) = self.diagnostic_format else {
+            return false;
+        };
+        if !self.baseline_applies()
+            || ctx.hook_ctx.run_type != RunType::Check
+            || job.run_type != RunType::Check
+            || job.check_first
+            || self.command_field(run_cmd) != "check"
+        {
+            return false;
+        }
+        let output = match result {
+            Ok(output) => output,
+            Err(ensembler::Error::ScriptFailed(e)) => &e.3,
+            // Stopped, timed out, or never started: its findings are unknown.
+            Err(_) => {
+                baseline.mark_unknown(&self.name);
+                return false;
+            }
+        };
+        let text = crate::diagnostics::parsed_text(format, &output.stdout, &output.combined_output);
+        let tool = self.diagnostic_tool.as_deref().unwrap_or(&self.name);
+        let parsed = crate::diagnostics::parse_segments(
+            format,
+            &self.name,
+            tool,
+            [(dir, text)],
+            self.diagnostic_severity.clone(),
+        );
+        let judged = baseline.judge(&self.name, &parsed.diagnostics);
+        if result.is_ok() {
+            baseline.record_checked(&self.name, &job.files);
+            return false;
+        }
+        const NOT_EXECUTABLE_EXIT_CODE: i32 = 126;
+        let only_findings = !parsed.diagnostics.is_empty()
+            && parsed.warnings.is_empty()
+            && output.status.code().is_some_and(|code| {
+                code != NOT_EXECUTABLE_EXIT_CODE && code != COMMAND_NOT_FOUND_EXIT_CODE
+            })
+            && (crate::diagnostics::single_document_name(format).is_none()
+                || crate::diagnostics::reports_findings(format, text));
+        if !only_findings {
+            debug!("{self}: failed without findings hk could read; the baseline does not apply");
+            baseline.mark_unknown(&self.name);
+            return false;
+        }
+        baseline.record_checked(&self.name, &job.files);
+        judged.new == 0
+    }
+
     /// Leave out `check_diff` or `check_list_files` when it can't run with the
     /// step's `prefix` or `shell`, such as a builtin's shell script under an
     /// argv `prefix`.

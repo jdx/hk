@@ -394,6 +394,8 @@ pub struct HookContext {
     /// The ranges of a `pre-push` that updates more than one ref, which a
     /// step needing one ref range cannot scan with a single command.
     pub ref_ranges: Vec<(String, String)>,
+    /// The findings baseline of a check run, when one is in use.
+    pub baseline: Option<Arc<crate::baseline::Run>>,
 }
 
 impl HookContext {
@@ -459,6 +461,7 @@ impl HookContext {
             passed_checks: Default::default(),
             recheck_after_fix: settings.recheck_after_fix,
             ref_ranges: Vec::new(),
+            baseline: None,
         }
     }
 
@@ -1438,6 +1441,21 @@ impl Hook {
             .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
             return Err(err);
         }
+        let baseline = match load_baseline(&opts, run_type) {
+            Ok(baseline) => baseline,
+            Err(err) => {
+                crate::structured_output::emit_error_run(
+                    output_format,
+                    &self.name,
+                    started_at,
+                    run_started.elapsed().as_millis(),
+                    err.to_string(),
+                    reports,
+                )
+                .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
+                return Err(err);
+            }
+        };
         self.warn_unknown_skipped_steps(&opts);
         let groups = self.get_step_groups(&opts);
         crate::structured_output::emit_run_planned(
@@ -1666,6 +1684,7 @@ impl Hook {
             git_status.unstaged_files.clone(),
         );
         hook_ctx.ref_ranges = ref_ranges;
+        hook_ctx.baseline = baseline;
         let hook_ctx = Arc::new(hook_ctx);
 
         crate::shutdown::watch(hook_ctx.failed.clone());
@@ -1955,6 +1974,49 @@ impl Hook {
             // A JSON diagnostic format prints as an unreadable document, so show the
             // parsed findings instead when any parsed.
             let diagnostic_segments = hook_ctx.diagnostic_segments_by_step.lock().unwrap();
+            // With a baseline, a step's summary shows only its new findings.
+            if let Some(baseline) = &hook_ctx.baseline {
+                let unknown = baseline.unknown_steps();
+                for (step_name, (_, output)) in outputs.iter_mut() {
+                    let Some(step) = hook_ctx
+                        .groups
+                        .iter()
+                        .find_map(|group| group.steps.get(step_name))
+                        .filter(|step| step.baseline_applies())
+                    else {
+                        continue;
+                    };
+                    let (Some(format), Some(segments)) =
+                        (step.diagnostic_format, diagnostic_segments.get(step_name))
+                    else {
+                        continue;
+                    };
+                    let tool = step.diagnostic_tool.as_deref().unwrap_or(step_name);
+                    let parsed = crate::diagnostics::parse_segments(
+                        format,
+                        step_name,
+                        tool,
+                        segments
+                            .iter()
+                            .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
+                        step.diagnostic_severity.clone(),
+                    );
+                    let (new, baselined) = baseline.partition(step_name, parsed.diagnostics);
+                    if baselined.is_empty() {
+                        continue;
+                    }
+                    let note = crate::baseline::summary_note(baseline, baselined.len());
+                    if !failed_steps.contains(step_name) {
+                        *output = format!("{note}\n");
+                    } else if !new.is_empty() && !unknown.contains(step_name) {
+                        *output = format!("{}{note}\n", crate::diagnostics::render_text(&new));
+                    } else {
+                        // It failed for a reason other than its findings;
+                        // show everything it printed.
+                        output.push_str(&format!("\n{note}\n"));
+                    }
+                }
+            }
             for (step_name, (_, output)) in outputs.iter_mut() {
                 if !failed_steps.contains(step_name) {
                     continue;
@@ -2245,6 +2307,13 @@ impl Hook {
                 });
             }
             return Err(emit_err);
+        }
+        if let Some(baseline) = &hook_ctx.baseline
+            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps)
+        {
+            error!("{err}");
+            ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err(err);
         }
         // Step output (e.g. stderr from a passing test run) can look like a
         // failure, so end with an explicit success line when the run passed.
@@ -2595,6 +2664,120 @@ fn all_files_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(files)
+}
+
+/// Report what the baseline did in a finished run, and write it after an
+/// update or prune.
+fn finish_baseline(
+    groups: &[StepGroup],
+    baseline: &crate::baseline::Run,
+    failed_steps: &HashSet<String>,
+) -> Result<()> {
+    use crate::baseline::Mode;
+    let path = baseline.path.display();
+    let recording = matches!(baseline.mode, Mode::Update | Mode::Prune);
+    if recording {
+        for step in groups
+            .iter()
+            .flat_map(|group| group.steps.values())
+            .filter(|step| step.diagnostic_format.is_some() && !step.baseline_applies())
+        {
+            warn!(
+                "{step}: not covered by the baseline: with check_failed_files, its check_diff or check_list_files decides the result"
+            );
+        }
+        for step in baseline.unknown_steps() {
+            warn!(
+                "{step}: failed without findings hk could read, or was stopped; its baseline entries were kept"
+            );
+        }
+    }
+    let matched: usize = baseline.baselined_counts().iter().map(|(_, n)| n).sum();
+    match baseline.updated() {
+        Some(updated) => {
+            let outside = baseline.outside_count();
+            if baseline.mode == Mode::Update && outside > 0 {
+                warn!(
+                    "{outside} finding{} outside the repository can't be recorded in {path}",
+                    if outside == 1 { " is" } else { "s are" }
+                );
+            }
+            let before = baseline.recorded().total();
+            updated.write(&baseline.path)?;
+            let after = updated.total();
+            if baseline.mode == Mode::Update {
+                info!("{path}: {after} finding{} recorded", plural(after));
+            } else {
+                let removed = before.saturating_sub(after);
+                info!(
+                    "{path}: {removed} finding{} that no longer occur{} removed, {after} left",
+                    plural(removed),
+                    if removed == 1 { "s" } else { "" }
+                );
+            }
+        }
+        None => {
+            if matched > 0 {
+                info!(
+                    "{matched} finding{} matched the baseline in {path} and {} not reported",
+                    plural(matched),
+                    if matched == 1 { "was" } else { "were" }
+                );
+            }
+            // Only worth acting on once the run's own failures are fixed.
+            let stale: usize = baseline.stale().iter().map(|(_, n)| n).sum();
+            if stale > 0 && failed_steps.is_empty() {
+                warn!(
+                    "{stale} finding{} in {path} no longer occur{}; run `hk check --prune-baseline` on the same files to remove {}",
+                    plural(stale),
+                    if stale == 1 { "s" } else { "" },
+                    if stale == 1 { "it" } else { "them" }
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The findings baseline for a run of `opts`, or `None` when the run does
+/// not use one: it fixes, `--no-baseline` was passed, or there is no file.
+fn load_baseline(
+    opts: &HookOptions,
+    run_type: RunType,
+) -> Result<Option<Arc<crate::baseline::Run>>> {
+    use crate::baseline::{Baseline, Mode, Run};
+    let mode = opts.baseline_mode;
+    if mode == Mode::Off {
+        return Ok(None);
+    }
+    // A baseline holds what `check` commands report; a fix run runs fixers.
+    if run_type != RunType::Check {
+        if matches!(mode, Mode::Update | Mode::Prune) {
+            eyre::bail!(
+                "--update-baseline and --prune-baseline need a run of check commands, but this run fixes; pass --check"
+            );
+        }
+        return Ok(None);
+    }
+    let path = Settings::get().baseline.clone();
+    if path.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    let baseline = match Baseline::load(&path)? {
+        Some(baseline) => baseline,
+        None if mode == Mode::Update => Baseline::default(),
+        None => {
+            if mode == Mode::Prune {
+                warn!("no baseline at {}; nothing to prune", path.display());
+            }
+            return Ok(None);
+        }
+    };
+    Ok(Some(Arc::new(Run::new(path, mode, baseline, opts.all))))
 }
 
 fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String, SkipReason> {

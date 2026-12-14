@@ -23,6 +23,12 @@ HK_LOG=debug hk run pre-commit
 
 Set `HK=0` to bypass hk’s installed Git hook launcher for one command, for example `HK=0 git commit`. This is handled by the launcher, not by every direct hk invocation.
 
+## `HK_BASELINE` {#hk-baseline}
+
+**Type:** path · **Default:** `hk-baseline.json`
+
+The [findings baseline](/configuration#baselines), relative to the repository root. While the file exists, check runs fail only on findings that are not in it; without it every finding counts. Also set by `baseline` in `hk.pkl` or `hk.baseline` in Git config.
+
 ## `HK_CACHE` {#hk-cache}
 
 **Type:** boolean · **Default:** true in release builds; false in debug builds

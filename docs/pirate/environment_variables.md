@@ -1,7 +1,7 @@
 ---
 outline: [2, 2]
 description: The standing orders ye give hk through environment variables, for its files, watches (profiles), how the crew runs, the ship's log, Pkl evaluation, and stowing the hold.
-sourceHash: bf0af4f073b1
+sourceHash: 2b33700cba24
 ---
 
 # Standing orders (environment variables)
@@ -23,6 +23,12 @@ HK_LOG=debug hk run pre-commit
 **Type:** boolean · **Unless ye say otherwise:** enabled in installed launchers
 
 Set `HK=0` to slip past hk's installed Git hook launcher for one command, so the bosun's pipe stays quiet: for instance, `HK=0 git commit`. 'Tis the launcher that heeds this order, not every direct call to hk.
+
+## `HK_BASELINE` {#hk-baseline}
+
+**Type:** path · **Unless ye say otherwise:** `hk-baseline.json`
+
+The [findings baseline](/configuration#baselines), relative to the root of the ship: the findings ye've written down and agreed to live with. While the file exists, check runs fail only on findings that are not in it; without it every finding counts. The same thing can be set by `baseline` in `hk.pkl` or `hk.baseline` in Git config.
 
 ## `HK_CACHE` {#hk-cache}
 

@@ -9,6 +9,7 @@ use std::{
 
 pub use eyre::Result;
 
+mod baseline;
 mod builtins;
 mod cache;
 mod cli;

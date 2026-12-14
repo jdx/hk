@@ -20,6 +20,7 @@ const CONFIG_KEYS: &[&str] = &[
     "steps",
     "hooks",
     "default_branch",
+    "baseline",
     "env",
     "fail_fast",
     "display_skip_reasons",

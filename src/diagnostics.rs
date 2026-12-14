@@ -954,11 +954,23 @@ fn sarif_rules(diagnostics: &[Diagnostic]) -> IndexMap<&str, Value> {
     rules
 }
 
+#[cfg(test)]
 pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
+    write_sarif_with_states(path, diagnostics, &[])
+}
+
+/// [`write_sarif`], setting each result's `baselineState` to the matching
+/// entry of `states` (`new` or `unchanged`) where there is one.
+pub fn write_sarif_with_states(
+    path: &Path,
+    diagnostics: &[Diagnostic],
+    states: &[&str],
+) -> Result<()> {
     let rules = sarif_rules(diagnostics);
     let results = diagnostics
         .iter()
-        .map(|diagnostic| {
+        .enumerate()
+        .map(|(index, diagnostic)| {
             let location = diagnostic.path.as_ref().map(|path| {
                 let mut physical_location = serde_json::json!({
                     "artifactLocation": {"uri": uri::path_uri(path)},
@@ -1009,6 +1021,9 @@ pub fn write_sarif(path: &Path, diagnostics: &[Diagnostic]) -> Result<()> {
                 && shared("/properties/security-severity") != Some(score)
             {
                 result["properties"]["security-severity"] = serde_json::json!(score);
+            }
+            if let Some(state) = states.get(index) {
+                result["baselineState"] = serde_json::json!(state);
             }
             result
         })

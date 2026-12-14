@@ -80,6 +80,18 @@ class CommandSpec {
 /// - If omitted, hk will detect the default branch based on your repository's remotes and branches.
 default_branch: String?
 
+/// Default: `"hk-baseline.json"`
+///
+/// Path to the findings baseline, relative to the repository root. When the file exists,
+/// `hk check` and git hooks that check fail only on findings that are not in it.
+/// Create or update it with `hk check --all --update-baseline`.
+/// A missing file means no baseline.
+///
+/// ```pkl
+/// baseline = ".hk/baseline.json"
+/// ```
+baseline: String?
+
 /// Environment variables can be set in hk.pkl for configuring the linters.
 ///
 /// ```pkl
