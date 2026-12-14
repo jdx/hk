@@ -186,17 +186,44 @@ pub(super) fn names_file(diagnostic: &Value, base: &Path, file: &Path) -> bool {
     path == file || path.canonicalize().is_ok_and(|path| path == file)
 }
 
+/// The lines of `text` with their terminators: `\r\n`, `\n` and `\r` each end
+/// a line, as in LSP.
+fn lsp_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let end = match bytes[i] {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => i + 2,
+            b'\r' | b'\n' => i + 1,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        lines.push(&text[start..end]);
+        start = end;
+        i = end;
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 /// The text edits that turn `old` into `new`, each replacing whole lines.
 pub(super) fn text_edits(old: &str, new: &str, encoding: Encoding) -> Vec<Value> {
-    let diff = similar::TextDiff::from_lines(old, new);
-    // Lines with their terminators, as `from_lines` splits them.
-    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
-    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
+    // Lines with their terminators, split as LSP counts lines, and diffed as
+    // they are, so diff ranges and positions agree.
+    let old_lines = lsp_lines(old);
+    let new_lines = lsp_lines(new);
+    let ops = similar::capture_diff_slices(similar::Algorithm::Myers, &old_lines, &new_lines);
     // The position where line `line` of `old` starts. Past the last line of
     // a text that does not end with a newline, that is the end of the text.
     let line_start = |line: usize| -> Value {
         match line.checked_sub(1).map(|last| old_lines[last]) {
-            Some(last) if line == old_lines.len() && !last.ends_with('\n') => {
+            Some(last) if line == old_lines.len() && !last.ends_with(['\n', '\r']) => {
                 json!({"line": line - 1, "character": encoding.width(last)})
             }
             _ => json!({"line": line, "character": 0}),
@@ -204,7 +231,7 @@ pub(super) fn text_edits(old: &str, new: &str, encoding: Encoding) -> Vec<Value>
     };
     // Adjacent changed hunks become one edit, so no two edits touch.
     let mut changes: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> = Vec::new();
-    for op in diff.ops() {
+    for op in &ops {
         if matches!(op.tag(), similar::DiffTag::Equal) {
             continue;
         }
@@ -393,5 +420,21 @@ mod tests {
         );
         let edits = text_edits(old, "a\n😀c", Encoding::Utf8);
         assert_eq!(apply(old, &edits), "a\n😀c");
+    }
+
+    #[test]
+    fn carriage_returns_end_lines_as_in_lsp() {
+        assert_eq!(lsp_lines("a\rb\r\nc\nd"), ["a\r", "b\r\n", "c\n", "d"]);
+        let edits = text_edits("a\rb\rc\n", "a\rB\rc\n", Encoding::Utf16);
+        assert_eq!(
+            edits,
+            [json!({
+                "range": {
+                    "start": {"line": 1, "character": 0},
+                    "end": {"line": 2, "character": 0},
+                },
+                "newText": "B\r",
+            })]
+        );
     }
 }

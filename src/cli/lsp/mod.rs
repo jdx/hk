@@ -764,8 +764,9 @@ impl Inner {
                 });
                 if !still_saved() {
                     // Still changing after every attempt, or unreadable:
-                    // publish nothing rather than findings for other contents.
-                    self.finish_check(uri, generation, None);
+                    // clear what this check published for other contents.
+                    // Only the latest check can, so a newer one keeps its own.
+                    self.finish_check(uri, generation, Some(IndexMap::new()));
                     return;
                 }
                 let diagnostics = result["steps"]
@@ -870,8 +871,8 @@ impl Inner {
             let patches = step["patches"].as_array().map_or(&[][..], Vec::as_slice);
             // `check_diff` exits non-zero when it prints a patch; failing
             // without one means it could not format the file, such as one
-            // it cannot parse. Other steps' patches still apply, and a step
-            // allowed to fail is left out.
+            // it cannot parse. Other steps' patches still apply, and the
+            // failure of a step with `allow_failure` is not reported.
             let allowed = step["failure_allowed"].as_bool().unwrap_or(false);
             if step["status"] == "failed" && patches.is_empty() && !allowed {
                 let output = step["output"].as_str().unwrap_or_default().trim();

@@ -153,9 +153,14 @@ pub(crate) fn patch_file_in_memory(
     let strip = usize::from(strips_git_prefixes(&diff, dir));
     let diff = &*end_hunks_without_final_newline(&diff);
     let file = lexical(file);
+    // The file system decides when the path exists, since `..` after a
+    // symlink leaves the link's target, not its parent.
     let names_file = |path: &str| {
         let path = dir.join(path);
-        lexical(&path) == file || path.canonicalize().is_ok_and(|path| path == file)
+        match path.canonicalize() {
+            Ok(path) => path == file,
+            Err(_) => lexical(&path) == file,
+        }
     };
     let mut current: Option<String> = None;
     for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
@@ -1243,6 +1248,22 @@ mod patch_file_in_memory_tests {
             patch(diff, "/repo", "/repo/x\ty.txt").unwrap().as_deref(),
             PATCHED
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_paths_follow_symlinks() {
+        // `link/../x` is `real/x` when `link` points to `real/sub`.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("real/sub")).unwrap();
+        std::os::unix::fs::symlink(root.join("real/sub"), root.join("link")).unwrap();
+        std::fs::write(root.join("x"), ONE_TWO).unwrap();
+        std::fs::write(root.join("real/x"), ONE_TWO).unwrap();
+        let diff = "--- link/../x\n+++ link/../x\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        let patch = |file: &std::path::Path| patch_file_in_memory(diff, &root, file, ONE_TWO);
+        assert_eq!(patch(&root.join("x")).unwrap(), None);
+        assert_eq!(patch(&root.join("real/x")).unwrap().as_deref(), PATCHED);
     }
 
     #[test]
