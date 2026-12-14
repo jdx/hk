@@ -30,12 +30,12 @@ With the generated configuration:
 
 Step patterns, exclusions, ignore rules, and settings further filter this selection. Enabling stashing also changes default selection to staged files.
 
-For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method controls untracked-file selection: `git` and `patch-file` select tracked files only; `none` also selects discovered untracked files. When `--stash` is omitted, `HK_STASH` overrides the hook setting.
+For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method controls untracked-file selection: `git` and `patch-file` select tracked files only; `none` also selects discovered untracked files. When `--stash` is omitted, `HK_STASH`, then `git config hk.stash`, override the hook setting.
 
 `HK_STASH_UNTRACKED=0`, or `git config hk.stashUntracked false`, disables discovery and stashing of untracked files. Setting the variable to `1` allows discovery and stashing, but does not include untracked files in `--all` when stashing is enabled.
 
 ::: warning Staged paths are not staged contents
-`--staged` does not stash unstaged changes. If a file contains both staged and unstaged edits, the command sees its working-tree contents. Use a hook configured with stashing when the staged version must be isolated. The one exception is the Git hook that `hk install --global` writes, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and ignores `HK_STASH`, so a partial commit stays partial.
+`--staged` does not stash unstaged changes. If a file contains both staged and unstaged edits, the command sees its working-tree contents. Use a hook configured with stashing when the staged version must be isolated. The one exception is the Git hook that `hk install --global` writes, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and ignores `HK_STASH` and `hk.stash`, so a partial commit stays partial.
 :::
 
 Use `hk run pre-commit --plan` to inspect selected steps and files before executing them.
@@ -98,7 +98,7 @@ Linters still operate on whole files. Staging one hunk does not restrict a forma
 | `"patch-file"`      | Currently an alias for the Git stash implementation |
 | `"none"` or `false` | Leave unstaged work in place                        |
 
-A hook defaults to `"none"`, with one exception: when the configuration has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, including a `pre-commit` hook you define explicitly without a `stash` setting. Set `stash = "none"` on the hook to leave unstaged work in place. Override a run with `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
+A hook defaults to `"none"`, with one exception: when the configuration has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, including a `pre-commit` hook you define explicitly without a `stash` setting. Set `stash = "none"` on the hook to leave unstaged work in place. Override a run with `--stash` or [`HK_STASH`](/environment_variables#hk-stash), or your own clone with `git config hk.stash`.
 
 Untracked files are included in stashing by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also disables their discovery, which can help very large worktrees but changes file selection. It also means hk does not stage new files that a fixer creates, even ones matching an explicit [`stage`](/configuration) glob; add those with `git add`. When `HK_STASH_UNTRACKED` is set, it overrides `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
 

@@ -226,6 +226,36 @@ impl Settings {
         quiet
     }
 
+    /// `hk.stash` from Git config. Asks git, because libgit2 does not see
+    /// command-line overrides such as `git -c hk.stash=none commit`.
+    pub fn git_stash() -> Result<Option<String>, eyre::Error> {
+        // `--get` prints nothing for both `stash` (true) and `stash =` (false);
+        // this output separates the key from any value with a newline
+        let out = std::process::Command::new("git")
+            .args(["config", "-z", "--get-regexp", r"^hk\.stash$"])
+            .output()?;
+        match out.status.code() {
+            Some(0) => {}
+            // Unset
+            Some(1) => return Ok(None),
+            _ => eyre::bail!(
+                "failed to read hk.stash from git config: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        }
+        let out = String::from_utf8_lossy(&out.stdout);
+        // The last entry wins
+        Ok(out.split_terminator('\0').next_back().map(|entry| {
+            entry
+                .split_once('\n')
+                .map_or(
+                    "true",
+                    |(_, value)| if value.is_empty() { "false" } else { value },
+                )
+                .to_string()
+        }))
+    }
+
     fn collect_env_map() -> Result<SourceMap, eyre::Error> {
         let mut map = Self::read_env_map()?;
         if let Some(pinned) = PINNED_QUIET.get() {
