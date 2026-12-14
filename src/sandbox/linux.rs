@@ -128,7 +128,73 @@ pub(crate) fn support() -> Result<String, String> {
     if unsafe { libc::prctl(libc::PR_GET_SECCOMP, 0, 0, 0, 0) } < 0 {
         return Err("the kernel has no seccomp support".to_string());
     }
+    probe()?;
     Ok(format!("Landlock ABI {abi} and seccomp"))
+}
+
+/// Installs the sandbox in a child launcher and checks that it holds.
+///
+/// Querying the ABI does not prove this process may install the restrictions:
+/// a container's seccomp policy can allow the queries and refuse
+/// `landlock_restrict_self` or `PR_SET_SECCOMP`. Without this, hk would find
+/// out at the first read command, after stashing and running earlier steps.
+fn probe() -> Result<(), String> {
+    let dir = tempfile::Builder::new()
+        .prefix("hk-sandbox-probe-")
+        .tempdir()
+        .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
+    let writable = dir.path().join("writable");
+    std::fs::create_dir(&writable)
+        .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
+    let hk = std::env::current_exe()
+        .map_err(|err| format!("cannot find hk's executable for the sandbox probe: {err}"))?;
+    let output = std::process::Command::new(hk)
+        .arg(super::LAUNCHER_ARG)
+        .arg("--write")
+        .arg(&writable)
+        .arg("--probe")
+        .arg(dir.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|err| format!("cannot run the sandbox probe: {err}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .trim()
+        .strip_prefix("hk: sandbox: ")
+        .unwrap_or(stderr.trim());
+    Err(if detail.is_empty() {
+        format!("the sandbox probe failed ({})", output.status)
+    } else {
+        format!("the sandbox probe failed: {detail}")
+    })
+}
+
+/// Run in the probe child after `enforce`: the writable directory accepts a
+/// file, its parent refuses one, and an inet socket is refused.
+fn probe_checks(dir: &Path, writable: &[OsString]) -> Result<(), String> {
+    let allowed = writable
+        .first()
+        .map(|path| Path::new(path).join("allowed"))
+        .ok_or("--probe needs a --write path")?;
+    std::fs::write(&allowed, b"")
+        .map_err(|err| format!("writing {} was refused: {err}", allowed.display()))?;
+    let denied = dir.join("denied");
+    match std::fs::write(&denied, b"") {
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+        Err(err) => return Err(format!("writing {}: {err}", denied.display())),
+        Ok(()) => return Err(format!("writing {} was allowed", denied.display())),
+    }
+    // SAFETY: socket takes no pointers; a returned descriptor is closed below.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+    if fd >= 0 {
+        // SAFETY: fd was just returned by socket and is owned here.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        return Err("an inet socket was allowed".to_string());
+    }
+    Ok(())
 }
 
 fn handled_fs(abi: u32) -> u64 {
@@ -460,6 +526,7 @@ fn seccomp_filter(arch: u32, network: bool) -> Vec<libc::sock_filter> {
 pub(crate) fn exec_main(args: &[OsString]) -> ! {
     let mut writable = Vec::new();
     let mut network = false;
+    let mut probe_dir = None;
     let mut iter = args.iter();
     let command: Vec<&OsString> = loop {
         match iter.next().map(|arg| arg.as_os_str()) {
@@ -468,11 +535,26 @@ pub(crate) fn exec_main(args: &[OsString]) -> ! {
                 None => launcher_error(125, "--write needs a path"),
             },
             Some(arg) if arg == OsStr::new("--network") => network = true,
+            // `support()`'s check, in place of a command.
+            Some(arg) if arg == OsStr::new("--probe") => match iter.next() {
+                Some(dir) => probe_dir = Some(dir),
+                None => launcher_error(125, "--probe needs a directory"),
+            },
             Some(arg) if arg == OsStr::new("--") => break iter.collect(),
             Some(arg) => launcher_error(125, &format!("unexpected argument {arg:?}")),
+            None if probe_dir.is_some() => break Vec::new(),
             None => launcher_error(125, "missing `--` and a command"),
         }
     };
+    if let Some(dir) = probe_dir {
+        if let Err(err) = enforce(&writable, network) {
+            launcher_error(126, &format!("cannot enforce the sandbox: {err}"));
+        }
+        match probe_checks(Path::new(dir), &writable) {
+            Ok(()) => std::process::exit(0),
+            Err(err) => launcher_error(126, &format!("the sandbox does not hold: {err}")),
+        }
+    }
     let Some((program, rest)) = command.split_first() else {
         launcher_error(125, "missing command");
     };

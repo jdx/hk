@@ -195,6 +195,38 @@ EOF
     assert_equal "$(cat escaped.txt)" changed
 }
 
+@test "hk test sandboxes the check it reruns after a diff" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["check"] {
+    steps {
+      ["partial"] {
+        check = new CommandSpec { command = "echo escaped >> {{files}} 2>/dev/null || true"; effect = "read" }
+        check_diff = "printf -- '--- a.txt\\n+++ a.txt\\n@@ -1 +1 @@\\n-bad\\n+good\\n'; exit 1"
+        check_after_diff = true
+        fix = "true"
+        tests {
+          ["diff"] {
+            run = "diff"
+            tmpdir = true
+            write { ["a.txt"] = "bad\\n" }
+            expect { files { ["a.txt"] = "good\\n" } }
+          }
+        }
+      }
+    }
+  }
+}
+PKL
+
+    # Without the sandbox the rerun check appends to the patched file.
+    run hk test
+    assert_failure
+    HK_SANDBOX=1 run hk test
+    assert_success
+}
+
 @test "an unsupported kernel fails closed before any step runs" {
     [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
     write_config \
@@ -206,6 +238,39 @@ EOF
     assert_failure
     assert_output --partial "cannot enforce read-only commands"
     assert_output --partial "Landlock ABI is 2"
+    assert_file_not_exists ran.txt
+}
+
+@test "a system that refuses to install the sandbox fails closed before any step" {
+    [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    write_config \
+        '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }' \
+        '["reader"] { check = new CommandSpec { command = "true"; effect = "read" } }'
+
+    # Like a container policy that allows querying Landlock but refuses
+    # landlock_restrict_self (446 on every architecture hk supports).
+    cat >"$BATS_TEST_TMPDIR/deny_restrict.py" <<'EOF'
+import ctypes, os, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+insns = [
+    (0x20, 0, 0, 0),            # load the syscall number
+    (0x15, 0, 1, 446),          # landlock_restrict_self?
+    (0x06, 0, 0, 0x50000 | 1),  # return EPERM
+    (0x06, 0, 0, 0x7FFF0000),   # allow
+]
+buf = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *i) for i in insns))
+class Prog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+prog = Prog(len(insns), ctypes.addressof(buf))
+assert libc.prctl(38, 1, 0, 0, 0) == 0  # PR_SET_NO_NEW_PRIVS
+assert libc.prctl(22, 2, ctypes.byref(prog), 0, 0) == 0  # PR_SET_SECCOMP, FILTER
+os.execvp(sys.argv[1], sys.argv[1:])
+EOF
+    run python3 "$BATS_TEST_TMPDIR/deny_restrict.py" hk check --all --sandbox
+    assert_failure
+    assert_output --partial "cannot enforce read-only commands"
+    assert_output --partial "the sandbox probe failed"
     assert_file_not_exists ran.txt
 }
 

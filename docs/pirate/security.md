@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: 418e43024265
+sourceHash: ad440ec7d2c4
 ---
 
 # Security model: the ship's defences
@@ -122,7 +122,7 @@ A writable path stays writable after the command ends. If an unsandboxed command
 
 hk restricts itself with [Landlock](https://docs.kernel.org/userspace-api/landlock.html) and a seccomp filter, then executes the command. Both are inherited by every process the command starts, including processes that call `setsid` or keep running after the hand finishes, and neither can be removed.
 
-It needs Linux 6.2 or newer (Landlock ABI 3) with Landlock enabled (it is listed in `/sys/kernel/security/lsm`), on x86_64, aarch64, or riscv64. Otherwise hk refuses to run before any hand starts:
+It needs Linux 6.2 or newer (Landlock ABI 3) with Landlock enabled (it is listed in `/sys/kernel/security/lsm`), on x86_64, aarch64, or riscv64. A container's seccomp policy can also forbid hoisting the sandbox, so hk first hoists it in a test process and checks that a write outside its allowed paths is refused. If any of this fails, hk refuses to run before any hand starts:
 
 ```text
 Error: --sandbox: cannot enforce read-only commands on this system: the kernel's Landlock ABI is 2; hk needs ABI 3 (Linux 6.2) or newer
