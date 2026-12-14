@@ -377,7 +377,8 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
             "--quiet",
             "--no-tags",
             "--no-recurse-submodules",
-            "--no-write-fetch-head",
+            // No `--no-write-fetch-head`: git before 2.29 rejects it, and
+            // FETCH_HEAD lands in the scratch repository, which is deleted.
         ];
         if shallow {
             args.push("--depth=1");
