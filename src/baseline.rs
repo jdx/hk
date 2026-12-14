@@ -227,20 +227,7 @@ impl Baseline {
                 )
             })?;
         let write = || -> std::io::Result<()> {
-            let target = match path.symlink_metadata() {
-                // A link to a file that does not exist yet creates it.
-                Ok(meta) if meta.file_type().is_symlink() => match std::fs::canonicalize(path) {
-                    Ok(target) => target,
-                    Err(_) => {
-                        let link = std::fs::read_link(path)?;
-                        match path.parent() {
-                            Some(parent) if link.is_relative() => parent.join(link),
-                            _ => link,
-                        }
-                    }
-                },
-                _ => path.to_path_buf(),
-            };
+            let target = write_target(path)?;
             let dir = match target.parent().filter(|p| !p.as_os_str().is_empty()) {
                 Some(parent) => {
                     std::fs::create_dir_all(parent)?;
@@ -572,6 +559,31 @@ impl Run {
         }
         Some(out)
     }
+}
+
+/// The file a write of `path` replaces: `path` itself, or the file at the
+/// end of its chain of symlinks, which a write creates if it does not exist
+/// yet, keeping every link.
+fn write_target(path: &Path) -> std::io::Result<PathBuf> {
+    // As many links as Linux follows before it gives up on a loop.
+    const MAX_LINKS: usize = 40;
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        match target.symlink_metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let link = std::fs::read_link(&target)?;
+                target = match target.parent() {
+                    Some(parent) if link.is_relative() => parent.join(link),
+                    _ => link,
+                };
+            }
+            _ => return Ok(target),
+        }
+    }
+    Err(std::io::Error::other(format!(
+        "too many levels of symbolic links at {}",
+        path.display()
+    )))
 }
 
 /// The line a step's summary ends with when `count` of its findings were in
@@ -1003,6 +1015,21 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), baseline.render());
+
+        // So does a chain of links, which keeps every link.
+        let end = dir.path().join("end.json");
+        let middle = dir.path().join("middle.json");
+        let start = dir.path().join("start.json");
+        std::os::unix::fs::symlink("end.json", &middle).unwrap();
+        std::os::unix::fs::symlink("middle.json", &start).unwrap();
+        baseline.write(&start).unwrap();
+        assert!(middle.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&end).unwrap(), baseline.render());
+
+        // A loop is an error, not a hang.
+        let looped = dir.path().join("loop.json");
+        std::os::unix::fs::symlink("loop.json", &looped).unwrap();
+        assert!(baseline.write(&looped).is_err());
     }
 
     #[test]

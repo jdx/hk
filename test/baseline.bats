@@ -323,7 +323,8 @@ EOF
     assert_output --partial "a check failed on findings this update did not record"
 
     # A step allowed to fail only warns.
-    sed -i.bak 's/batch_min_files = 1/batch_min_files = 1\n                allow_failure = true/' hk.pkl
+    awk '{ print } /batch_min_files = 1/ { print "                allow_failure = true" }' hk.pkl > hk.pkl.new
+    mv hk.pkl.new hk.pkl
     HK_JOBS=4 EMPTY_WHEN_CLEAN=1 run hk check --all --update-baseline
     assert_success
     assert_output --partial "a check failed on findings this update did not record"
