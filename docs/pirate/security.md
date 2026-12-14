@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: 8e8f55d8b8ad
+sourceHash: 13b3523606ec
 ---
 
 # Security model: the ship's defences
@@ -100,6 +100,7 @@ It covers every hand's command declared `read` (usually `check`, `check_list_fil
 - Commands declared `write` or `destructive`, such as the sailmakers mending the canvas. Several of the standing crew's checks that write a cache, such as `ruff`, `mypy`, and `cargo_clippy`, are declared `write` and run unsandboxed.
 - Commands with no declared effect. hk warns about them under `--sandbox`; add `--safe` to refuse to run them.
 - hk itself, its git operations, and Pkl evaluation.
+- A lookout with `cache = true` that already passed on the same inputs. hk lets it stand down without running anything, even when that pass was logged without `--sandbox` or with other `sandbox_writable` or `sandbox_network` settings. Set `HK_CACHE=0` to run it under the current settings.
 
 The effect is declared by the same `hk.pkl` that defines the command, so the charts can opt a command out by declaring it `write`. The sandbox guards ye from a declared-read command that misbehaves, such as a lookout, plugin, or tool that edits files, phones home, or has been compromised. It does not make an untrusted `hk.pkl` safe to run.
 
@@ -115,7 +116,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
   ```
 
   A relative path is relative to the root of the ship (the repository root). A path that does not exist is created as a directory before the command runs. hk refuses a path that is the ship's root or one of its parents.
-- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`.
+- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to sail with the work tree stowed under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including its hooks and config), yer home directory, hk's own locker, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
 

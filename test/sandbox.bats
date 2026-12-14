@@ -21,6 +21,10 @@ teardown() {
         kill "$server" 2>/dev/null || true
         wait "$server" 2>/dev/null || true
     fi
+    # A repository a test made under /dev/shm.
+    if [ -n "${shm_repo:-}" ]; then
+        rm -rf "$shm_repo"
+    fi
     _common_teardown
 }
 
@@ -136,6 +140,37 @@ EOF
     assert_failure
     assert_output --partial "is inside the work tree"
     assert_equal "$(cat tracked.txt)" original
+}
+
+@test "a TMPDIR elsewhere in the work tree is refused when run from a subdirectory" {
+    write_config '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }'
+    mkdir tmp sub
+    root="$PWD"
+
+    # hk moves to the work tree root before the first step, so preflight
+    # checks TMPDIR against the root, not only the directory hk started in.
+    cd sub
+    TMPDIR="$root/tmp" run hk check --all --sandbox
+    cd "$root"
+    assert_failure
+    assert_output --partial "is inside the work tree"
+    assert_file_not_exists ran.txt
+}
+
+@test "a work tree under /dev/shm is refused" {
+    [ "$(uname -s)" = Linux ] || skip "only Linux always allows /dev/shm"
+    [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
+    write_config '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }'
+    shm_repo="$(mktemp -d /dev/shm/hk-sandbox-bats.XXXXXX)"
+    cp -a . "$shm_repo"
+
+    # Every sandboxed command may write under /dev/shm, so a work tree there
+    # would be writable.
+    cd "$shm_repo"
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "which every sandboxed command can write to"
+    assert_file_not_exists ran.txt
 }
 
 @test "write commands and commands without a declared effect are not sandboxed" {

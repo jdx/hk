@@ -99,6 +99,7 @@ It covers every step command declared `read` (usually `check`, `check_list_files
 - Commands declared `write` or `destructive`, such as fixers. Several builtin checks that write a cache, such as `ruff`, `mypy`, and `cargo_clippy`, are declared `write` and run unsandboxed.
 - Commands with no declared effect. hk warns about them under `--sandbox`; add `--safe` to refuse to run them.
 - hk itself, its git operations, and Pkl evaluation.
+- A check with `cache = true` that already passed on the same inputs. hk skips it without running anything, even when that pass was recorded without `--sandbox` or with other `sandbox_writable` or `sandbox_network` settings. Set `HK_CACHE=0` to run it under the current settings.
 
 The effect is declared by the same `hk.pkl` that defines the command, so a configuration can opt a command out by declaring it `write`. The sandbox protects you from a declared-read command that misbehaves, such as a linter, plugin, or tool that edits files, phones home, or has been compromised. It does not make an untrusted `hk.pkl` safe to run.
 
@@ -114,7 +115,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
   ```
 
   A relative path is relative to the repository root. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents.
-- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`.
+- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to run with the work tree under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including hooks and config), your home directory, hk's own cache, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
 

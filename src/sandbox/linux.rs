@@ -38,7 +38,7 @@ pub(crate) const MIN_ABI: u32 = 3;
 const ABI_CAP_ENV: &str = "__HK_SANDBOX_LANDLOCK_ABI_CAP";
 /// Shared memory, writable by every sandboxed command (POSIX semaphores and
 /// `multiprocessing` need it).
-const SHM: &str = "/dev/shm";
+pub(super) const SHM: &str = "/dev/shm";
 
 const FS_WRITE_FILE: u64 = 1 << 1;
 const FS_REMOVE_DIR: u64 = 1 << 4;

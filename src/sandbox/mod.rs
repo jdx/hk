@@ -88,16 +88,17 @@ fn check_temp_root() -> std::result::Result<(), String> {
             temp.display()
         )
     })?;
-    if let Ok(cwd) = std::env::current_dir().and_then(|cwd| cwd.canonicalize())
-        && temp.starts_with(&cwd)
-    {
-        return Err(format!(
-            "the temp directory {} is inside the work tree {}, so a sandboxed command \
-             could write to the work tree through it; set TMPDIR to a directory outside it",
-            temp.display(),
-            cwd.display()
-        ));
-    }
+    // The work tree root, not just the current directory: run from a
+    // subdirectory, hk moves to the root before the first step.
+    let protected: Vec<PathBuf> = [
+        std::env::current_dir().ok(),
+        Some(crate::git_util::find_work_tree_root()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|path| path.canonicalize().ok())
+    .collect();
+    check_protected(&temp, &protected)?;
     tempfile::Builder::new()
         .prefix("hk-sandbox-")
         .tempdir_in(&temp)
@@ -108,6 +109,45 @@ fn check_temp_root() -> std::result::Result<(), String> {
                 temp.display()
             )
         })
+}
+
+/// Directories every sandboxed command may write to besides its own temp
+/// directory and `sandbox_writable`: `/dev/shm` on Linux.
+fn always_writable() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let shm = Path::new(linux::SHM);
+        vec![shm.canonicalize().unwrap_or_else(|_| shm.to_path_buf())]
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Refuses a layout where a sandboxed command could write to one of the
+/// canonical `protected` directories: a `temp` root inside one, or one inside a
+/// directory the sandbox always allows.
+fn check_protected(temp: &Path, protected: &[PathBuf]) -> std::result::Result<(), String> {
+    if let Some(root) = protected.iter().find(|root| temp.starts_with(root)) {
+        return Err(format!(
+            "the temp directory {} is inside the work tree {}, so a sandboxed command \
+             could write to the work tree through it; set TMPDIR to a directory outside it",
+            temp.display(),
+            root.display()
+        ));
+    }
+    for dir in always_writable() {
+        if let Some(root) = protected.iter().find(|root| root.starts_with(&dir)) {
+            return Err(format!(
+                "the work tree {} is inside {}, which every sandboxed command can write to; \
+                 move the repository out of it",
+                root.display(),
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The sandbox one command runs in. Dropping it removes its temp directory.
@@ -138,14 +178,7 @@ impl CommandSandbox {
             .collect::<std::io::Result<Vec<_>>>()?;
         let temp_root = std::env::temp_dir();
         let temp_root = temp_root.canonicalize().unwrap_or(temp_root);
-        if let Some(root) = protected.iter().find(|root| temp_root.starts_with(root)) {
-            eyre::bail!(
-                "the temp directory {} is inside the work tree {}, so a sandboxed command \
-                 could write to the work tree through it; set TMPDIR to a directory outside it",
-                temp_root.display(),
-                root.display()
-            );
-        }
+        check_protected(&temp_root, &protected).map_err(|err| eyre::eyre!(err))?;
         let tmp = tempfile::Builder::new().prefix("hk-sandbox-").tempdir()?;
         let mut paths = Vec::with_capacity(writable.len());
         for entry in writable {
