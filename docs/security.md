@@ -82,7 +82,7 @@ So `--safe` helps keep an agent or automation from running commands your configu
 
 ## The read-only sandbox (experimental) {#sandbox}
 
-`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A check that tries to edit the files it checks leaves them unchanged, and fails if its tool reports the refused write:
+`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A check that tries to edit the files it checks leaves them unchanged, unless they are under one of its `sandbox_writable` paths, and fails if its tool reports the refused write:
 
 ```sh
 hk check --all --sandbox
@@ -105,7 +105,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
 
 ### What a sandboxed command can write {#sandbox-writable}
 
-- Its own temp directory. hk creates a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any step starts. A step's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
+- Its own temp directory. hk creates a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. With `TMPDIR` unset, that is the system default (`/tmp` on Linux). If the directory does not exist, is not writable, or is inside the work tree, hk refuses to run before any step starts. A step's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
 - The step's `sandbox_writable` paths, such as a checker's cache directory:
 
   ```pkl
@@ -114,7 +114,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
   }
   ```
 
-  A relative path is relative to the repository root. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents, or a parent of the git directory, which may be outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`). Naming a git directory itself (including a linked worktree's common git directory), or a path inside one, is allowed.
+  A relative path is relative to the repository root, or under `hk test` to the test's directory, which with `tmpdir` is a fixture directory outside the repository. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents, or a parent of the git directory, which may be outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`). Naming a git directory itself (including a linked worktree's common git directory), or a path inside one, is allowed.
 - Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to run with the work tree or git directory under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including hooks and config), your home directory, hk's own cache, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.

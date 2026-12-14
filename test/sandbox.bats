@@ -10,7 +10,9 @@ setup() {
         Linux | Darwin) ;;
         *) skip "the sandbox supports Linux and macOS" ;;
     esac
-    if [ "$(uname -s)" = Linux ] && ! hk __sandbox-exec -- true 2>/dev/null; then
+    # Whether the kernel can enforce the sandbox is asked of the kernel, not
+    # of hk, so a broken launcher fails these tests instead of skipping them.
+    if [ "$(uname -s)" = Linux ] && [ "$(landlock_abi)" -lt 3 ]; then
         skip "this kernel cannot enforce the sandbox"
     fi
 }
@@ -25,7 +27,24 @@ teardown() {
     if [ -n "${shm_repo:-}" ]; then
         rm -rf "$shm_repo"
     fi
+    # A socket directory a test made outside the bats temp directory.
+    if [ -n "${sock_dir:-}" ]; then
+        rm -rf "$sock_dir"
+    fi
     _common_teardown
+}
+
+# landlock_abi: the Landlock ABI version the kernel reports, or 0. Asked with
+# landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION), syscall
+# 444 on every architecture. Without python3 it falls back to asking hk.
+landlock_abi() {
+    if command -v python3 >/dev/null; then
+        python3 -c 'import ctypes; print(max(ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1), 0))'
+    elif hk __sandbox-exec -- true 2>/dev/null; then
+        echo 3
+    else
+        echo 0
+    fi
 }
 
 # write_config STEP_BODY...: one `check` hook whose steps are the arguments.
@@ -302,11 +321,13 @@ client = socket.socket(socket.AF_UNIX)
 client.connect(sys.argv[1])
 client.sendall(b"changed")
 EOF
-    sock="$(mktemp -d "${TMPDIR:-/tmp}/hk-sock.XXXXXX")/s"
+    # Outside the bats temp directory, whose path is too long for a socket.
+    sock_dir="$(mktemp -d "${TMPDIR:-/tmp}/hk-sock.XXXXXX")"
+    sock="$sock_dir/s"
     python3 server.py "$sock" &
     server=$!
     for _ in $(seq 50); do [ -e "$sock.ready" ] && break; sleep 0.1; done
-    write_config "[\"ask\"] { check = new CommandSpec { command = \"python3 client.py $sock\"; effect = \"read\" } }"
+    write_config "[\"ask\"] { check = new CommandSpec { command = \"python3 client.py '$sock'\"; effect = \"read\" } }"
 
     assert_file_exists "$sock.ready"
 
@@ -534,6 +555,12 @@ EOF
 @test "a read command cannot write into the memory of a process outside the sandbox" {
     [ "$(uname -s)" = Linux ] || skip "process_vm_writev is Linux-only"
     command -v python3 >/dev/null || skip "python3 is not installed"
+    # PR_SET_PTRACER_ANY only lifts Yama's scope 1; above that the unsandboxed
+    # control cannot write either, so the test would prove nothing.
+    scope="$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)"
+    if [ "$scope" -ge 3 ] || { [ "$scope" -ge 2 ] && [ "$(id -u)" != 0 ]; }; then
+        skip "Yama ptrace_scope $scope blocks the unsandboxed writer"
+    fi
     # The target lets any process trace it, so only Landlock (not Yama)
     # stands between it and the sandboxed writer.
     cat >target.py <<'EOF'
@@ -563,7 +590,7 @@ EOF
     python3 target.py "$info" >target.out &
     server=$!
     for _ in $(seq 50); do [ -s "$info" ] && break; sleep 0.1; done
-    write_config "[\"poke\"] { check = new CommandSpec { command = \"python3 writer.py $info\"; effect = \"read\" } }"
+    write_config "[\"poke\"] { check = new CommandSpec { command = \"python3 writer.py '$info'\"; effect = \"read\" } }"
 
     run hk check --all --sandbox
     assert_failure

@@ -171,7 +171,7 @@ fn check_protected(temp: &Path, protected: &[PathBuf]) -> std::result::Result<()
 
 /// The sandbox one command runs in. Dropping it removes its temp directory.
 pub(crate) struct CommandSandbox {
-    tmp: tempfile::TempDir,
+    tmp: Option<tempfile::TempDir>,
     writable: Vec<PathBuf>,
     network: bool,
 }
@@ -203,22 +203,24 @@ impl CommandSandbox {
         let temp_root = temp_root.canonicalize().unwrap_or(temp_root);
         let all: Vec<PathBuf> = roots.iter().chain(&git).cloned().collect();
         check_protected(&temp_root, &all).map_err(|err| eyre::eyre!(err))?;
-        let tmp = tempfile::Builder::new().prefix("hk-sandbox-").tempdir()?;
-        let mut paths = Vec::with_capacity(writable.len());
-        for entry in writable {
-            let path = resolve(&cwd, entry);
-            if !path.exists() {
-                std::fs::create_dir_all(&path)?;
-            }
-            let path = path.canonicalize()?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("hk-sandbox-");
+        // Private from the start: other users must not read a tool's scratch files.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let tmp = builder.tempdir()?;
+        let refuse = |entry: &str, path: &Path| -> Result<()> {
             let contained = roots
                 .iter()
-                .find(|root| root.starts_with(&path))
+                .find(|root| root.starts_with(path))
                 // A parent of a git directory, unless it is one itself (a
                 // linked worktree's common directory contains its own).
                 .or_else(|| {
                     git.iter()
-                        .find(|dir| dir.starts_with(&path) && !git.contains(&path))
+                        .find(|dir| dir.starts_with(path) && !git.iter().any(|d| d == path))
                 });
             if let Some(root) = contained {
                 eyre::bail!(
@@ -228,10 +230,24 @@ impl CommandSandbox {
                     root.display()
                 );
             }
+            Ok(())
+        };
+        let mut paths = Vec::with_capacity(writable.len());
+        for entry in writable {
+            // Checked before anything is created, so a refused entry leaves
+            // no directories behind.
+            let path = resolve_missing(&resolve(&cwd, entry))
+                .map_err(|err| eyre::eyre!("sandbox_writable entry {entry:?}: {err}"))?;
+            refuse(entry, &path)?;
+            if !path.exists() {
+                std::fs::create_dir_all(&path)?;
+            }
+            let path = path.canonicalize()?;
+            refuse(entry, &path)?;
             paths.push(path);
         }
         Ok(Self {
-            tmp,
+            tmp: Some(tmp),
             writable: paths,
             network,
         })
@@ -240,10 +256,13 @@ impl CommandSandbox {
     /// The temp directory the command gets as `TMPDIR`.
     fn tmp(&self) -> PathBuf {
         // macOS's Seatbelt matches resolved paths (`/private/var/...`).
-        self.tmp
-            .path()
+        let tmp = self
+            .tmp
+            .as_ref()
+            .expect("the temp directory lives until drop");
+        tmp.path()
             .canonicalize()
-            .unwrap_or_else(|_| self.tmp.path().to_path_buf())
+            .unwrap_or_else(|_| tmp.path().to_path_buf())
     }
 
     /// The program and arguments that run `program` with `args` inside this
@@ -305,6 +324,71 @@ fn resolve(root: &Path, entry: &str) -> PathBuf {
     }
 }
 
+/// `path` with its longest existing ancestor resolved and the missing
+/// components after it appended, without creating anything. A missing
+/// component that is not a plain name (`..`) is an error: where it leads is
+/// only known once the directories before it exist.
+fn resolve_missing(path: &Path) -> std::io::Result<PathBuf> {
+    let mut existing = path.to_path_buf();
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        match existing.components().next_back() {
+            Some(std::path::Component::Normal(name)) => missing.push(name.to_owned()),
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "it has `..` after a directory that does not exist",
+                ));
+            }
+        }
+        existing.pop();
+    }
+    let mut path = existing.canonicalize()?;
+    path.extend(missing.iter().rev());
+    Ok(path)
+}
+
+impl Drop for CommandSandbox {
+    /// Removes the temp directory, and says so if a command left something
+    /// there that could not be removed.
+    fn drop(&mut self) {
+        let Some(tmp) = self.tmp.take() else {
+            return;
+        };
+        let path = tmp.path().to_path_buf();
+        if tmp.close().is_ok() {
+            return;
+        }
+        // A command may have left a directory without write or search
+        // permission; restore them and try again.
+        #[cfg(unix)]
+        make_removable(&path);
+        if let Err(err) = std::fs::remove_dir_all(&path)
+            && path.exists()
+        {
+            log::warn!(
+                "could not remove the sandbox temp directory {}: {err}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Gives the owner full access to `dir` and each directory below it, without
+/// following symlinks.
+#[cfg(unix)]
+fn make_removable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                make_removable(&entry.path());
+            }
+        }
+    }
+}
+
 /// Whether a sandboxed command failed because its program was not found.
 /// hk's Linux launcher exits 127 with "not found", as a shell does, which
 /// the caller already recognizes; macOS's `sandbox-exec` exits 71 (EX_OSERR).
@@ -361,6 +445,40 @@ mod tests {
             sandbox.writable,
             vec![dir.path().join(".cache/tool").canonicalize().unwrap()]
         );
+    }
+
+    #[test]
+    fn refuses_before_creating_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        // `scratch` is missing, so `scratch/../..` would create it before
+        // reaching the repository's parent.
+        let err = CommandSandbox::new(&root, &[&root], &["scratch/../..".to_string()], false)
+            .err()
+            .expect("scratch/../.. was accepted");
+        assert!(err.to_string().contains("does not exist"), "{err}");
+        assert!(!root.join("scratch").exists());
+        // An entry inside the work tree is still created.
+        assert!(CommandSandbox::new(&root, &[&root], &[".cache/tool".to_string()], false).is_ok());
+        assert!(root.join(".cache/tool").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_directory_is_private_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sandbox = CommandSandbox::new(dir.path(), &[dir.path()], &[], false).unwrap();
+        let tmp = sandbox.tmp();
+        let mode = std::fs::metadata(&tmp).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        // A directory a command left without permissions is removed too.
+        let locked = tmp.join("locked");
+        std::fs::create_dir_all(locked.join("inner")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        drop(sandbox);
+        assert!(!tmp.exists());
     }
 
     #[test]

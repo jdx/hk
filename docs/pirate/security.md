@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: cf1913907141
+sourceHash: 33d1ad51b7bf
 ---
 
 # Security model: the ship's defences
@@ -83,7 +83,7 @@ So `--safe` helps keep a clockwork hand or automation from running commands yer 
 
 ## The read-only sandbox (experimental) {#sandbox}
 
-`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A hand inspecting the cargo that tries to edit the files it inspects leaves them untouched, and fails if its tool owns up to the refused write:
+`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A hand inspecting the cargo that tries to edit the files it inspects leaves them untouched, unless they lie under one of its `sandbox_writable` paths, and fails if its tool owns up to the refused write:
 
 ```sh
 hk check --all --sandbox
@@ -106,7 +106,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
 
 ### Where a sandboxed hand can still write {#sandbox-writable}
 
-- Its own temp directory. hk makes a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any hand starts. A hand's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
+- Its own temp directory. hk makes a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. With `TMPDIR` unset, that is the system default (`/tmp` on Linux). If the directory does not exist, is not writable, or is inside the work tree, hk refuses to run before any hand starts. A hand's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
 - The hand's `sandbox_writable` paths, such as a lookout's cache directory:
 
   ```pkl
@@ -115,7 +115,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
   }
   ```
 
-  A relative path is relative to the root of the ship (the repository root). A path that does not exist is created as a directory before the command runs. hk refuses a path that is the ship's root or one of its parents, or a parent of the git directory, which may lie outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`). Naming a git directory itself (including a linked worktree's common git directory), or a path inside one, is allowed.
+  A relative path is relative to the root of the ship (the repository root), or under `hk test` to the drill's directory, which with `tmpdir` is a fixture directory outside the repository. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the ship's root or one of its parents, or a parent of the git directory, which may lie outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`). Naming a git directory itself (including a linked worktree's common git directory), or a path inside one, is allowed.
 - Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to sail with the work tree or git directory stowed under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including its hooks and config), yer home directory, hk's own locker, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
