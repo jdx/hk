@@ -1,10 +1,10 @@
 # Editors
 
+`hk lsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server. An editor that starts it gets the findings of every step in your project's `check` hook, and formatting from their `check_diff` patches, without a separate plugin for each linter. The editor shows what `hk check` reports, so it agrees with the commit hook and CI.
+
 ::: warning Experimental
 `hk lsp` is experimental. Its behavior and the code action it offers may change in a minor release.
 :::
-
-`hk lsp` is a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) server. An editor that starts it gets the findings of every step in your project's `check` hook, and formatting from their `check_diff` patches, without a separate plugin for each linter. The editor shows what `hk check` reports, so it agrees with the commit hook and CI.
 
 The server speaks LSP on standard input and output. It also accepts `--stdio`, which some editor clients pass, and ignores it.
 
