@@ -2250,6 +2250,16 @@ impl Hook {
                 error!("{}", s);
             }
         }
+        // Before the result is built, so a baseline that could not be
+        // written fails the run there too.
+        if let Some(baseline) = &hook_ctx.baseline
+            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps)
+        {
+            match &result {
+                Ok(()) => result = Err(err),
+                Err(_) => error!("{err}"),
+            }
+        }
         let mut error_logged = false;
         if let Err(err) = &result {
             // ScriptFailed errors are displayed via output_by_step above, skip logging here
@@ -2307,13 +2317,6 @@ impl Hook {
                 });
             }
             return Err(emit_err);
-        }
-        if let Some(baseline) = &hook_ctx.baseline
-            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps)
-        {
-            error!("{err}");
-            ERROR_REPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-            return Err(err);
         }
         // Step output (e.g. stderr from a passing test run) can look like a
         // failure, so end with an explicit success line when the run passed.

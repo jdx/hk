@@ -306,3 +306,46 @@ EOF
     TRUNCATE=1 run hk check --all
     assert_failure
 }
+
+@test "baseline: a passing check whose output can't be read keeps its entries" {
+    # An ESLint-style report, cut short when TRUNCATE is set, exiting 0 then.
+    cat <<'EOF' > eslint.sh
+#!/bin/sh
+if [ -n "$TRUNCATE" ]; then
+    printf '[{"filePath":"a.txt","messages":['
+    exit 0
+fi
+printf '[{"filePath":"a.txt","messages":[{"ruleId":"todo","severity":2,"message":"TODO left","line":2,"column":1}]}]\n'
+exit 1
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["lint"] {
+                glob = "a.txt"
+                check = "sh eslint.sh"
+                diagnostic_format = "eslint-json"
+            }
+        }
+    }
+}
+EOF
+    git add . && git commit -qm eslint
+    hk check --all --update-baseline
+    cp hk-baseline.json before.json
+
+    TRUNCATE=1 run hk check --all --prune-baseline
+    assert_success
+    run cmp hk-baseline.json before.json
+    assert_success
+}
+
+@test "baseline: a baseline that can't be written fails the reported result" {
+    # A path under a file can't be created.
+    run bash -c "HK_BASELINE=hk.pkl/base.json hk --format json check --all --update-baseline 2>/dev/null"
+    assert_failure
+    run jq -r '.status' <<<"$output"
+    assert_output "failed"
+}

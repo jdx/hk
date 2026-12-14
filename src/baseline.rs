@@ -16,7 +16,7 @@ use crate::Result;
 use crate::diagnostics::{Diagnostic, uri};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -232,6 +232,10 @@ struct StepState {
     seen: IndexMap<Diagnostic, bool>,
     /// Files whose check finished with its findings known.
     checked: BTreeSet<String>,
+    /// Files this run reported findings in, as their keys name them.
+    reported: HashSet<String>,
+    /// Whether this run reported a finding with no file.
+    reported_pathless: bool,
     /// A check of this step failed without findings hk could read, or was
     /// stopped, so its findings are not all known.
     unknown: bool,
@@ -245,15 +249,8 @@ impl StepState {
     /// file was selected, or when this run reported one.
     fn in_scope(&self, key: &Key, all_files: bool) -> bool {
         match &key.path {
-            Some(path) => {
-                self.checked.contains(path)
-                    || self
-                        .seen
-                        .keys()
-                        .filter_map(Key::of)
-                        .any(|seen| seen.path.as_deref() == Some(path.as_str()))
-            }
-            None => all_files || self.seen.keys().any(|diagnostic| diagnostic.path.is_none()),
+            Some(path) => self.checked.contains(path) || self.reported.contains(path),
+            None => all_files || self.reported_pathless,
         }
     }
 }
@@ -311,8 +308,12 @@ impl Run {
                     Some(held) => *held,
                     None => {
                         let key = Key::of(diagnostic);
-                        if key.is_none() {
-                            state.outside += 1;
+                        match key.as_ref().map(|key| &key.path) {
+                            None => state.outside += 1,
+                            Some(Some(path)) => {
+                                state.reported.insert(path.clone());
+                            }
+                            Some(None) => state.reported_pathless = true,
                         }
                         let held = update
                             || key
@@ -784,6 +785,26 @@ mod tests {
             .map(|(key, count)| (key.message.as_str(), *count))
             .collect::<Vec<_>>();
         assert_eq!(messages, vec![("new", 2), ("unchecked", 1)]);
+    }
+
+    #[test]
+    fn files_reported_on_are_in_scope_without_being_checked() {
+        let run = run(
+            &[
+                finding(FILE_A, 1, "r", "old"),
+                finding(FILE_B, 1, "r", "kept"),
+            ],
+            Mode::Update,
+        );
+        // A tool that reports on files outside its job's list.
+        run.judge("lint", &[finding(FILE_A, 1, "r", "new")]);
+        let updated = run.updated().unwrap();
+        let messages = updated
+            .entries
+            .keys()
+            .map(|key| key.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(messages, vec!["new", "kept"]);
     }
 
     #[test]

@@ -844,7 +844,13 @@ impl Step {
         );
         let judged = baseline.judge(&self.name, &parsed.diagnostics);
         if result.is_ok() {
-            baseline.record_checked(&self.name, &job.files);
+            // Output hk could not fully read (a report cut short in a
+            // pipeline, say) may hide findings, so the files' entries stay.
+            if parsed.warnings.is_empty() {
+                baseline.record_checked(&self.name, &job.files);
+            } else {
+                baseline.mark_unknown(&self.name);
+            }
             return false;
         }
         const NOT_EXECUTABLE_EXIT_CODE: i32 = 126;
