@@ -63,6 +63,25 @@ write_config() {
     assert_file_not_exists .git/hooks/pre-commit
 }
 
+@test "a read command cannot write to a tracked file through a hard link" {
+    # A hard link into a writable directory would reach the same inode, so
+    # the link itself has to be refused. `|| true` keeps going after a
+    # refused ln to show the write cannot land either way.
+    write_config \
+        '["to_tmp"] { check = new CommandSpec { command = "ln tracked.txt \"$TMPDIR/l\" 2>&1 || true; echo changed > \"$TMPDIR/l\""; effect = "read" } }' \
+        '["to_writable"] { sandbox_writable = List("cache"); check = new CommandSpec { command = "ln tracked.txt cache/l 2>&1 || true; echo changed > cache/l"; effect = "read" } }'
+
+    run hk check --all --sandbox --no-fail-fast
+    assert_equal "$(cat tracked.txt)" original
+    # If ln was refused, the echo made a separate file.
+    assert [ ! tracked.txt -ef cache/l ]
+
+    # Without the sandbox the same commands change the tracked file.
+    rm -f cache/l
+    run hk check --all -S to_writable
+    assert_equal "$(cat tracked.txt)" changed
+}
+
 @test "a grandchild that leaves the session cannot write either" {
     # The step exits at once. Its grandchild calls setsid, outlives the step,
     # then records that it ran (in a writable path) and tries to write.
@@ -308,6 +327,27 @@ PKL
     run hk check --all --sandbox
     assert_failure
     assert_output --partial "mise use ruff"
+}
+
+@test "hk test checks a TMPDIR set by the config's env" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["TMPDIR"] = "$BATS_TEST_TMPDIR/missing-tmp" }
+hooks {
+  ["check"] {
+    steps {
+      ["reader"] {
+        check = new CommandSpec { command = "true"; effect = "read" }
+        tests { ["passes"] { run = "check"; write { ["a.txt"] = "x" } } }
+      }
+    }
+  }
+}
+PKL
+
+    HK_SANDBOX=1 run hk test
+    assert_failure
+    assert_output --partial "(TMPDIR) is unusable"
 }
 
 @test "an unsupported kernel fails closed before any step runs" {

@@ -20,10 +20,11 @@ pub struct Test {
 
 impl Test {
     pub async fn run(self) -> Result<()> {
-        if crate::settings::Settings::get().sandbox {
+        let cfg = Config::get()?;
+        // After the config, whose `env` (TMPDIR included) applies to hk itself.
+        if crate::settings::Settings::get().sandbox && !self.list {
             crate::sandbox::preflight()?;
         }
-        let cfg = Config::get()?;
         let mut count = 0usize;
         let mut to_run: Vec<(
             String,
