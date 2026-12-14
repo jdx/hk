@@ -228,7 +228,17 @@ impl Baseline {
             })?;
         let write = || -> std::io::Result<()> {
             let target = match path.symlink_metadata() {
-                Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)?,
+                // A link to a file that does not exist yet creates it.
+                Ok(meta) if meta.file_type().is_symlink() => match std::fs::canonicalize(path) {
+                    Ok(target) => target,
+                    Err(_) => {
+                        let link = std::fs::read_link(path)?;
+                        match path.parent() {
+                            Some(parent) if link.is_relative() => parent.join(link),
+                            _ => link,
+                        }
+                    }
+                },
                 _ => path.to_path_buf(),
             };
             let dir = match target.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -238,18 +248,23 @@ impl Baseline {
                 }
                 None => Path::new("."),
             };
-            let existing = std::fs::metadata(&target)
-                .ok()
-                .map(|meta| meta.permissions());
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = tempfile::Builder::new();
             // tempfile creates files owner-only; a new baseline gets the
-            // umask's mode instead, as `std::fs::write` would give it.
+            // umask's mode instead, as `std::fs::write` would give it, and
+            // an existing one keeps its mode. (On Windows the only
+            // permission is read-only, which would keep the replace from
+            // working, so none is copied.)
             #[cfg(unix)]
-            {
+            let existing = {
                 use std::os::unix::fs::PermissionsExt;
                 builder.permissions(std::fs::Permissions::from_mode(0o666));
-            }
+                std::fs::metadata(&target)
+                    .ok()
+                    .map(|meta| meta.permissions())
+            };
             let mut file = builder.tempfile_in(dir)?;
+            #[cfg(unix)]
             if let Some(permissions) = existing {
                 file.as_file().set_permissions(permissions)?;
             }
@@ -967,10 +982,27 @@ mod tests {
         let mode = std::fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o644);
 
+        // A new file gets the mode `std::fs::write` gives under the umask.
         let fresh = dir.path().join("new.json");
         baseline.write(&fresh).unwrap();
-        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
-        assert_ne!(mode & 0o077, 0, "a new file is not owner-only: {mode:o}");
+        let plain = dir.path().join("plain.json");
+        std::fs::write(&plain, "x").unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&fresh), mode(&plain));
+
+        // A link to a file that does not exist yet creates the file.
+        let target = dir.path().join("later.json");
+        let dangling = dir.path().join("dangling.json");
+        std::os::unix::fs::symlink("later.json", &dangling).unwrap();
+        baseline.write(&dangling).unwrap();
+        assert!(
+            dangling
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), baseline.render());
     }
 
     #[test]

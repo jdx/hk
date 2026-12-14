@@ -86,7 +86,9 @@ teardown() {
     hk check --all --update-baseline
     printf 'TODO c\n' >> c.txt
 
-    run hk check --all
+    # Without --no-fail-fast, the failing job could cancel one that has not
+    # reported its baselined findings yet.
+    run hk check --all --no-fail-fast
     assert_failure
     assert_output --partial "3 findings matched the baseline in hk-baseline.json"
     # The step's summary (the live progress still streams the tool's output).
@@ -109,7 +111,7 @@ teardown() {
     hk check --all --update-baseline
     printf 'TODO b3\n' >> b.txt
 
-    run hk check --all
+    run hk check --all --no-fail-fast
     assert_failure
     assert_output --partial "b.txt:3:1: error: TODO left in code"
     assert_output --partial "3 findings in the baseline (hk-baseline.json) not shown"
@@ -191,9 +193,10 @@ teardown() {
     assert_success
     assert_output --partial "2 findings in hk-baseline.json no longer occur"
 
-    # A prune never adds a new finding.
+    # A prune never adds a new finding. It fails on one, so without
+    # --no-fail-fast the job checking b.txt may be cancelled first.
     printf 'TODO c\n' >> c.txt
-    run hk check --all --prune-baseline
+    run hk check --all --prune-baseline --no-fail-fast
     assert_failure
     assert_output --partial "c.txt:2:1"
     run cat hk-baseline.json
@@ -209,7 +212,7 @@ teardown() {
     hk check --all --update-baseline
     printf 'TODO c\n' >> c.txt
 
-    run bash -c "hk --format json check --all --sarif out.sarif --gitlab-code-quality gl.json 2>/dev/null"
+    run bash -c "hk --format json check --all --no-fail-fast --sarif out.sarif --gitlab-code-quality gl.json 2>/dev/null"
     assert_failure
     run jq -r '.steps[] | select(.name == "todo") | [.status, (.diagnostics | length), (.baselined_diagnostics | length), .diagnostics[0].path] | @tsv' <<<"$output"
     assert_success
@@ -317,6 +320,12 @@ EOF
     for i in 1 2 3 4 5 6; do printf 'clean\n' > "clean$i.txt"; done
     HK_JOBS=4 EMPTY_WHEN_CLEAN=1 run hk check --all --update-baseline
     assert_failure
+    assert_output --partial "a check failed on findings this update did not record"
+
+    # A step allowed to fail only warns.
+    sed -i.bak 's/batch_min_files = 1/batch_min_files = 1\n                allow_failure = true/' hk.pkl
+    HK_JOBS=4 EMPTY_WHEN_CLEAN=1 run hk check --all --update-baseline
+    assert_success
     assert_output --partial "a check failed on findings this update did not record"
 }
 

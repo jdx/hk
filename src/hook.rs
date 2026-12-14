@@ -2257,7 +2257,16 @@ impl Hook {
         // Before the result is built, so a baseline that could not be
         // written fails the run there too.
         if let Some(baseline) = &hook_ctx.baseline
-            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps)
+            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps, |name| {
+                hook_ctx
+                    .groups
+                    .iter()
+                    .find_map(|group| group.steps.get(name))
+                    .is_some_and(|step| {
+                        step.failure_is_allowed(&hook_ctx.expr_ctx())
+                            .unwrap_or(false)
+                    })
+            })
         {
             match &result {
                 Ok(()) => result = Err(err),
@@ -2679,6 +2688,7 @@ fn finish_baseline(
     groups: &[StepGroup],
     baseline: &crate::baseline::Run,
     failed_steps: &HashSet<String>,
+    failure_is_allowed: impl Fn(&str) -> bool,
 ) -> Result<()> {
     use crate::baseline::Mode;
     let path = baseline.path.display();
@@ -2716,7 +2726,16 @@ fn finish_baseline(
                 info!("{path}: {after} finding{} recorded", plural(after));
                 // A check passed only because its findings would be recorded,
                 // but they were not: the run must not pass on them.
-                let unrecorded = baseline.unrecorded_steps();
+                // A step allowed to fail does not fail the run here either.
+                let (allowed, unrecorded): (Vec<_>, Vec<_>) = baseline
+                    .unrecorded_steps()
+                    .into_iter()
+                    .partition(|step| failure_is_allowed(step));
+                for step in allowed {
+                    warn!(
+                        "{step}: a check failed on findings this update did not record, as the step's findings are not all known"
+                    );
+                }
                 if !unrecorded.is_empty() {
                     eyre::bail!(
                         "{}: a check failed on findings this update did not record, as the step's findings are not all known; fix what kept them from being read and update again",
