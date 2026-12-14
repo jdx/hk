@@ -173,6 +173,36 @@ EOF
     assert_file_not_exists ran.txt
 }
 
+@test "a git directory outside the work tree is protected too" {
+    # A sandbox_writable entry that contains the git directory is refused,
+    # as one that contains the work tree is.
+    write_config "[\"reader\"] { check = new CommandSpec { command = \"echo ran-ok\"; effect = \"read\" }; sandbox_writable = List(\"$BATS_TEST_TMPDIR/meta\") }"
+    mkdir -p "$BATS_TEST_TMPDIR/meta"
+    git init -q --separate-git-dir "$BATS_TEST_TMPDIR/meta/repo.git"
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "contains the work tree or git directory $(cd "$BATS_TEST_TMPDIR/meta/repo.git" && pwd -P)"
+}
+
+@test "a git directory under /dev/shm is refused" {
+    [ "$(uname -s)" = Linux ] || skip "only Linux always allows /dev/shm"
+    [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
+    write_config '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }'
+    shm_repo="$(mktemp -d /dev/shm/hk-sandbox-bats.XXXXXX)"
+    # git cannot move .git across file systems, so start a new repository.
+    git init -q --separate-git-dir "$shm_repo/repo.git" "$BATS_TEST_TMPDIR/wt"
+    cp hk.pkl tracked.txt "$BATS_TEST_TMPDIR/wt"
+    cd "$BATS_TEST_TMPDIR/wt"
+    git add .
+    git commit -qm init
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "which every sandboxed command can write to"
+    assert_file_not_exists ran.txt
+}
+
 @test "write commands and commands without a declared effect are not sandboxed" {
     write_config \
         '["writer"] { check = new CommandSpec { command = "echo by-writer > writer.txt"; effect = "write" } }' \

@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: 13b3523606ec
+sourceHash: b42e1c924188
 ---
 
 # Security model: the ship's defences
@@ -115,8 +115,8 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
   }
   ```
 
-  A relative path is relative to the root of the ship (the repository root). A path that does not exist is created as a directory before the command runs. hk refuses a path that is the ship's root or one of its parents.
-- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to sail with the work tree stowed under `/dev/shm`.
+  A relative path is relative to the root of the ship (the repository root). A path that does not exist is created as a directory before the command runs. hk refuses a path that is the ship's root or one of its parents, or that holds the git directory when it lies outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`).
+- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to sail with the work tree or git directory stowed under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including its hooks and config), yer home directory, hk's own locker, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
 

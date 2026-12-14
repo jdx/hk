@@ -111,7 +111,7 @@ pub fn resolve_git_dir(git_path: &Path) -> Result<PathBuf> {
 /// Given the worktree-specific git dir (e.g. `.git/worktrees/<name>`), resolve
 /// the common git directory by reading the `commondir` file if present.
 /// Falls back to returning `git_dir` unchanged for regular repos.
-fn resolve_common_git_dir(git_dir: &Path) -> Result<PathBuf> {
+pub(crate) fn resolve_common_git_dir(git_dir: &Path) -> Result<PathBuf> {
     let commondir_file = git_dir.join("commondir");
     if commondir_file.is_file() {
         let content = std::fs::read_to_string(&commondir_file)

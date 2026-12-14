@@ -114,8 +114,8 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
   }
   ```
 
-  A relative path is relative to the repository root. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents.
-- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to run with the work tree under `/dev/shm`.
+  A relative path is relative to the repository root. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents, or that contains the git directory when it is outside the work tree (a linked worktree, `--separate-git-dir`, or `GIT_DIR`).
+- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`. hk refuses to run with the work tree or git directory under `/dev/shm`.
 
 Everything else is read-only to the command: the working tree, `.git` (including hooks and config), your home directory, hk's own cache, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
 
