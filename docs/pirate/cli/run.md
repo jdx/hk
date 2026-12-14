@@ -1,7 +1,7 @@
 ---
 title: "hk run"
 description: "Run a configured hook by name and sound its pipe. A passage plan uses the hook's settings without running its steps."
-sourceHash: 15c66be60630
+sourceHash: c5e7a4b1d88c
 pirateUntranslated: 3
 ---
 
@@ -43,7 +43,7 @@ Run a hook: sound the bosun's pipe for it by name.
 - **`--no-stage`** — Disable auto-staging of fixed files: mended cargo stays on the dock, unstaged
 - **`--pr`** — Run only on the cargo changed in the current PR or branch (a shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before anything runs
-- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory and `sandbox_writable`, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
+- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
 - **`--sarif <PATH>`** — Write normalized diagnostics as SARIF: what the lookouts sang out
 - **`--skip-step <STEP>`** — Skip specific step(s): those hands sit this one out
 - **`--stage`** — Enable auto-staging of fixed files: mended cargo is loaded aboard

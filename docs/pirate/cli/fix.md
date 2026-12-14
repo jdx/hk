@@ -1,7 +1,7 @@
 ---
 title: "hk fix"
 description: "Fix commands may also stage their changes, loading the mended cargo aboard. Use --no-stage to leave fixes unstaged, then review both the working-tree and staged diffs."
-sourceHash: 272372721395
+sourceHash: 2d0b65535e53
 pirateUntranslated: 3
 ---
 
@@ -45,7 +45,7 @@ Each step runs its fix command, which modifies files in place. Pass `--check`, o
 - **`--no-stage`** — Disable auto-staging of fixed files: mended cargo stays on the dock, unstaged
 - **`--pr`** — Run only on the cargo changed in the current PR or branch (a shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before anything runs
-- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory and `sandbox_writable`, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
+- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
 - **`--sarif <PATH>`** — Write normalized diagnostics as SARIF: what the lookouts sang out
 - **`--skip-step <STEP>`** — Skip specific step(s): those hands sit this one out
 - **`--stage`** — Enable auto-staging of fixed files: mended cargo is loaded aboard

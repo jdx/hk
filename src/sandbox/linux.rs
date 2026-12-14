@@ -155,8 +155,13 @@ fn probe() -> Result<(), String> {
     ]
     .into_iter()
     .filter(|dir| {
-        dir.canonicalize()
-            .is_ok_and(|dir| dir.is_dir() && !dir.starts_with(SHM))
+        // /dev/shm may be a symlink (to /run/shm); Landlock follows it.
+        let shm = Path::new(SHM).canonicalize();
+        dir.canonicalize().is_ok_and(|dir| {
+            dir.is_dir()
+                && !dir.starts_with(SHM)
+                && !shm.as_ref().is_ok_and(|shm| dir.starts_with(shm))
+        })
     })
     .find_map(|base| {
         tempfile::Builder::new()

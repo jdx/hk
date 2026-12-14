@@ -1,6 +1,6 @@
 ---
 description: Rig yer Git hooks, learn how hk picks the staged cargo, and command the fixes, the stowing of the hold, and the order the hands work in.
-sourceHash: cc1173166bbd
+sourceHash: f41bb645427c
 ---
 
 # Git hooks and stowing the hold
@@ -13,7 +13,7 @@ To rig the hooks, see [getting started](/getting_started#install-hooks).
 
 A step's `check` command should report problems without editing files: a lookout looks and touches nothing. Its `fix` command may edit them. A hook with `fix = true` works the fix workflow; steps with only a check command can still inspect the cargo.
 
-hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But by default hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands. With the experimental [`--sandbox`](/security#sandbox), the operating system refuses a check declared `effect = "read"` any write outside its temp directory and `sandbox_writable` paths, so the files it inspects lie untouched. The check fails if its tool owns up to the refused write; one that shrugs it off still passes.
+hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But by default hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands. With the experimental [`--sandbox`](/security#sandbox), the operating system refuses a check declared `effect = "read"` any write outside its temp directory, its `sandbox_writable` paths, and (on Linux) `/dev/shm`, so the files it inspects lie untouched unless they sit under a `sandbox_writable` path. The check fails if its tool owns up to the refused write; one that shrugs it off still passes.
 
 Use [structured output and command effects](/agents) when ye wire checks into clockwork hands (coding agents) or other automation.
 

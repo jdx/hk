@@ -99,7 +99,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
 
 ### What a sandboxed command can write {#sandbox-writable}
 
-- Its own temp directory. hk creates a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any step starts.
+- Its own temp directory. hk creates a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any step starts. A step's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
 - The step's `sandbox_writable` paths, such as a checker's cache directory:
 
   ```pkl
@@ -194,7 +194,7 @@ Amend the builtin to add one:
 }
 ```
 
-Two builtins write beside or into the files they check. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each checked directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`). `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the checked files themselves are writable, which defeats the sandbox.
+Two builtins write beside or into the files they check. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each checked directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`), or with `PYTHONPYCACHEPREFIX` in the step's `env` pointing at one directory in `sandbox_writable`. `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the checked files themselves are writable, which defeats the sandbox.
 
 ## What hk does not do {#limits}
 

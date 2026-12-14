@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: c00385637190
+sourceHash: e4456e40eb41
 ---
 
 # Security model: the ship's defences
@@ -100,7 +100,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
 
 ### Where a sandboxed hand can still write {#sandbox-writable}
 
-- Its own temp directory. hk makes a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any hand starts.
+- Its own temp directory. hk makes a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any hand starts. A hand's `env` that sets `TMPDIR`, `TMP`, or `TEMP` replaces these, and a tool that writes there then fails unless the path is writable.
 - The hand's `sandbox_writable` paths, such as a lookout's cache directory:
 
   ```pkl
@@ -195,7 +195,7 @@ Refit the builtin to add one:
 }
 ```
 
-Two of the standing crew write beside or into the very files they inspect. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each inspected directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`). `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the inspected files themselves are writable, which scuttles the sandbox.
+Two of the standing crew write beside or into the very files they inspect. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each inspected directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`), or with `PYTHONPYCACHEPREFIX` in the hand's `env` pointing at one directory in `sandbox_writable`. `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the inspected files themselves are writable, which scuttles the sandbox.
 
 ## What hk does not do {#limits}
 

@@ -62,7 +62,9 @@ pub(crate) fn support() -> std::result::Result<String, String> {
 /// Fail before any step starts when the sandbox was requested and this
 /// system cannot enforce it.
 pub(crate) fn preflight() -> Result<()> {
-    match support().and_then(|mechanism| check_temp_root().map(|()| mechanism)) {
+    // TMPDIR first: the Linux probe creates hk's cache directory, which could
+    // otherwise create a missing TMPDIR above it.
+    match check_temp_root().and_then(|()| support()) {
         Ok(mechanism) => {
             debug!("sandbox: enforcing read effects with {mechanism}");
             Ok(())

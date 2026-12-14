@@ -80,7 +80,7 @@ pub(crate) struct HookOptions {
     #[usage(long)]
     pub safe: bool,
     /// Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp
-    /// directory and `sandbox_writable`, and network access unless `sandbox_network` is set.
+    /// directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set.
     /// See https://hk.jdx.dev/security#sandbox for what each platform enforces
     #[usage(long)]
     pub sandbox: bool,
