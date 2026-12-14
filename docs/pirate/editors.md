@@ -1,5 +1,5 @@
 ---
-sourceHash: ba9304744ab6
+sourceHash: 161bfad837d4
 ---
 
 # Hosts at the chart table: editors
@@ -58,7 +58,7 @@ No other host has been tried yet. Any LSP client that can start a command for al
 
 - **Saved files only.** The hands read files from disk, so the server inspects the saved file, not unsaved changes in the host. Diagnostics point at the saved contents and can sit out of place in a buffer edited since.
 - **Formatting needs a saved buffer.** The edits are worked out from the saved file, so a format request for a buffer whose text differs from the file on disk is refused with an error: save, then format. A host that formats before writing the file (format on save) gets that error when the buffer has unsaved changes. If the file or the buffer changes while hk works out the edits, the request fails rather than return edits for other contents.
-- **Only `check_diff` formats.** A hand formats only if it defines `check_diff`. Hands with only a `fix` command aren't used for formatting, since running them would write the file. When two hands both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A `check_diff` that fails without printing a patch, such as a formatter that can't make sense of the file, makes the formatting request fail with its output.
+- **Only `check_diff` formats.** A hand formats only if it defines `check_diff`. Hands with only a `fix` command aren't used for formatting, since running them would write the file. When two hands both change a file, their patches are applied in order; a patch that no longer applies after an earlier one is skipped and logged. A `check_diff` that fails without printing a patch, such as a formatter that can't make sense of the file, goes in the log with its output, and the other hands' patches still apply; if no hand changed the file, the formatting request fails with that output. Hands with `allow_failure` are left out.
 - **Findings in other files aren't shown.** Only findings for the checked file are published. A hand that inspects a whole workspace, such as a type checker, can report others; they show when those files are opened or saved.
 - **Columns.** hk can't tell whether a tool counts columns in characters or bytes. The server takes them as characters, so a finding on a line with multi-byte characters can be a few columns off.
 

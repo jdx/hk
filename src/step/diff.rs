@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use super::types::Step;
-use super::{diff_lines, normalize_diff_paths, split_line_ending, strips_git_prefixes};
+use super::{diff_lines, split_line_ending, strips_git_prefixes};
 
 /// Rewrite absolute paths in diff headers to be relative to `base`.
 ///
@@ -84,11 +84,11 @@ impl Step {
             debug!("{}: no diff content to apply", self.name);
             return Ok(false);
         }
-        let diff_content = normalize_diff_paths(stdout);
-
-        // Resolve against the directory the patch applies in, so absolute paths
-        // reported by the check command become paths relative to it.
+        // Resolve against the directory the patch applies in, so a tool's
+        // side directories are looked for there and absolute paths reported
+        // by the check command become paths relative to it.
         let base = PathBuf::from(dir.unwrap_or("."));
+        let diff_content = super::normalize_diff_paths_in(stdout, &base);
         let base = base.canonicalize().unwrap_or(base);
         let diff_content = relativize_diff_paths(&diff_content, &base);
 

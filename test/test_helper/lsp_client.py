@@ -388,6 +388,11 @@ def scenario_subdir():
     reply = format_request(open_file("broken.bad"))
     check("error" in reply, f"a failed formatter returned edits: {reply}")
     print(f"failed formatter: {reply['error']['message']}")
+
+    # One formatter failing does not drop another's patch for the file.
+    reply = format_request(open_file("both.mix"))
+    check(reply.get("result") == expected, f"unexpected reply {reply}")
+    print("another formatter failing does not drop this one's edit")
     shutdown()
 
 

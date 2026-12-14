@@ -174,6 +174,9 @@ struct Server {
     resolve_code_actions: bool,
 }
 
+/// How many times a check runs when the file keeps changing on disk under it.
+const MAX_CHECK_ATTEMPTS: usize = 3;
+
 /// What the message loop and the running checks share.
 struct Inner {
     connection: Arc<Connection>,
@@ -710,31 +713,41 @@ impl Inner {
     ) {
         let args = run::check_args(&self.profile_args, path, false);
         // Positions are worked out from the saved contents the steps read.
-        // A file saved again while they run makes the findings stale: they
-        // are dropped, and the check that save starts replaces them.
-        let checked = std::fs::read_to_string(path).unwrap_or_default();
-        let still_saved = || std::fs::read_to_string(path).ok().as_deref() == Some(&*checked);
-        let outcome = run::run_hk(
-            &project.root,
-            project.config.as_deref(),
-            &args,
-            cancel,
-            |event, data| {
-                if event != "step_completed" || !still_saved() {
-                    return;
-                }
-                let Some(name) = data["name"].as_str() else {
-                    return;
-                };
-                if let Some(diagnostics) =
-                    self.step_diagnostics(data, path, project, &checked, false)
-                {
-                    let update = IndexMap::from([(name.to_string(), diagnostics)]);
-                    self.update_diagnostics(uri, generation, update, false);
-                }
-            },
-        )
-        .await;
+        // When the file changes on disk while they run, without a save the
+        // server hears of (another program wrote it), the findings are stale:
+        // the file is checked again, a few times at most.
+        let mut attempts = 0;
+        let (outcome, checked, still_saved) = loop {
+            attempts += 1;
+            let bytes = std::fs::read(path).unwrap_or_default();
+            let checked = String::from_utf8_lossy(&bytes).into_owned();
+            let still_saved = move || std::fs::read(path).unwrap_or_default() == bytes;
+            let outcome = run::run_hk(
+                &project.root,
+                project.config.as_deref(),
+                &args,
+                cancel,
+                |event, data| {
+                    if event != "step_completed" || !still_saved() {
+                        return;
+                    }
+                    let Some(name) = data["name"].as_str() else {
+                        return;
+                    };
+                    if let Some(diagnostics) =
+                        self.step_diagnostics(data, path, project, &checked, false)
+                    {
+                        let update = IndexMap::from([(name.to_string(), diagnostics)]);
+                        self.update_diagnostics(uri, generation, update, false);
+                    }
+                },
+            )
+            .await;
+            let changed = matches!(outcome, Outcome::Completed(_)) && !still_saved();
+            if !changed || attempts == MAX_CHECK_ATTEMPTS || cancel.is_cancelled() {
+                break (outcome, checked, still_saved);
+            }
+        };
         let prefix = Self::check_error_prefix(project);
         match outcome {
             Outcome::Completed(result) => {
@@ -746,6 +759,8 @@ impl Inner {
                         .retain(|message| !message.starts_with(&prefix));
                 });
                 if !still_saved() {
+                    // Still changing after every attempt: publish nothing
+                    // rather than findings for other contents.
                     self.finish_check(uri, generation, None);
                     return;
                 }
@@ -845,20 +860,25 @@ impl Inner {
         };
         let real_path = path.canonicalize().unwrap_or_else(|_| path.clone());
         let mut formatted = saved.clone();
+        let mut failures = Vec::new();
         for step in result["steps"].as_array().into_iter().flatten() {
             let name = step["name"].as_str().unwrap_or("step");
             let patches = step["patches"].as_array().map_or(&[][..], Vec::as_slice);
             // `check_diff` exits non-zero when it prints a patch; failing
-            // without one is an error, such as a file the formatter cannot
-            // parse, not a formatted file.
-            if step["status"] == "failed" && patches.is_empty() {
+            // without one means it could not format the file, such as one
+            // it cannot parse. Other steps' patches still apply, and a step
+            // allowed to fail is left out.
+            let allowed = step["failure_allowed"].as_bool().unwrap_or(false);
+            if step["status"] == "failed" && patches.is_empty() && !allowed {
                 let output = step["output"].as_str().unwrap_or_default().trim();
                 let mut message = format!("hk: step `{name}` failed without a patch");
                 if !output.is_empty() {
                     message.push_str(": ");
                     message.extend(output.chars().take(2000));
                 }
-                return Err(ResponseError::new(ErrorCode::RequestFailed, message));
+                self.log(2, &message);
+                failures.push(message);
+                continue;
             }
             // Each patch is read in the directory its `check_diff` ran in.
             for patch in patches {
@@ -887,6 +907,14 @@ impl Inner {
             return Err(ResponseError::new(
                 ErrorCode::ContentModified,
                 "the file changed while hk was formatting it",
+            ));
+        }
+        // With nothing to apply, a failed formatter is the answer, not a
+        // file that is already formatted.
+        if formatted == saved && !failures.is_empty() {
+            return Err(ResponseError::new(
+                ErrorCode::RequestFailed,
+                failures.join("\n"),
             ));
         }
         Ok(Some(Formatted {
