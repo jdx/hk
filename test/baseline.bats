@@ -315,6 +315,10 @@ if [ -n "$TRUNCATE" ]; then
     printf '[{"filePath":"a.txt","messages":['
     exit 0
 fi
+if [ -n "$NO_MESSAGES" ]; then
+    printf '[{"filePath":"a.txt","messages":null}]\n'
+    exit 0
+fi
 printf '[{"filePath":"a.txt","messages":[{"ruleId":"todo","severity":2,"message":"TODO left","line":2,"column":1}]}]\n'
 exit 1
 EOF
@@ -340,6 +344,24 @@ EOF
     assert_success
     run cmp hk-baseline.json before.json
     assert_success
+
+    # Valid JSON that is not a report of what was analyzed.
+    NO_MESSAGES=1 run hk check --all --prune-baseline
+    assert_success
+    run cmp hk-baseline.json before.json
+    assert_success
+}
+
+@test "baseline: the file is the root one from any directory" {
+    hk check --all --update-baseline
+    mkdir sub
+    cd sub
+    run hk check --glob a.txt --update-baseline
+    assert_success
+    assert_file_not_exists hk-baseline.json
+    cd ..
+    run jq -r '[.findings[].path] | unique | join(" ")' hk-baseline.json
+    assert_output "a.txt b.txt"
 }
 
 @test "baseline: a baseline that can't be written fails the reported result" {

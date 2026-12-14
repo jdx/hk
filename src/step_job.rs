@@ -38,6 +38,9 @@ pub struct StepJob {
     /// The steps whose fixes made this job's earlier pass stale, while the
     /// job checks their files again.
     pub recheck_after: Option<String>,
+    /// Set once this job's command ran and the findings baseline saw its
+    /// result.
+    pub baseline_judged: bool,
 
     pub status: StepJobStatus,
 }
@@ -72,6 +75,7 @@ impl StepJob {
             diff_needs_write_locks: false,
             rechecking_after_diff: false,
             recheck_after: None,
+            baseline_judged: false,
         }
     }
 
@@ -411,6 +415,7 @@ impl Clone for StepJob {
             diff_needs_write_locks: self.diff_needs_write_locks,
             rechecking_after_diff: self.rechecking_after_diff,
             recheck_after: self.recheck_after.clone(),
+            baseline_judged: false,
         }
     }
 }

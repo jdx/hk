@@ -181,7 +181,29 @@ impl Step {
         {
             ctx.hook_ctx.mark_report_missing(&self.name);
         }
+        // A check that failed before its command ran (a missing `dir`, a
+        // template that does not render, a cancellation) leaves the step's
+        // findings unknown, so the baseline keeps its entries.
+        if result.is_err()
+            && !job.baseline_judged
+            && let Some(baseline) = &ctx.hook_ctx.baseline
+            && self.baseline_owed(ctx, job)
+        {
+            baseline.mark_unknown(&self.name);
+        }
         result
+    }
+
+    /// Whether the findings baseline judges what `job` prints: the job runs
+    /// this step's `check` in a check run.
+    fn baseline_owed(&self, ctx: &StepContext, job: &StepJob) -> bool {
+        self.baseline_applies()
+            && ctx.hook_ctx.run_type == RunType::Check
+            && job.run_type == RunType::Check
+            && !job.check_first
+            && self
+                .run_cmd(job.run_type)
+                .is_some_and(|command| self.command_field(command) == "check")
     }
 
     /// The single-document format (see
@@ -206,6 +228,11 @@ impl Step {
     async fn run_command(&self, ctx: &StepContext, job: &mut StepJob) -> Result<()> {
         if ctx.hook_ctx.failed.is_cancelled() {
             trace!("{self}: skipping step due to previous failure");
+            if let Some(baseline) = &ctx.hook_ctx.baseline
+                && self.baseline_owed(ctx, job)
+            {
+                baseline.mark_unknown(&self.name);
+            }
             // Hide the job progress if it was created
             if let Some(progress) = &job.progress {
                 progress.set_status(ProgressStatus::Hide);
@@ -612,6 +639,9 @@ impl Step {
         }
         let baseline_pass =
             self.judge_baseline(ctx, job, run_cmd, rendered_dir.as_deref(), &exec_result);
+        if self.baseline_owed(ctx, job) {
+            job.baseline_judged = true;
+        }
         match exec_result {
             // The check failed only on findings the baseline holds. It is not
             // recorded in the result cache: that would outlive the baseline.
@@ -849,10 +879,15 @@ impl Step {
             self.diagnostic_severity.clone(),
         );
         let judged = baseline.judge(&self.name, &parsed.diagnostics);
+        // A single-document format must print its document even with no
+        // findings; `{"runs":[{}]}` says nothing about what was analyzed.
+        let complete = parsed.warnings.is_empty()
+            && (crate::diagnostics::single_document_name(format).is_none()
+                || crate::diagnostics::reports_findings(format, text));
         if result.is_ok() {
             // Output hk could not fully read (a report cut short in a
             // pipeline, say) may hide findings, so the files' entries stay.
-            if parsed.warnings.is_empty() {
+            if complete {
                 baseline.record_checked(&self.name, &job.files);
             } else {
                 baseline.mark_unknown(&self.name);
@@ -861,12 +896,10 @@ impl Step {
         }
         const NOT_EXECUTABLE_EXIT_CODE: i32 = 126;
         let only_findings = !parsed.diagnostics.is_empty()
-            && parsed.warnings.is_empty()
+            && complete
             && output.status.code().is_some_and(|code| {
                 code != NOT_EXECUTABLE_EXIT_CODE && code != COMMAND_NOT_FOUND_EXIT_CODE
-            })
-            && (crate::diagnostics::single_document_name(format).is_none()
-                || crate::diagnostics::reports_findings(format, text));
+            });
         if !only_findings {
             debug!("{self}: failed without findings hk could read; the baseline does not apply");
             baseline.mark_unknown(&self.name);

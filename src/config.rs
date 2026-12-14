@@ -667,6 +667,7 @@ impl Config {
         union_lists(&mut self.skip_hooks, hkrc.skip_hooks);
         union_lists(&mut self.skip_steps, hkrc.skip_steps);
         self.default_branch = self.default_branch.take().or(hkrc.default_branch);
+        self.baseline = self.baseline.take().or(hkrc.baseline);
         self.min_hk_version = self.min_hk_version.take().or(hkrc.min_hk_version);
         self.recheck_after_fix = self.recheck_after_fix.or(hkrc.recheck_after_fix);
         self.stash_backup_count = self.stash_backup_count.or(hkrc.stash_backup_count);

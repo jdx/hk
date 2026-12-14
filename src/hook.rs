@@ -1441,8 +1441,17 @@ impl Hook {
             .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
             return Err(err);
         }
-        let baseline = match load_baseline(&opts, run_type) {
-            Ok(baseline) => baseline,
+        self.warn_unknown_skipped_steps(&opts);
+        let groups = self.get_step_groups(&opts);
+        crate::structured_output::emit_run_planned(
+            output_format,
+            &groups
+                .iter()
+                .flat_map(|group| group.steps.keys().cloned())
+                .collect::<Vec<_>>(),
+        )?;
+        let repo = match Git::new() {
+            Ok(repo) => Arc::new(Mutex::new(repo)),
             Err(err) => {
                 crate::structured_output::emit_error_run(
                     output_format,
@@ -1456,17 +1465,10 @@ impl Hook {
                 return Err(err);
             }
         };
-        self.warn_unknown_skipped_steps(&opts);
-        let groups = self.get_step_groups(&opts);
-        crate::structured_output::emit_run_planned(
-            output_format,
-            &groups
-                .iter()
-                .flat_map(|group| group.steps.keys().cloned())
-                .collect::<Vec<_>>(),
-        )?;
-        let repo = match Git::new() {
-            Ok(repo) => Arc::new(Mutex::new(repo)),
+        // Loaded after `Git::new` moves to the work tree root, so a relative
+        // baseline path names the same file from any directory.
+        let baseline = match load_baseline(&opts, run_type) {
+            Ok(baseline) => baseline,
             Err(err) => {
                 crate::structured_output::emit_error_run(
                     output_format,
@@ -2782,7 +2784,15 @@ fn load_baseline(
             return Ok(None);
         }
     };
-    Ok(Some(Arc::new(Run::new(path, mode, baseline, opts.all))))
+    // Every file is selected only by `--all` with nothing narrowing it; only
+    // then can a run judge findings that name no file.
+    let all_files = opts.all
+        && opts.glob.is_none()
+        && opts.exclude.is_none()
+        && opts.from_ref.is_none()
+        && opts.ref_ranges.is_empty()
+        && !opts.unstaged;
+    Ok(Some(Arc::new(Run::new(path, mode, baseline, all_files))))
 }
 
 fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String, SkipReason> {

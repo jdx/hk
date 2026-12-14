@@ -166,9 +166,18 @@ impl Baseline {
                 rule: entry.rule,
                 message: entry.message,
             };
-            *entries.entry(key).or_default() += entry.count;
+            let count: &mut usize = entries.entry(key).or_default();
+            *count = count
+                .checked_add(entry.count)
+                .ok_or_else(|| eyre::eyre!("finding counts are too large"))?;
         }
-        Ok(Self { entries })
+        let baseline = Self { entries };
+        baseline
+            .entries
+            .values()
+            .try_fold(0usize, |sum, count| sum.checked_add(*count))
+            .ok_or_else(|| eyre::eyre!("finding counts are too large"))?;
+        Ok(baseline)
     }
 
     /// The file's text: sorted, one finding per line, no timestamps.
@@ -203,16 +212,31 @@ impl Baseline {
         }
     }
 
+    /// Write the file whole or not at all: the text goes to a temporary
+    /// file next to `path`, which then replaces it.
     pub fn write(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, self.render())
-            .map_err(|err| eyre::eyre!("failed to write baseline {}: {err}", path.display()))
+        use std::io::Write;
+        let write = || -> std::io::Result<()> {
+            let dir = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                Some(parent) => {
+                    std::fs::create_dir_all(parent)?;
+                    parent
+                }
+                None => Path::new("."),
+            };
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            file.write_all(self.render().as_bytes())?;
+            file.as_file().sync_all()?;
+            file.persist(path).map_err(|err| err.error)?;
+            Ok(())
+        };
+        write().map_err(|err| eyre::eyre!("failed to write baseline {}: {err}", path.display()))
     }
 
     pub fn total(&self) -> usize {
-        self.entries.values().sum()
+        self.entries
+            .values()
+            .fold(0usize, |sum, count| sum.saturating_add(*count))
     }
 }
 
@@ -319,12 +343,17 @@ impl Run {
                                 state.reported_pathless.insert(key.clone());
                             }
                         }
-                        let held = update
-                            || key
-                                .and_then(|key| state.remaining.get_mut(&key))
-                                .filter(|left| **left > 0)
-                                .map(|left| *left -= 1)
-                                .is_some();
+                        // An update holds every finding it can record; one
+                        // with no key (outside the repository) stays new.
+                        let held = key.is_some_and(|key| {
+                            update
+                                || state
+                                    .remaining
+                                    .get_mut(&key)
+                                    .filter(|left| **left > 0)
+                                    .map(|left| *left -= 1)
+                                    .is_some()
+                        });
                         state.seen.insert(diagnostic.clone(), held);
                         held
                     }
@@ -488,8 +517,12 @@ pub fn summary_note(run: &Run, count: usize) -> String {
 
 /// Whether the file of `key` no longer exists. A file this run reported
 /// findings in still counts, as a tool may read it from somewhere other
-/// than the work tree (the index, say).
+/// than the work tree (the index, say). A step whose findings are not all
+/// known keeps every entry, so none of its files count as gone.
 fn is_gone(steps: &IndexMap<String, StepState>, key: &Key) -> bool {
+    if steps.get(&key.step).is_some_and(|state| state.unknown) {
+        return false;
+    }
     key.path.as_deref().is_some_and(|path| {
         Path::new(path).symlink_metadata().is_err()
             && !steps.values().any(|state| state.reported.contains(path))
@@ -832,6 +865,53 @@ mod tests {
     fn a_missing_file_the_run_reported_on_is_not_gone() {
         let run = run(&[finding("no/such/file.rs", 1, "r", "m")], Mode::Prune);
         run.judge("lint", &[finding("no/such/file.rs", 4, "r", "m")]);
+        assert!(run.stale().is_empty());
+        assert_eq!(run.updated().unwrap().total(), 1);
+    }
+
+    #[test]
+    fn counts_that_overflow_are_rejected() {
+        let max = usize::MAX;
+        let same = format!(
+            r#"{{"version":1,"findings":[{{"step":"s","message":"m","count":{max}}},{{"step":"s","message":"m"}}]}}"#
+        );
+        assert!(Baseline::parse(&same).is_err());
+        let apart = format!(
+            r#"{{"version":1,"findings":[{{"step":"s","message":"m","count":{max}}},{{"step":"s","message":"n"}}]}}"#
+        );
+        assert!(Baseline::parse(&apart).is_err());
+        let fine = r#"{"version":1,"findings":[{"step":"s","message":"m","count":2},{"step":"s","message":"m"}]}"#;
+        assert_eq!(Baseline::parse(fine).unwrap().total(), 3);
+    }
+
+    #[test]
+    fn write_replaces_the_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.json");
+        std::fs::write(&path, "old").unwrap();
+        let baseline = baseline_of(&[finding(FILE_A, 1, "r", "m")]);
+        baseline.write(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), baseline.render());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_update_does_not_pass_findings_it_cannot_record() {
+        let run = run(&[], Mode::Update);
+        let judged = run.judge("lint", &[finding("/outside/repo/x.rs", 1, "r", "m")]);
+        assert_eq!(
+            judged,
+            Judged {
+                new: 1,
+                baselined: 0
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_step_keeps_entries_of_missing_files() {
+        let run = run(&[finding("no/such/file.rs", 1, "r", "m")], Mode::Prune);
+        run.mark_unknown("lint");
         assert!(run.stale().is_empty());
         assert_eq!(run.updated().unwrap().total(), 1);
     }
