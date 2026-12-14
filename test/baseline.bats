@@ -7,7 +7,11 @@ setup() {
     # when it finds one, or exits 2 without findings when CRASH is set.
     cat <<'EOF' > lint.sh
 #!/bin/sh
-if [ -n "$SLOW" ]; then sleep "$SLOW"; fi
+if [ -n "$HOLD" ]; then
+    # Say it started, then wait to be let go.
+    touch "$HOLD.ready"
+    while [ ! -e "$HOLD.go" ]; do sleep 0.1; done
+fi
 if [ -n "$CRASH" ]; then
     echo "lint: config error" >&2
     exit 2
@@ -524,26 +528,54 @@ EOF
     assert_output "0"
 }
 
+# Wait until the file $1 exists, for up to 30 seconds.
+wait_for() {
+    for _ in $(seq 300); do
+        [ -e "$1" ] && return 0
+        sleep 0.1
+    done
+    echo "timed out waiting for $1" >&2
+    return 1
+}
+
+# Wait until the file $1 contains $2, for up to 30 seconds.
+wait_for_text() {
+    for _ in $(seq 300); do
+        grep -q "$2" "$1" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    echo "timed out waiting for '$2' in $1" >&2
+    return 1
+}
+
 @test "baseline: concurrent updates of different files keep each other's entries" {
-    # The slow update reads the baseline first; without a lock it would
-    # write back its own snapshot over the fast one's entry.
-    SLOW=3 hk check a.txt --update-baseline &
-    slow=$!
-    sleep 1
-    hk check b.txt --update-baseline
-    wait "$slow"
+    # The first update holds the lock while its check runs; without the lock
+    # it would write back its own snapshot over the second one's entry.
+    hold="$BATS_TEST_TMPDIR/hold"
+    HOLD="$hold" hk check a.txt --update-baseline &
+    first=$!
+    wait_for "$hold.ready"
+    hk check b.txt --update-baseline > "$BATS_TEST_TMPDIR/second.log" 2>&1 &
+    second=$!
+    wait_for_text "$BATS_TEST_TMPDIR/second.log" "waiting for another baseline update"
+    touch "$hold.go"
+    wait "$first"
+    wait "$second"
     run jq -r '[.findings[].path] | unique | join(" ")' hk-baseline.json
     assert_output "a.txt b.txt"
 }
 
 @test "baseline: waiting for another update stops at the hook's timeout" {
-    SLOW=5 hk check a.txt --update-baseline &
-    slow=$!
-    sleep 1
+    hold="$BATS_TEST_TMPDIR/hold"
+    HOLD="$hold" hk check a.txt --update-baseline &
+    first=$!
+    # The first update has read its config and holds the lock now.
+    wait_for "$hold.ready"
     awk '{ print } /\["check"\] \{/ { print "        timeout = \"1s\"" }' hk.pkl > hk.pkl.new
     mv hk.pkl.new hk.pkl
     run hk check b.txt --update-baseline
     assert_failure
     assert_output --partial "gave up waiting for another baseline update or prune to finish"
-    wait "$slow"
+    touch "$hold.go"
+    wait "$first"
 }
