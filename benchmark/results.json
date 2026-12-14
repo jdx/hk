@@ -1,11 +1,11 @@
 {
-  "schema": 4,
-  "generated": "2026-12-08T17:24:39+00:00",
+  "schema": 5,
+  "generated": "2026-12-14T05:41:15+00:00",
   "passed": true,
   "problems": [],
-  "commit": "e0ecbcff44f0bb0a5a185e168f97b0e57d4b3b32",
-  "workflow_run": "https://github.com/jdx/hk/actions/runs/48109502291",
-  "seed": "6637875262982402",
+  "commit": "49cb77bb7c39fd78c35ed8ad563debbb2ea64b6d",
+  "workflow_run": "https://github.com/jdx/hk/actions/runs/49158265316",
+  "seed": "8642374708350463",
   "machine": {
     "runner": "jdx-perf-v1 (8 CPUs)",
     "os": "Ubuntu 24.04.4 LTS",
@@ -65,7 +65,7 @@
     "lefthook": {
       "tool": "lefthook",
       "label": "lefthook",
-      "mode": "fixers in turn, parallel checks"
+      "mode": "disjoint fixers in parallel"
     },
     "pre-commit": {
       "tool": "pre-commit",
@@ -75,7 +75,7 @@
     "prek": {
       "tool": "prek",
       "label": "prek",
-      "mode": "fixers in turn, parallel checks, batched"
+      "mode": "disjoint fixers in parallel, batched"
     }
   },
   "scenarios": [
@@ -86,11 +86,11 @@
       "results": {
         "hk": {
           "mode": "parallel, file locks",
-          "mean": 13.1361,
-          "median": 12.8926,
-          "stddev": 0.6086,
-          "min": 12.6306,
-          "max": 14.3013,
+          "mean": 13.8053,
+          "median": 13.1754,
+          "stddev": 1.5793,
+          "min": 12.7067,
+          "max": 16.889,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -98,12 +98,12 @@
           }
         },
         "lefthook": {
-          "mode": "fixers in turn, parallel checks",
-          "mean": 20.2388,
-          "median": 20.2399,
-          "stddev": 0.1497,
-          "min": 19.9164,
-          "max": 20.4765,
+          "mode": "disjoint fixers in parallel",
+          "mean": 12.0858,
+          "median": 12.0836,
+          "stddev": 0.1506,
+          "min": 11.8795,
+          "max": 12.3382,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -112,11 +112,11 @@
         },
         "pre-commit": {
           "mode": "sequential hooks, batched files",
-          "mean": 16.4419,
-          "median": 16.4385,
-          "stddev": 0.0451,
-          "min": 16.3655,
-          "max": 16.5152,
+          "mean": 16.1977,
+          "median": 16.1976,
+          "stddev": 0.0452,
+          "min": 16.1004,
+          "max": 16.2621,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -124,12 +124,12 @@
           }
         },
         "prek": {
-          "mode": "fixers in turn, parallel checks, batched",
-          "mean": 15.0076,
-          "median": 15.0287,
-          "stddev": 0.0713,
-          "min": 14.8794,
-          "max": 15.0977,
+          "mode": "disjoint fixers in parallel, batched",
+          "mean": 13.0446,
+          "median": 13.0498,
+          "stddev": 0.0251,
+          "min": 13.0125,
+          "max": 13.0763,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -145,11 +145,11 @@
       "results": {
         "hk": {
           "mode": "parallel, file locks",
-          "mean": 3.2669,
-          "median": 3.2617,
-          "stddev": 0.0658,
-          "min": 3.17,
-          "max": 3.3734,
+          "mean": 3.2754,
+          "median": 3.2588,
+          "stddev": 0.066,
+          "min": 3.1848,
+          "max": 3.4064,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -158,11 +158,11 @@
         },
         "lefthook": {
           "mode": "parallel: true",
-          "mean": 5.0495,
-          "median": 5.0209,
-          "stddev": 0.1402,
-          "min": 4.9164,
-          "max": 5.3615,
+          "mean": 5.1661,
+          "median": 5.1521,
+          "stddev": 0.1223,
+          "min": 4.9682,
+          "max": 5.4302,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -171,11 +171,11 @@
         },
         "pre-commit": {
           "mode": "sequential hooks, batched files",
-          "mean": 8.7826,
-          "median": 7.9134,
-          "stddev": 3.1248,
-          "min": 5.8679,
-          "max": 14.1787,
+          "mean": 6.2876,
+          "median": 6.2878,
+          "stddev": 0.0501,
+          "min": 6.2109,
+          "max": 6.3742,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -184,11 +184,11 @@
         },
         "prek": {
           "mode": "shared priority, batched files",
-          "mean": 7.3728,
-          "median": 6.4662,
-          "stddev": 3.1466,
-          "min": 4.453,
-          "max": 12.7854,
+          "mean": 4.1506,
+          "median": 4.1487,
+          "stddev": 0.0446,
+          "min": 4.0823,
+          "max": 4.2509,
           "runs": 10,
           "correct": {
             "passed": 10,
@@ -204,11 +204,11 @@
       "results": {
         "hk": {
           "mode": "parallel, file locks",
-          "mean": 1.5369,
-          "median": 1.5237,
-          "stddev": 0.1011,
-          "min": 1.4186,
-          "max": 1.8101,
+          "mean": 1.558,
+          "median": 1.5319,
+          "stddev": 0.0922,
+          "min": 1.4145,
+          "max": 1.8017,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -216,12 +216,12 @@
           }
         },
         "lefthook": {
-          "mode": "fixers in turn, parallel checks",
-          "mean": 1.9322,
-          "median": 1.9393,
-          "stddev": 0.0242,
-          "min": 1.8862,
-          "max": 1.9627,
+          "mode": "disjoint fixers in parallel",
+          "mean": 1.3372,
+          "median": 1.3364,
+          "stddev": 0.0133,
+          "min": 1.3164,
+          "max": 1.3656,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -230,11 +230,11 @@
         },
         "pre-commit": {
           "mode": "sequential hooks, batched files",
-          "mean": 2.9409,
-          "median": 2.9407,
-          "stddev": 0.0263,
-          "min": 2.8987,
-          "max": 3.0143,
+          "mean": 2.6144,
+          "median": 2.6121,
+          "stddev": 0.0215,
+          "min": 2.5717,
+          "max": 2.6508,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -242,12 +242,12 @@
           }
         },
         "prek": {
-          "mode": "fixers in turn, parallel checks, batched",
-          "mean": 2.0329,
-          "median": 2.0273,
-          "stddev": 0.0209,
-          "min": 2.0033,
-          "max": 2.0813,
+          "mode": "disjoint fixers in parallel, batched",
+          "mean": 1.5037,
+          "median": 1.4953,
+          "stddev": 0.0243,
+          "min": 1.4564,
+          "max": 1.5464,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -263,11 +263,11 @@
       "results": {
         "hk": {
           "mode": "parallel, file locks",
-          "mean": 1.0125,
-          "median": 0.9693,
-          "stddev": 0.0737,
-          "min": 0.9289,
-          "max": 1.126,
+          "mean": 1.0325,
+          "median": 0.9899,
+          "stddev": 0.0766,
+          "min": 0.9441,
+          "max": 1.1311,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -275,12 +275,12 @@
           }
         },
         "lefthook": {
-          "mode": "fixers in turn, parallel checks",
-          "mean": 1.2592,
-          "median": 1.2592,
-          "stddev": 0.0092,
-          "min": 1.2419,
-          "max": 1.2712,
+          "mode": "disjoint fixers in parallel",
+          "mean": 1.0104,
+          "median": 1.0089,
+          "stddev": 0.009,
+          "min": 0.9953,
+          "max": 1.0269,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -289,11 +289,11 @@
         },
         "pre-commit": {
           "mode": "sequential hooks, batched files",
-          "mean": 1.8804,
-          "median": 1.8826,
-          "stddev": 0.0178,
-          "min": 1.8318,
-          "max": 1.9039,
+          "mean": 1.8858,
+          "median": 1.8837,
+          "stddev": 0.0217,
+          "min": 1.8538,
+          "max": 1.9197,
           "runs": 20,
           "correct": {
             "passed": 20,
@@ -301,12 +301,12 @@
           }
         },
         "prek": {
-          "mode": "fixers in turn, parallel checks, batched",
-          "mean": 1.2706,
-          "median": 1.2675,
-          "stddev": 0.0159,
-          "min": 1.2442,
-          "max": 1.2992,
+          "mode": "disjoint fixers in parallel, batched",
+          "mean": 0.981,
+          "median": 0.9816,
+          "stddev": 0.0143,
+          "min": 0.9478,
+          "max": 1.0039,
           "runs": 20,
           "correct": {
             "passed": 20,
