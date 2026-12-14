@@ -106,6 +106,8 @@ const STEP_KEYS: &[&str] = &[
     "allow_symlinks",
     "cache",
     "cache_inputs",
+    "cache_tools",
+    "cache_config",
     "root",
     "hide",
     "tests",

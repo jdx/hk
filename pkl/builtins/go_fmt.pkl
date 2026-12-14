@@ -12,6 +12,11 @@ import "./test/helpers.pkl"
 }
 go_fmt = new Config.Step {
   glob = "**/*.go"
+  // gofmt has no configuration file, reads no go.mod and no environment
+  // variable that changes its output, so the files and the gofmt binary are
+  // all its result depends on.
+  cache = true
+  cache_tools = List("gofmt")
   check_list_files = new Config.CommandSpec {
     command =
       """

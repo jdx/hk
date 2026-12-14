@@ -480,6 +480,17 @@ Steps run in parallel, so a check can pass on a file before a fixer rewrites it.
 Off by default: tracking the files costs time in every fix run. Ordering a check after the fixers it shares files with, with `depends`, avoids the stale pass without it.
 """
 
+[result_cache]
+type = "bool"
+default = true
+sources.env = ["HK_RESULT_CACHE"]
+sources.git = ["hk.resultCache"]
+docs = """
+Skip a check that already passed on the same inputs, for steps with `cache = true`, including the builtins that set it.
+
+Disable it with `HK_RESULT_CACHE=0` or `git config hk.resultCache false` to run every check every time without turning off hk's other caches, as `HK_CACHE=0` does. Set `cache = false` on a step to turn it off for that step alone.
+"""
+
 [stash_backup_count]
 type = "usize"
 default = 20

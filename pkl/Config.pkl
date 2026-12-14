@@ -512,22 +512,24 @@ open class Step {
   /// Whether to include symbolic links (default: false)
   allow_symlinks: Boolean = false
 
-  /// Skip this step's check when the same check already passed on exactly the same file contents.
+  /// Skip this step's check when the same check already passed on exactly the same inputs.
   ///
   /// hk records a successful check under a key made from the hk version, the step name, the
-  /// rendered command, the working directory, the step's `env`, `shell` and `stdin`, and a
-  /// SHA-256 of each file's contents (not its modification time). Running the same step again
-  /// with the same key, for example in a `pre-commit` hook right after `hk check`, skips the
-  /// command. Entries live in `HK_CACHE_DIR/results`, expire after 14 days, and at most 2000
-  /// are kept. `HK_CACHE=0` turns the cache off.
+  /// rendered command, the working directory, the step's `env`, `shell` and `stdin`, a SHA-256
+  /// of each file's contents (not its modification time), the contents of the `cache_config`
+  /// files, and the executables named in `cache_tools`. Running the same step again with the
+  /// same key, for example in a `pre-commit` hook right after `hk check`, skips the command.
+  /// Entries live in `HK_CACHE_DIR/results`, expire after 14 days, and at most 2000 are kept.
+  /// `HK_RESULT_CACHE=0` (or `git config hk.resultCache false`) turns the skip off everywhere.
   ///
   /// Only a check that exits 0 is recorded, and only checks are skipped: a step's `fix`
-  /// command always runs. Defaults to `false`.
+  /// command always runs. Defaults to `false`; some builtins set it, and `cache = false`
+  /// turns it off for one of them.
   ///
-  /// Enable it only for a check whose result depends on nothing but the files in its key.
-  /// A check that reads other files (a whole-workspace build or `cargo clippy`, a config file,
-  /// the tool's version) must list them in `cache_inputs`. hk does not look up tool versions;
-  /// list the file that pins them, such as `mise.toml`.
+  /// Enable it only for a check whose result depends on nothing but what the key covers.
+  /// A check that reads other files (a whole-workspace build or `cargo clippy`) must list them
+  /// in `cache_inputs`, its configuration files in `cache_config`, and its executable in
+  /// `cache_tools`.
   ///
   /// ```pkl
   /// ["clippy"] {
@@ -545,6 +547,31 @@ open class Step {
   /// lets a check that does not take `{{files}}` be skipped regardless of which files a hook
   /// selected. Files that git ignores are not included.
   cache_inputs: List<String>?
+
+  /// Executables the check runs. With `cache`, the file each one resolves to on the `PATH`
+  /// the command sees, with its size and modification time, is part of the key, so
+  /// installing another version of the tool runs the check again.
+  ///
+  /// hk does not cache the check when a tool is missing, is a script, or is a launcher that
+  /// picks a version at run time (a shim of mise or another version manager, or a binary under
+  /// another name, such as rustup's `rustfmt` proxy), or when the step has a `prefix`. With
+  /// mise, `mise activate` or hooks installed with `hk install --mise` put the tools
+  /// themselves on `PATH`.
+  ///
+  /// ```pkl
+  /// cache_tools = List("shfmt")
+  /// ```
+  cache_tools: List<String>?
+
+  /// Names of configuration files the check's tool looks for. With `cache`, each one found
+  /// beside a file in the key, in the step's directory, or in any of their parent directories
+  /// up to the filesystem root, adds its contents to the key. These add to the job's files or
+  /// `cache_inputs`; they do not replace them.
+  ///
+  /// ```pkl
+  /// cache_config = List(".editorconfig")
+  /// ```
+  cache_config: List<String>?
 
   /// A command to run that does not modify files.
   /// This typically is a "check" command like `eslint` or `prettier --check`

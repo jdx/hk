@@ -6,16 +6,19 @@
 //!
 //! An entry is an empty file named after a key. The key is a SHA-256 over the
 //! hk version, the step's rendered command, working directory, environment,
-//! shell and stdin, and the content (not the mtime) of the files the check
+//! shell and stdin, the content (not the mtime) of the files the check
 //! reads: the job's files, or, when the step sets `cache_inputs`, the files
-//! those globs match. Entries are renamed into place, so concurrent hk
-//! processes never see a partial entry, and the directory is pruned to
-//! [`MAX_ENTRIES`] on write.
+//! those globs match, the content of the configuration files named in
+//! `cache_config` found beside those files or in any parent directory, and
+//! the identity of each executable named in `cache_tools`. Entries are
+//! renamed into place, so concurrent hk processes never see a partial entry,
+//! and the directory is pruned to [`MAX_ENTRIES`] on write.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::{Result, env, glob};
+use crate::{Result, env, glob, settings::Settings};
 
 /// Most entries kept; the oldest are deleted beyond it.
 const MAX_ENTRIES: usize = 2000;
@@ -35,6 +38,13 @@ pub struct Inputs<'a> {
     pub files: &'a [PathBuf],
     /// Globs of files the whole check depends on, replacing `files`.
     pub cache_inputs: Option<&'a [String]>,
+    /// Executables the check runs, keyed on the file each one resolves to.
+    pub tools: &'a [String],
+    /// The `PATH` the command sees, for resolving `tools`; `None` for hk's own.
+    pub path: Option<&'a str>,
+    /// Configuration file names the tool looks for beside each file it reads
+    /// and in every parent directory, added to the files in the key.
+    pub config: &'a [String],
 }
 
 fn dir() -> PathBuf {
@@ -90,6 +100,12 @@ pub fn key(inputs: &Inputs) -> Option<String> {
 }
 
 fn key_result(inputs: &Inputs) -> Result<String> {
+    // First, since a tool that cannot be keyed makes hashing the files moot.
+    let tools = inputs
+        .tools
+        .iter()
+        .map(|tool| Ok((tool, tool_identity(tool, inputs.path, inputs.dir)?)))
+        .collect::<Result<Vec<_>>>()?;
     let mut buf = Vec::new();
     add(&mut buf, "hk", env!("CARGO_PKG_VERSION").as_bytes());
     add(&mut buf, "step", inputs.step.as_bytes());
@@ -118,13 +134,187 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     for file in &files {
         add_file(&mut buf, file)?;
     }
+    for config in config_files(inputs.config, &files, inputs.dir)? {
+        add(&mut buf, "config", config.to_string_lossy().as_bytes());
+        add_file(&mut buf, &config)?;
+    }
+    for (tool, identity) in tools {
+        add(&mut buf, &format!("tool:{tool}"), identity.as_bytes());
+    }
     Ok(xx::hash::sha256(&buf))
+}
+
+/// Every file named in `names` that exists beside one of `files`, beside
+/// `dir`, or in a parent directory of either, up to the filesystem root:
+/// tools that look for their configuration upward stop at the first one they
+/// find, so keying on all of them is never too few.
+fn config_files(names: &[String], files: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
+    if names.is_empty() {
+        return Ok(vec![]);
+    }
+    let root = std::env::current_dir()?;
+    let mut dirs = BTreeSet::new();
+    let starts = files
+        .iter()
+        .filter_map(|file| root.join(file).parent().map(Path::to_path_buf))
+        .chain(std::iter::once(root.join(dir)));
+    for start in starts {
+        let mut next = Some(start.as_path());
+        // Every ancestor of a directory already seen is in the set too.
+        while let Some(dir) = next
+            && dirs.insert(dir.to_path_buf())
+        {
+            next = dir.parent();
+        }
+    }
+    let mut found = vec![];
+    for dir in &dirs {
+        for name in names {
+            let path = dir.join(name);
+            if path.is_file() {
+                found.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// What a tool's results depend on besides its arguments and inputs: the
+/// executable `name` runs as, with its size, modification time and (on Unix)
+/// inode, so installing another version, in place or elsewhere, changes it.
+fn tool_identity(name: &str, path: Option<&str>, dir: &Path) -> Result<String> {
+    let real = resolve_tool(name, path, dir)?;
+    let meta = std::fs::metadata(&real)?;
+    let modified = meta
+        .modified()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Ok(format!(
+        "{}\0{}\0{modified}\0{inode}",
+        real.display(),
+        meta.len()
+    ))
+}
+
+/// The executable file `name` runs as. A launcher that picks a version at
+/// run time is refused, since its file does not change when the version it
+/// runs does: a shim (mise's, asdf's, rbenv's, …), a script, or a binary
+/// under another name, such as rustup's proxies.
+///
+/// A mise shim could be followed with `mise which`, but that costs about as
+/// much as the shim launch a skipped check saves.
+fn resolve_tool(name: &str, path: Option<&str>, dir: &Path) -> Result<PathBuf> {
+    let found =
+        find_on_path(name, path, dir).ok_or_else(|| eyre::eyre!("{name} is not on PATH"))?;
+    let real = std::fs::canonicalize(&found)?;
+    let in_shims = found
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == "shims");
+    if in_shims || (is_program(&real, "mise") && !is_program(Path::new(name), "mise")) {
+        eyre::bail!(
+            "{} is a shim, which does not change with the version it runs",
+            found.display()
+        );
+    }
+    if !is_program(&real, name) {
+        eyre::bail!(
+            "{name} resolves to {}, a launcher that picks the version it runs",
+            real.display()
+        );
+    }
+    if is_script(&real)? {
+        eyre::bail!(
+            "{name} resolves to the script {}, which does not change with what it runs",
+            real.display()
+        );
+    }
+    Ok(real)
+}
+
+/// Whether `path`'s file name is the program `name` (ignoring a Windows
+/// executable extension and case there).
+fn is_program(path: &Path, name: &str) -> bool {
+    let name = Path::new(name);
+    if cfg!(windows) {
+        let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+        stem(path).is_some() && stem(path) == stem(name)
+    } else {
+        path.file_name().is_some() && path.file_name() == name.file_name()
+    }
+}
+
+fn is_script(path: &Path) -> Result<bool> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ["bat", "cmd", "ps1"].contains(&ext.as_str()) {
+        return Ok(true);
+    }
+    use std::io::Read;
+    let mut magic = [0u8; 2];
+    let n = std::fs::File::open(path)?.read(&mut magic)?;
+    Ok(n == 2 && magic == *b"#!")
+}
+
+/// The executable `name` runs as on `path` (hk's `PATH` when `None`), with
+/// relative entries taken from `dir`, as the command would find it.
+fn find_on_path(name: &str, path: Option<&str>, dir: &Path) -> Option<PathBuf> {
+    let program = Path::new(name);
+    let candidates = |base: PathBuf| -> Vec<PathBuf> {
+        if cfg!(windows) && program.extension().is_none() {
+            std::env::var("PATHEXT")
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+                .split(';')
+                .filter(|ext| !ext.is_empty())
+                .map(|ext| PathBuf::from(format!("{}{ext}", base.display())))
+                .collect()
+        } else {
+            vec![base]
+        }
+    };
+    if program.components().count() > 1 {
+        return candidates(dir.join(program))
+            .into_iter()
+            .find(|c| is_executable(c));
+    }
+    let path = path
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("PATH"))?;
+    std::env::split_paths(&path)
+        .flat_map(|entry| candidates(dir.join(entry).join(program)))
+        .find(|c| is_executable(c))
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
+/// Whether check results are cached at all: `HK_CACHE=0` turns off every hk
+/// cache, the `result_cache` setting only this one.
+pub fn enabled() -> bool {
+    *env::HK_CACHE && Settings::get().result_cache
 }
 
 /// Whether a check with this key already passed. A hit refreshes the entry's
 /// age so a check that keeps being skipped is not pruned.
 pub fn hit(key: &str) -> bool {
-    if !*env::HK_CACHE {
+    if !enabled() {
         return false;
     }
     let path = entry_path(key);
@@ -139,7 +329,7 @@ pub fn hit(key: &str) -> bool {
 
 /// Records that the check with this key passed.
 pub fn record(key: &str) {
-    if !*env::HK_CACHE {
+    if !enabled() {
         return;
     }
     if let Err(err) = write(key) {
@@ -208,6 +398,9 @@ mod tests {
             stdin: None,
             files,
             cache_inputs: None,
+            tools: &[],
+            path: None,
+            config: &[],
         }
     }
 
@@ -224,6 +417,154 @@ mod tests {
         assert_ne!(k1, key(&inputs("lint --strict", &files)).unwrap());
         std::fs::write(&f, "two").unwrap();
         assert_ne!(k1, key(&inputs("lint", &files)).unwrap());
+    }
+
+    /// An executable `name` in `dir` that is not a script.
+    #[cfg(unix)]
+    fn binary(dir: &Path, name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, b"\x7fELF fake").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_follows_the_tool_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let tool = binary(&bin, "fmt");
+        let f = tmp.path().join("a.sh");
+        std::fs::write(&f, "x").unwrap();
+        let files = [f];
+        let path = bin.to_string_lossy().into_owned();
+        let tools = ["fmt".to_string()];
+        let key_now = || {
+            key(&Inputs {
+                tools: &tools,
+                path: Some(&path),
+                ..inputs("fmt -d", &files)
+            })
+            .unwrap()
+        };
+        let k1 = key_now();
+        assert_eq!(k1, key_now());
+        assert_ne!(k1, key(&inputs("fmt -d", &files)).unwrap());
+        // Reinstalled in place: same path, another modification time.
+        let f = std::fs::File::options().write(true).open(&tool).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let k2 = key_now();
+        assert_ne!(k1, k2);
+        // Another version, earlier on PATH.
+        let newer = tmp.path().join("newer");
+        binary(&newer, "fmt");
+        let path2 = format!("{}:{path}", newer.display());
+        let k3 = key(&Inputs {
+            tools: &tools,
+            path: Some(&path2),
+            ..inputs("fmt -d", &files)
+        })
+        .unwrap();
+        assert_ne!(k2, k3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_whose_version_cannot_be_told_is_not_cached() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Missing.
+        assert!(resolve_tool("absent", Some(&dir.to_string_lossy()), dir).is_err());
+        // A script, such as a Python entry point or a tool stub.
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("lint"), "#!/bin/sh\nexec real-lint\n").unwrap();
+        std::fs::set_permissions(bin.join("lint"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(resolve_tool("lint", Some(&bin.to_string_lossy()), dir).is_err());
+        // A proxy under another name, such as rustup's `rustfmt`.
+        binary(&bin, "rustup");
+        std::os::unix::fs::symlink(bin.join("rustup"), bin.join("rustfmt")).unwrap();
+        assert!(resolve_tool("rustfmt", Some(&bin.to_string_lossy()), dir).is_err());
+        // Another version manager's shim.
+        let shims = dir.join("shims");
+        binary(&shims, "fmt");
+        assert!(resolve_tool("fmt", Some(&shims.to_string_lossy()), dir).is_err());
+        // A real binary resolves to itself.
+        let real = binary(&dir.join("real"), "fmt");
+        assert_eq!(
+            resolve_tool("fmt", Some(&dir.join("real").to_string_lossy()), dir).unwrap(),
+            real.canonicalize().unwrap()
+        );
+        // And a check keyed on a missing tool is never cached.
+        let files: [PathBuf; 0] = [];
+        let tools = ["absent".to_string()];
+        let path = dir.to_string_lossy().into_owned();
+        assert!(
+            key(&Inputs {
+                tools: &tools,
+                path: Some(&path),
+                ..inputs("absent", &files)
+            })
+            .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mise_shim_is_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // mise's shims are symlinks to mise itself, wherever they live.
+        let mise = binary(&dir.join("bin"), "mise");
+        let links = dir.join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        std::os::unix::fs::symlink(&mise, links.join("fmt")).unwrap();
+        let err = resolve_tool("fmt", Some(&links.to_string_lossy()), dir).unwrap_err();
+        assert!(format!("{err}").contains("shim"), "{err}");
+        // mise itself is a tool like any other.
+        assert!(resolve_tool("mise", Some(&dir.join("bin").to_string_lossy()), dir).is_ok());
+    }
+
+    #[test]
+    fn key_follows_config_files_above_the_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        let f = sub.join("x.sh");
+        std::fs::write(&f, "x").unwrap();
+        let files = [f];
+        let config = [".editorconfig".to_string()];
+        let key_now = || {
+            key(&Inputs {
+                config: &config,
+                ..inputs("fmt", &files)
+            })
+            .unwrap()
+        };
+        let k1 = key_now();
+        // A config file appearing in a parent directory.
+        let parent = tmp.path().join("a").join(".editorconfig");
+        std::fs::write(&parent, "[*]\nindent_size = 2\n").unwrap();
+        let k2 = key_now();
+        assert_ne!(k1, k2);
+        // Its contents changing.
+        std::fs::write(&parent, "[*]\nindent_size = 4\n").unwrap();
+        let k3 = key_now();
+        assert_ne!(k2, k3);
+        // One beside the file, which a tool may read first.
+        std::fs::write(sub.join(".editorconfig"), "root = true\n").unwrap();
+        let k4 = key_now();
+        assert_ne!(k3, k4);
+        // One in a directory that is not above any file changes nothing.
+        std::fs::create_dir_all(tmp.path().join("other")).unwrap();
+        std::fs::write(tmp.path().join("other").join(".editorconfig"), "x").unwrap();
+        assert_eq!(k4, key_now());
+        // Without `cache_config` the key ignores them.
+        assert_eq!(k1, key(&inputs("fmt", &files)).unwrap());
     }
 
     #[test]

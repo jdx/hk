@@ -294,6 +294,12 @@ pub struct Step {
     /// Globs of every file the check depends on, used in place of the job's files for `cache`
     pub cache_inputs: Option<Vec<String>>,
 
+    /// Executables whose resolved file is part of the `cache` key
+    pub cache_tools: Option<Vec<String>>,
+
+    /// Configuration file names, looked up beside each file and in its parents, added to the `cache` key
+    pub cache_config: Option<Vec<String>>,
+
     /// Root directory override
     pub root: Option<PathBuf>,
 

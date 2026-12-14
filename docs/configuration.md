@@ -416,35 +416,85 @@ The amended object keeps properties you do not override. See [builtins](/builtin
 
 ### Skip checks that already passed {#cache}
 
-A `pre-commit` hook often re-runs a check on files that `hk check` just passed. Set `cache = true` on a step and hk remembers a check that exited 0, then skips that command the next time the same check runs on the same file contents:
+A `pre-commit` hook often re-runs a check on files that `hk check` just passed. Set `cache = true` on a step and hk remembers a check that exited 0, then skips that command the next time the same check runs on the same inputs. A skipped step reads "passed before, unchanged" in its progress line.
+
+The `shfmt` and `go_fmt` builtins set `cache = true`, so they skip a repeated check with no configuration (see [which builtins cache](#cache-builtins)). Other steps, including your own, default to off.
 
 ```pkl
-["prettier"] {
-    glob = "*.{js,ts}"
-    check = "prettier --check {{files}}"
-    fix = "prettier --write {{files}}"
+["go_fmt"] = Builtins.go_fmt // caches already
+["format-shell"] {
+    glob = List("**/*.sh", "**/*.bash")
+    check = "shfmt -d {{files}}"
+    fix = "shfmt -w {{files}}"
     cache = true
+    cache_tools = List("shfmt")
+    cache_config = List(".editorconfig")
 }
 ```
 
-The key is a SHA-256 of the hk version, the step name, the rendered command, the working directory, the step's `env`, `shell` and `stdin`, and the contents of each file (not its modification time). Change a file, the command, or the hk version and the check runs again. Only a passing check is recorded, and only checks are skipped: `fix` commands always run, and so do steps without `cache = true`. The default is off.
+`cache_tools` names the executables the check runs and `cache_config` the configuration files its tool looks for; a step that caches without them is keyed on its files alone.
 
-A check whose result depends on more than its file list, such as `cargo clippy` over a workspace, must declare everything it reads in `cache_inputs`. Those globs (relative to the repository root, files git ignores excluded) replace the job's files in the key, so the check is skipped whenever none of them changed, however a hook selected files. If none of the globs match a file, hk does not cache the check. If only some match, the key covers just the files that matched:
+#### What the key covers
+
+The key is a SHA-256 of:
+
+- the hk version, the step name, the rendered command, the working directory, and the step's `env`, `shell` and `stdin`;
+- the contents of each file in the job (not its modification time), or of the files `cache_inputs` matches;
+- the contents of every file named in `cache_config` that sits beside one of those files, in the step's directory, or in any of their parent directories up to the filesystem root, including directories above the repository. Tools that look for their configuration upward stop at the first file they find, so hk keys on all of them;
+- for each executable named in `cache_tools`, the file it resolves to on the `PATH` the command sees, with that file's size, modification time and inode. Installing another version, at a new path or over the old file, changes the key.
+
+hk does not cache the check at all when it cannot tell which version a tool is:
+
+- the tool is not on `PATH`;
+- it is a script (`#!`, `.cmd`, `.bat`, `.ps1`), such as a Python entry point or a tool stub;
+- it is a shim of [mise](https://mise.jdx.dev) or another version manager (asdf, rbenv, pyenv, …), or resolves to a binary under another name, such as rustup's `rustfmt` proxy;
+- the step has a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`.
+
+hk could ask mise which executable a shim runs, but `mise which` takes about as long as the shim launch that a skipped check saves. With mise, [`mise activate`](https://mise.jdx.dev/cli/activate.html) or hooks installed with [`hk install --mise`](/mise_integration) put the tools themselves on `PATH`, and their checks are cached.
+
+Change any of these inputs and the check runs again. Only a passing check is recorded, and only checks are skipped: `fix` commands always run.
+
+#### Checks that read more than their files
+
+`cache_inputs` globs (relative to the repository root, files git ignores excluded) replace the job's files in the key, so a whole-workspace check such as `cargo clippy` is skipped whenever none of them changed, however a hook selected files. If none of the globs match a file, hk does not cache the check. If only some match, the key covers just the files that matched. `cache_config` adds to either the job's files or `cache_inputs`:
 
 ```pkl
 ["clippy"] {
     glob = "*.rs"
     check = "cargo clippy --workspace -- -D warnings"
     cache = true
-    cache_inputs = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "mise.toml")
+    cache_inputs = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml")
+    cache_config = List("clippy.toml", ".clippy.toml")
 }
 ```
 
-Both examples assume that tool configuration, tool versions, and other inputs outside the key stay unchanged. If they can change, declare the relevant files in `cache_inputs` and keep installed tool versions aligned with a keyed version pin, or disable caching.
+`cargo` is a rustup proxy, so it cannot go in `cache_tools`; the files that pin the toolchain stand in for it, which holds only while they pin an exact version. With a channel such as `stable`, `rustup update` changes clippy without changing the key.
 
-hk does not look up tool versions. List the file that pins them, such as `mise.toml`, in `cache_inputs`. With `cache_inputs` unset, the key covers only the job's files, so a command that reads anything else should not set `cache`.
+#### What the key does not cover
 
-Entries are small files in `HK_CACHE_DIR/results`. They expire after 14 days, at most 2000 are kept, and concurrent hk processes can share them. `HK_CACHE=0` turns the cache off. A skipped step reads "passed before, unchanged" in its progress line.
+hk cannot see everything a tool reads. Leave `cache` off for a step whose result depends on:
+
+- environment variables other than the step's `env`, such as `SHELLCHECK_OPTS` or `TF_CLI_ARGS`;
+- files outside the job other than its configuration, such as scripts that `shellcheck -x` follows, imported modules, or type information from dependencies;
+- plugins or libraries loaded at run time, from `node_modules`, a virtualenv, or shared libraries that update without the executable changing;
+- user-level configuration outside the directories above its files, such as `~/.config/<tool>`, unless you list it in `cache_inputs`;
+- the network, such as a remote schema.
+
+#### Which builtins cache {#cache-builtins}
+
+| Builtin  | Keyed on                                                  | Why it is safe                                                                                                    |
+| -------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `shfmt`  | the scripts, `.editorconfig` files above them, `shfmt`    | One static binary that reads only the scripts and EditorConfig (options, `ignore`, `shell_variant`); no env vars. |
+| `go_fmt` | the Go files, `gofmt`                                     | gofmt has no configuration file and reads no `go.mod` or environment variable that changes its output.            |
+
+Other builtins leave it off until their inputs can be listed with the same confidence. Many run on Node or Python and load plugins from `node_modules` or a virtualenv (`eslint`, `prettier`, `black`). Others read files beyond their arguments and configuration (`shellcheck` with `external-sources`, `typos` with ignore files and git's global excludes, `ruff` with `extend`), run through rustup proxies (`rustfmt`, `cargo_clippy`), fetch schemas (`taplo`), or read many environment variables (`hadolint`, `terraform`). The `hk util` builtins, such as `trailing_whitespace`, read their files in about the time hk would take to hash them for a key, so caching would save little.
+
+#### Turning it off
+
+- For one step: `["shfmt"] = (Builtins.shfmt) { cache = false }`.
+- Everywhere: `HK_RESULT_CACHE=0`, or `git config hk.resultCache false` (`--global` for every repository). `HK_CACHE=0` also turns it off, along with hk's other caches.
+
+Entries are small files in `HK_CACHE_DIR/results`. They expire after 14 days, at most 2000 are kept, concurrent hk processes can share them, and `hk cache clear` removes them.
 
 ### Dependencies and groups
 

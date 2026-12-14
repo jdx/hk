@@ -1,7 +1,7 @@
 ---
 outline: [2, 2]
 description: The standing orders ye give hk through environment variables, for its files, watches (profiles), how the crew runs, the ship's log, Pkl evaluation, and stowing the hold.
-sourceHash: bf0af4f073b1
+sourceHash: 5d0d72e308d8
 ---
 
 # Standing orders (environment variables)
@@ -28,7 +28,7 @@ Set `HK=0` to slip past hk's installed Git hook launcher for one command, so the
 
 **Type:** boolean · **Unless ye say otherwise:** true in release builds; false in debug builds
 
-Turns the cache of evaluated configuration on or off: hk's copy of the charts, already read. When ye're hunting stale configuration, run `HK_CACHE=0 hk validate`, or clear out hk's locker with `hk cache clear`.
+Turns hk's locker on or off: its copy of the charts, already read, and the [checks that already passed](/configuration#cache). When ye're hunting stale configuration, run `HK_CACHE=0 hk validate`, or clear out hk's locker with `hk cache clear`. To inspect all the cargo every time without losing the charts' copy, use [`HK_RESULT_CACHE=0`](#hk-result-cache) instead.
 
 ## `HK_CACHE_DIR` {#hk-cache-dir}
 
@@ -253,6 +253,12 @@ Same as `--quiet`: a step that passes says nothing, while a failed step still sh
 **Type:** boolean · **Unless ye say otherwise:** false
 
 In fix runs, send a lookout over the cargo again when a later sailmaker's mend changes files it already passed, and fail if they no longer pass muster. `recheck_after_fix` in `hk.pkl` or `hk.recheckAfterFix` in Git config hoists it too. See [Hooks](/hooks).
+
+## `HK_RESULT_CACHE` {#hk-result-cache}
+
+**Type:** boolean · **Unless ye say otherwise:** true
+
+Skip a check that already passed on the same inputs, for steps with [`cache = true`](/configuration#cache), including the standing crew that set it. Set `HK_RESULT_CACHE=0`, or `git config hk.resultCache false`, to run every check every time. `HK_CACHE=0` stands it down too.
 
 ## `HK_SKIP_HOOK` {#hk-skip-hook}
 

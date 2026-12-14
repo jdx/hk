@@ -441,6 +441,12 @@ impl Step {
         // A check that already passed on the same contents is not run again.
         // Only a read-only check is keyed: a fixer always runs.
         let cache_inputs = || {
+            // A `prefix` such as `mise x --` or `npx` can run another build
+            // of a tool than the one hk finds on PATH.
+            if self.prefix.is_some() && self.cache_tools.is_some() {
+                debug!("{self}: not caching: `prefix` may change which tool runs");
+                return None;
+            }
             // A stdin that fails to render is not cached: the run reports the error.
             let stdin = match &self.stdin {
                 Some(stdin) => Some(tera::render(stdin, &tctx).ok()?),
@@ -456,14 +462,21 @@ impl Step {
                 stdin: stdin.as_deref(),
                 files: &job.files,
                 cache_inputs: self.cache_inputs.as_deref(),
+                tools: self.cache_tools.as_deref().unwrap_or_default(),
+                path: child_env("PATH"),
+                config: self.cache_config.as_deref().unwrap_or_default(),
             })
         };
-        let cache_key = if self.cache && job.run_type == RunType::Check && !self.interactive {
+        let cache_key = if self.cache
+            && job.run_type == RunType::Check
+            && !self.interactive
+            && super::result_cache::enabled()
+        {
             let key = cache_inputs();
             if let Some(key) = &key
                 && super::result_cache::hit(key)
             {
-                debug!("{self}: skipping, this check already passed on the same files");
+                debug!("{self}: skipping, this check already passed on the same inputs");
                 job.progress
                     .as_ref()
                     .unwrap()

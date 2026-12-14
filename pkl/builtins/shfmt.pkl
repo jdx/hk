@@ -17,6 +17,12 @@ import "./test/helpers.pkl"
 }
 shfmt = new Config.Step {
   batch = true
+  // shfmt is one static binary and reads nothing but the files it formats and
+  // the `.editorconfig` files above them (formatting options, `ignore`, and
+  // `shell_variant`). It reads no environment variables.
+  cache = true
+  cache_tools = List("shfmt")
+  cache_config = List(".editorconfig")
   match_any =
     List(
       new Config.FileSelector {

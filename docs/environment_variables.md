@@ -27,7 +27,7 @@ Set `HK=0` to bypass hk’s installed Git hook launcher for one command, for exa
 
 **Type:** boolean · **Default:** true in release builds; false in debug builds
 
-Enable or disable the evaluated-configuration cache. Use `HK_CACHE=0 hk validate` when diagnosing stale configuration, or `hk cache clear` to remove hk’s cache.
+Enable or disable hk’s caches: the evaluated configuration and [skipped checks](/configuration#cache). Use `HK_CACHE=0 hk validate` when diagnosing stale configuration, or `hk cache clear` to remove hk’s cache. To run every check without losing the configuration cache, use [`HK_RESULT_CACHE=0`](#hk-result-cache) instead.
 
 ## `HK_CACHE_DIR` {#hk-cache-dir}
 
@@ -253,6 +253,12 @@ Same as `--quiet`: successful steps print nothing, while a failed step still sho
 **Type:** boolean · **Default:** false
 
 In fix runs, run a check again when a later step's fix changes files it already passed on, and fail if they no longer pass. Also set by `recheck_after_fix` in `hk.pkl` or `hk.recheckAfterFix` in Git config. See [Hooks](/hooks).
+
+## `HK_RESULT_CACHE` {#hk-result-cache}
+
+**Type:** boolean · **Default:** true
+
+Skip a check that already passed on the same inputs, for steps with [`cache = true`](/configuration#cache), including the builtins that set it. Set `HK_RESULT_CACHE=0`, or `git config hk.resultCache false`, to run every check every time. `HK_CACHE=0` also turns it off.
 
 ## `HK_SKIP_HOOK` {#hk-skip-hook}
 
