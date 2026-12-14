@@ -5,6 +5,7 @@ use crate::{
     settings::Settings,
     step::{CommandEffect, OutputSummary, Step},
 };
+use indexmap::IndexMap;
 use serde::Serialize;
 use std::path::Path;
 mod ci;
@@ -110,6 +111,18 @@ struct StepResult {
     output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skip_reason: Option<String>,
+    /// Under the hidden `--check-diff-only` flag, which `hk lsp` uses, each
+    /// patch `check_diff` printed with the directory it ran in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    patches: Vec<CheckDiffPatch>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CheckDiffPatch {
+    /// Relative to the repository root; absent for the root itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
+    patch: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -472,6 +485,17 @@ pub fn emit_run(
     let skipped = ctx.get_skipped_steps();
     let executed_effects = ctx.command_effects_by_step.lock().unwrap();
     let missing_report_steps = ctx.missing_report_steps.lock().unwrap();
+    let mut patches: IndexMap<String, Vec<CheckDiffPatch>> =
+        std::mem::take(&mut *ctx.check_diff_patches_by_step.lock().unwrap())
+            .into_iter()
+            .map(|(step, patches)| {
+                let patches = patches
+                    .into_iter()
+                    .map(|(dir, patch)| CheckDiffPatch { dir, patch })
+                    .collect();
+                (step, patches)
+            })
+            .collect();
     let timings = ctx.timing.step_wall_times();
     let mut steps = Vec::new();
     let mut missing_reports = Vec::new();
@@ -524,6 +548,7 @@ pub fn emit_run(
                 output_kind,
                 output: output.map(cap_output),
                 skip_reason,
+                patches: patches.swap_remove(name).unwrap_or_default(),
             });
         }
     }
@@ -583,6 +608,7 @@ pub fn emit_noop_run(
                 output_kind: None,
                 output: None,
                 skip_reason: Some(skip_reason),
+                patches: vec![],
             })
             .collect(),
     };
@@ -880,6 +906,7 @@ mod tests {
             output_kind: None,
             output: None,
             skip_reason: None,
+            patches: vec![],
         }
     }
 

@@ -612,6 +612,20 @@ impl Inner {
 
     /// End check `generation` of `uri`, publishing `diagnostics` (all steps)
     /// if given.
+    /// How the error a check of a file in `project` failed with begins.
+    fn check_error_prefix(project: &Project) -> String {
+        format!("hk could not check files in {}: ", project.root.display())
+    }
+
+    /// Whether `generation` is still the latest check of `uri`.
+    fn is_current(&self, uri: &str, generation: u64) -> bool {
+        let state = self.state.lock().unwrap();
+        state
+            .documents
+            .get(uri)
+            .is_some_and(|document| document.check.as_ref().map(|(g, _)| *g) == Some(generation))
+    }
+
     fn finish_check(
         &self,
         uri: &str,
@@ -687,6 +701,13 @@ impl Inner {
         .await;
         match outcome {
             Outcome::Completed(result) => {
+                // The project loads again, so a later failure is shown again.
+                let prefix = Self::check_error_prefix(project);
+                self.state
+                    .lock()
+                    .unwrap()
+                    .shown_errors
+                    .retain(|message| !message.starts_with(&prefix));
                 let text = text();
                 let diagnostics = result["steps"]
                     .as_array()
@@ -704,12 +725,15 @@ impl Inner {
             }
             Outcome::Cancelled => {}
             Outcome::Failed(reason) => {
+                // A run a later save or reload replaced says nothing about
+                // the current state.
+                if cancel.is_cancelled() || !self.is_current(uri, generation) {
+                    return;
+                }
                 // Usually the configuration failed to load, which every file
                 // of the project hits, so the error names the project.
-                self.show_error_once(&format!(
-                    "hk could not check files in {}: {reason}",
-                    project.root.display()
-                ));
+                let prefix = Self::check_error_prefix(project);
+                self.show_error_once(&format!("{prefix}{reason}"));
                 self.finish_check(uri, generation, Some(IndexMap::new()));
             }
         }
@@ -766,29 +790,26 @@ impl Inner {
                 ));
             }
         };
-        let relative = path.strip_prefix(&project.base).unwrap_or(&path);
+        let real_path = path.canonicalize().unwrap_or_else(|_| path.clone());
         let mut formatted = saved.clone();
         for step in result["steps"].as_array().into_iter().flatten() {
-            // `check_diff` exits non-zero when it prints changes.
-            if step["status"] != "failed" {
-                continue;
-            }
             let name = step["name"].as_str().unwrap_or("step");
-            let output = step["output"].as_str().unwrap_or_default();
-            if output.contains("[hk: output truncated") {
-                self.log(
-                    2,
-                    &format!("{name}: its check_diff patch is too large for hk lsp; skipped"),
-                );
-                continue;
-            }
-            match crate::step::patch_file_in_memory(output, &project.base, relative, &formatted) {
-                Ok(Some(patched)) => formatted = patched,
-                Ok(None) => {}
-                Err(reason) => self.log(
-                    2,
-                    &format!("{name}: its check_diff output was not applied: {reason}"),
-                ),
+            // Each patch is read in the directory its `check_diff` ran in.
+            for patch in step["patches"].as_array().into_iter().flatten() {
+                let dir = project.base.join(patch["dir"].as_str().unwrap_or_default());
+                let dir = dir.canonicalize().unwrap_or(dir);
+                let Ok(file) = real_path.strip_prefix(&dir) else {
+                    continue;
+                };
+                let text = patch["patch"].as_str().unwrap_or_default();
+                match crate::step::patch_file_in_memory(text, &dir, file, &formatted) {
+                    Ok(Some(patched)) => formatted = patched,
+                    Ok(None) => {}
+                    Err(reason) => self.log(
+                        2,
+                        &format!("{name}: its check_diff output was not applied: {reason}"),
+                    ),
+                }
             }
         }
         // The edits are for the text the request was made on.

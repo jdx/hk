@@ -564,6 +564,11 @@ impl Step {
                                         stderr,
                                         combined,
                                     );
+                                    ctx.hook_ctx.record_check_diff_patch(
+                                        &step.name,
+                                        diagnostic_dir.as_deref(),
+                                        stdout,
+                                    );
                                     if step.check_failed_files
                                         && matches!(prev_run_type, RunType::Check)
                                     {

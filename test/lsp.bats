@@ -36,6 +36,7 @@ hooks {
         steps {
             ["todo"] { glob = "*.txt"; check = "./lint.sh {{files}}"; diagnostic_format = "gcc" }
             ["upper"] { glob = "*.txt"; check = "! grep -q hello {{files}}"; check_diff = "./fmt.sh {{files}}" }
+            ["subfmt"] { dir = "sub"; glob = "*.up"; check = "! grep -q hello {{files}}"; check_diff = "../fmt.sh {{files}}" }
             ["nofmt"] { glob = "*.md"; check = "echo nope; exit 1" }
             ["sleepy"] {
                 glob = "*.slow"
@@ -48,6 +49,10 @@ EOF
     printf 'one\nTODO two\n' > a.txt
     printf '# notes\n' > notes.md
     printf 'fn main() {}\n' > plain.rs
+    # A root file named like the one the `sub` step formats.
+    mkdir sub
+    printf 'hello\n' > sub/main.up
+    printf 'hello\n' > main.up
     git add -A
     git commit -qm init
 }
@@ -102,5 +107,13 @@ exited 0"
     assert_output "initialized hk
 second save superseded the running check
 superseded step stopped
+exited 0"
+}
+
+@test "lsp formats with the patch of a step that runs in a dir" {
+    run python3 "$PROJECT_ROOT/test/test_helper/lsp_client.py" subdir
+    assert_success
+    assert_output "initialized hk
+formatting in a step dir edits sub/main.up
 exited 0"
 }

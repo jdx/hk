@@ -624,6 +624,13 @@ impl Step {
                 {
                     super::result_cache::record(key);
                 }
+                if ran_check_diff {
+                    ctx.hook_ctx.record_check_diff_patch(
+                        &self.name,
+                        rendered_dir.as_deref(),
+                        &result.stdout,
+                    );
+                }
                 if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                     ctx.hook_ctx.append_diagnostic_output(
                         &self.name,
@@ -671,6 +678,13 @@ impl Step {
             }
             Err(err) => {
                 if let ensembler::Error::ScriptFailed(e) = &err {
+                    if ran_check_diff {
+                        ctx.hook_ctx.record_check_diff_patch(
+                            &self.name,
+                            rendered_dir.as_deref(),
+                            &e.3.stdout,
+                        );
+                    }
                     if self.diagnostic_format.is_some() && matches!(job.run_type, RunType::Check) {
                         ctx.hook_ctx.append_diagnostic_output(
                             &self.name,

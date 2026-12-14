@@ -331,7 +331,25 @@ def scenario_supersede():
     shutdown()
 
 
+def scenario_subdir():
+    """Format a file whose step runs in `sub`, next to a root file of the same name."""
+    initialize()
+    uri = open_file("sub/main.up")
+    reply = format_request(uri)
+    check("result" in reply, f"formatting failed: {reply}")
+    expected = [
+        {
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 0}},
+            "newText": "HELLO\n",
+        }
+    ]
+    check(reply["result"] == expected, f"unexpected edits {reply['result']}")
+    print("formatting in a step dir edits sub/main.up")
+    shutdown()
+
+
 SCENARIOS = {
+    "subdir": scenario_subdir,
     "supersede": scenario_supersede,
     "lifecycle": scenario_lifecycle,
     "unselected": scenario_unselected,

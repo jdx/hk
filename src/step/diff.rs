@@ -132,15 +132,13 @@ impl Step {
 /// memory from `contents`; nothing is written. `Ok(None)` means the patch has
 /// no hunks for `file`.
 ///
-/// `file` is relative to `base`, the repository root, which the patch's
-/// absolute paths are made relative to. git's `a/` and `b/` prefixes are
-/// stripped only when the patch uses them, as when hk applies a patch. A
-/// patch path that names an existing file under `base` is that file; any
-/// other path is taken as relative to the step's `dir`, which must be a
-/// directory above `file`, so `file` has to end with it.
+/// `dir` is the directory the `check_diff` command ran in, and `file` is
+/// relative to it, as when hk applies the patch there: absolute paths are made
+/// relative to `dir`, git's `a/` and `b/` prefixes are stripped only when the
+/// patch uses them, and a hunk applies only to a path that is exactly `file`.
 pub(crate) fn patch_file_in_memory(
     diff: &str,
-    base: &Path,
+    dir: &Path,
     file: &Path,
     contents: &str,
 ) -> std::result::Result<Option<String>, String> {
@@ -148,21 +146,11 @@ pub(crate) fn patch_file_in_memory(
         return Err("the output is not a unified diff".into());
     }
     let diff = normalize_diff_paths(diff);
-    let diff = relativize_diff_paths(&diff, base);
-    let strip = usize::from(strips_git_prefixes(&diff, base));
+    let diff = relativize_diff_paths(&diff, dir);
+    let strip = usize::from(strips_git_prefixes(&diff, dir));
     let diff = &*end_hunks_without_final_newline(&diff);
     let file = without_cur_dir(file);
-    let names_file = |path: &str| {
-        let path = without_cur_dir(Path::new(path));
-        if path.is_absolute() || path.as_os_str().is_empty() {
-            return false;
-        }
-        if base.join(&path).exists() {
-            path == file
-        } else {
-            file.ends_with(&path)
-        }
-    };
+    let names_file = |path: &str| without_cur_dir(Path::new(path)) == file;
     let mut current: Option<String> = None;
     for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
         let file_patch = file_patch.map_err(|err| err.to_string())?;
@@ -1191,15 +1179,17 @@ mod patch_file_in_memory_tests {
     const PATCH: &str = "--- a/x.txt\n+++ b/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
 
     #[test]
-    fn applies_a_patch_whose_path_is_relative_to_a_step_dir() {
-        let base = Path::new("/repo");
-        for file in ["x.txt", "sub/x.txt"] {
-            assert_eq!(
-                patch_file_in_memory(PATCH, base, Path::new(file), "one\ntwo\n").unwrap(),
-                Some("one\nTWO\n".to_string()),
-                "{file}"
-            );
-        }
+    fn applies_a_git_style_patch_to_the_file_it_names() {
+        let patched =
+            patch_file_in_memory(PATCH, Path::new("/repo"), Path::new("x.txt"), "one\ntwo\n");
+        assert_eq!(patched.unwrap(), Some("one\nTWO\n".to_string()));
+        let patched = patch_file_in_memory(
+            PATCH,
+            Path::new("/repo"),
+            Path::new("./x.txt"),
+            "one\ntwo\n",
+        );
+        assert_eq!(patched.unwrap(), Some("one\nTWO\n".to_string()));
     }
 
     #[test]
@@ -1217,24 +1207,21 @@ mod patch_file_in_memory_tests {
     }
 
     #[test]
-    fn a_path_naming_another_existing_file_is_not_this_file() {
-        let base = tempfile::tempdir().unwrap();
-        std::fs::write(base.path().join("main.go"), "one\ntwo\n").unwrap();
-        std::fs::create_dir_all(base.path().join("lib")).unwrap();
-        std::fs::write(base.path().join("lib/main.go"), "one\ntwo\n").unwrap();
-        let root_patch = "--- main.go\n+++ main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+    fn a_patch_applies_only_to_the_exact_path_it_names() {
+        let patch = "--- main.go\n+++ main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
         let lib_patch = "--- lib/main.go\n+++ lib/main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
-        for patch in [root_patch, lib_patch] {
-            let patched =
-                patch_file_in_memory(patch, base.path(), Path::new("src/main.go"), "one\ntwo\n");
+        let dir = Path::new("/repo");
+        // Neither is `src/main.go`, whatever is on disk.
+        for patch in [patch, lib_patch] {
+            let patched = patch_file_in_memory(patch, dir, Path::new("src/main.go"), "one\ntwo\n");
             assert_eq!(patched.unwrap(), None, "{patch}");
         }
-        let patched = patch_file_in_memory(
-            lib_patch,
-            base.path(),
-            Path::new("lib/main.go"),
-            "one\ntwo\n",
-        );
+        let patched = patch_file_in_memory(lib_patch, dir, Path::new("lib/main.go"), "one\ntwo\n");
+        assert_eq!(patched.unwrap(), Some("one\nTWO\n".to_string()));
+        // A step whose `dir` is `frontend` prints `main.go` for `frontend/main.go`,
+        // which the caller passes relative to that dir.
+        let frontend = Path::new("/repo/frontend");
+        let patched = patch_file_in_memory(patch, frontend, Path::new("main.go"), "one\ntwo\n");
         assert_eq!(patched.unwrap(), Some("one\nTWO\n".to_string()));
     }
 
