@@ -400,9 +400,9 @@ The amended object keeps every property ye don't override. See [builtins](/built
 
 ### Skip checks that already passed {#cache}
 
-A `pre-commit` hook often re-runs a check on cargo that `hk check` just passed. Set `cache = true` on a step and hk remembers a check that exited 0, then skips that command the next time the same check runs on the same inputs. A hand that sits it out reads "passed before, unchanged" in its progress line.
+A `pre-commit` hook often re-runs a check on cargo that `hk check` just passed. Set `cache = true` on a hand and hk remembers a check that exited 0, then skips that command the next time the same check runs on the same inputs. A hand that sits it out reads "passed before, unchanged" in its progress line.
 
-The `shfmt` and `go_fmt` builtins set `cache = true`, so those two of the standing crew skip a repeated inspection with no refitting at all (see [which builtins cache](#cache-builtins)). Other steps, yer own included, default to off.
+The `shfmt` and `go_fmt` builtins set `cache = true`, so those two of the standing crew skip a repeated inspection with no refitting at all (see [which builtins cache](#cache-builtins)). Other hands, yer own included, default to off.
 
 ```pkl
 ["go_fmt"] = Builtins.go_fmt // caches already
@@ -416,15 +416,15 @@ The `shfmt` and `go_fmt` builtins set `cache = true`, so those two of the standi
 }
 ```
 
-`cache_tools` names the executables the check runs and `cache_config` the configuration files its tool looks for; a step that caches without them is keyed on its cargo alone.
+`cache_tools` names the executables the check runs and `cache_config` the configuration files its tool looks for; a hand that caches without them is keyed on its cargo alone.
 
 #### What the key covers
 
 The key is a SHA-256 of:
 
-- the hk version, the step name, the rendered command, the working directory, and the step's `env`, `shell` and `stdin`;
-- the contents of each file in the job (not its modification time), or of the files `cache_inputs` matches;
-- the contents of every file named in `cache_config` that sits beside one of those files, in the step's directory, or in any of their parent directories up to the filesystem root, including directories above the ship. Tools that look for their configuration upward stop at the first file they find, so hk keys on all of them;
+- the hk version, the hand's name, the rendered command, the working directory, and the hand's `env`, `shell` and `stdin`;
+- the contents of each file in the cargo (not its modification time), or of the files `cache_inputs` matches;
+- the contents of every file named in `cache_config` that sits beside one of those files, in the hand's directory, or in any of their parent directories up to the filesystem root, including directories above the ship. Tools that look for their configuration upward stop at the first file they find, so hk keys on all of them;
 - for each executable named in `cache_tools`, the file it resolves to on the `PATH` the command sees, with that file's size, modification time and inode. Bringing another version aboard, at a new path or over the old file, changes the key.
 
 hk does not cache the check at all when it can't tell which version a tool is:
@@ -433,15 +433,15 @@ hk does not cache the check at all when it can't tell which version a tool is:
 - on Windows, the working directory holds a match that `PATH` alone would not pick, since `cmd.exe` would run it but a directly started command would not;
 - it is a script (`#!`, `.cmd`, `.bat`, `.ps1`), such as a Python entry point or a tool stub;
 - it is a shim of [mise](https://mise.jdx.dev), the quartermaster, or of another version manager (asdf, rbenv, pyenv, …), or resolves to a binary under another name, or a hard link to or copy of a multi-call launcher, such as rustup's `rustfmt` proxy;
-- the step sets both `cache_tools` and a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`. A `prefix` alone does not stop caching: a step with `cache = true` and no `cache_tools` is keyed on its files as before.
+- the hand sets both `cache_tools` and a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`. A `prefix` alone does not stop caching: a hand with `cache = true` and no `cache_tools` is keyed on its cargo as before.
 
 hk could ask the quartermaster which executable a shim runs, but `mise which` takes about as long as the shim launch that a skipped check saves. With mise, [`mise activate`](https://mise.jdx.dev/cli/activate.html) or hooks rigged with [`hk install --mise`](/mise_integration) put the tools themselves on `PATH`, and their checks are cached.
 
 Change any of these inputs and the check runs again. Only a passing check is recorded, and only checks are skipped: `fix` commands always run.
 
-#### Checks that read more than their files
+#### Inspections that read more than their cargo
 
-`cache_inputs` globs (relative to the root of the ship, files git ignores excluded) replace the job's files in the key, so a whole-workspace check such as `cargo clippy` is skipped whenever none of them changed, however a hook selected the cargo. If none of the globs match a file, hk does not cache the check. If only some match, the key covers just the files that matched. `cache_config` adds to either the job's files or `cache_inputs`:
+`cache_inputs` globs (relative to the root of the ship, files git ignores excluded) replace the cargo in the key, so a whole-workspace check such as `cargo clippy` is skipped whenever none of them changed, however a hook selected the cargo. If none of the globs match a file, hk does not cache the check. If only some match, the key covers just the files that matched. `cache_config` adds to either the cargo or `cache_inputs`:
 
 ```pkl
 ["clippy"] {
@@ -457,12 +457,12 @@ Change any of these inputs and the check runs again. Only a passing check is rec
 
 #### What the key does not cover
 
-hk can't see everything a tool reads. Leave `cache` off for a step whose result depends on:
+hk can't see everything a tool reads. Leave `cache` off for a hand whose result depends on:
 
-- standing orders other than the step's `env`, such as `SHELLCHECK_OPTS` or `TF_CLI_ARGS`;
-- files outside the job other than its configuration, such as scripts that `shellcheck -x` follows, imported modules, or type information from dependencies;
+- standing orders other than the hand's `env`, such as `SHELLCHECK_OPTS` or `TF_CLI_ARGS`;
+- files outside the cargo other than its configuration, such as scripts that `shellcheck -x` follows, imported modules, or type information from dependencies;
 - plugins or libraries loaded at run time, from `node_modules`, a virtualenv, or shared libraries that update without the executable changing;
-- user-level configuration outside the directories above its files, such as `~/.config/<tool>`, unless ye list it in `cache_inputs`;
+- user-level configuration outside the directories above its cargo, such as `~/.config/<tool>`: `cache_inputs` only matches files in the ship, so it can't take these aboard;
 - a command that picks its own tool inside `check`, such as `PATH=/opt/bin:$PATH shfmt …` or `mise x -- shfmt …`: hk resolves `cache_tools` on the `PATH` it gives the command;
 - the network, such as a remote schema: a boat sent ashore.
 

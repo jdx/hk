@@ -478,7 +478,7 @@ hk cannot see everything a tool reads. Leave `cache` off for a step whose result
 - environment variables other than the step's `env`, such as `SHELLCHECK_OPTS` or `TF_CLI_ARGS`;
 - files outside the job other than its configuration, such as scripts that `shellcheck -x` follows, imported modules, or type information from dependencies;
 - plugins or libraries loaded at run time, from `node_modules`, a virtualenv, or shared libraries that update without the executable changing;
-- user-level configuration outside the directories above its files, such as `~/.config/<tool>`, unless you list it in `cache_inputs`;
+- user-level configuration outside the directories above its files, such as `~/.config/<tool>`: `cache_inputs` only matches files in the repository, so it can't add these;
 - a command that picks its own tool inside `check`, such as `PATH=/opt/bin:$PATH shfmt …` or `mise x -- shfmt …`: hk resolves `cache_tools` on the `PATH` it gives the command;
 - the network, such as a remote schema.
 
