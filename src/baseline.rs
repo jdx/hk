@@ -629,7 +629,11 @@ fn is_gone(steps: &IndexMap<String, StepState>, key: &Key) -> bool {
         return false;
     }
     key.path.as_deref().is_some_and(|path| {
-        Path::new(path).symlink_metadata().is_err()
+        // Only a file confirmed missing is gone; one hk cannot look at
+        // (a directory it may not search, say) keeps its entries.
+        Path::new(path)
+            .symlink_metadata()
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
             && !steps.values().any(|state| state.reported.contains(path))
     })
 }
@@ -1106,6 +1110,36 @@ mod tests {
                 baselined: 0
             }
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_looked_at_is_not_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("a.rs"), "x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let path = locked.join("a.rs");
+        // Root can look anyway, which leaves nothing to test.
+        let blocked = path.symlink_metadata().is_err();
+        let key = Key {
+            step: "lint".into(),
+            path: Some(path.to_string_lossy().into_owned()),
+            rule: None,
+            message: "m".into(),
+        };
+        let gone = is_gone(&IndexMap::new(), &key);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if blocked {
+            assert!(!gone);
+        }
+        let missing = Key {
+            path: Some(dir.path().join("missing.rs").to_string_lossy().into_owned()),
+            ..key
+        };
+        assert!(is_gone(&IndexMap::new(), &missing));
     }
 
     #[test]

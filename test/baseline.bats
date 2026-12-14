@@ -8,9 +8,13 @@ setup() {
     cat <<'EOF' > lint.sh
 #!/bin/sh
 if [ -n "$HOLD" ]; then
-    # Say it started, then wait to be let go.
+    # Say it started, then wait to be let go, for a minute at most.
     touch "$HOLD.ready"
-    while [ ! -e "$HOLD.go" ]; do sleep 0.1; done
+    i=0
+    while [ ! -e "$HOLD.go" ] && [ "$i" -lt 600 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
 fi
 if [ -n "$CRASH" ]; then
     echo "lint: config error" >&2
@@ -53,6 +57,12 @@ EOF
 }
 
 teardown() {
+    # A lock test that failed before releasing its held linter: let it go
+    # and wait for the background runs before their files are removed.
+    if [ -n "${hold:-}" ]; then
+        touch "$hold.go"
+        wait
+    fi
     _common_teardown
 }
 
