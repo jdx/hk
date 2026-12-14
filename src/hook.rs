@@ -2793,11 +2793,14 @@ fn load_baseline(
             return Ok(None);
         }
     };
-    // Every file is selected only by `--all` with nothing narrowing it; only
-    // then can a run judge findings that name no file.
+    // Every file is selected only by `--all` with nothing narrowing it for
+    // this run; only then can a run judge findings that name no file.
+    // Exclusions in config files define the project's files and hold for
+    // every run, so they do not narrow it; `--exclude` and `HK_EXCLUDE` do.
     let all_files = opts.all
         && opts.glob.is_none()
         && opts.exclude.is_none()
+        && std::env::var_os("HK_EXCLUDE").is_none_or(|value| value.is_empty())
         && opts.from_ref.is_none()
         && opts.ref_ranges.is_empty()
         && !opts.unstaged;

@@ -460,3 +460,55 @@ EOF
     run jq -r '.findings | map(.count // 1) | add' hk-baseline.json
     assert_output "2"
 }
+
+@test "baseline: a run narrowed by HK_EXCLUDE keeps findings that name no file" {
+    # Reports each TODO with its file, plus one finding with no file when
+    # PATHLESS is set.
+    cat <<'EOF' > sarif.sh
+#!/bin/sh
+results=""
+status=0
+for f in "$@"; do
+    for line in $(grep -n TODO "$f" | cut -d: -f1); do
+        [ -n "$results" ] && results="$results,"
+        results="$results{\"ruleId\":\"todo\",\"message\":{\"text\":\"TODO left\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"$f\"},\"region\":{\"startLine\":$line}}}]}"
+        status=1
+    done
+done
+if [ -n "$PATHLESS" ]; then
+    [ -n "$results" ] && results="$results,"
+    results="$results{\"ruleId\":\"config\",\"message\":{\"text\":\"config problem\"}}"
+    status=1
+fi
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[%s]}]}\n' "$results"
+exit $status
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["todo"] {
+                glob = "*.txt"
+                check = "sh sarif.sh {{files}}"
+                diagnostic_format = "sarif"
+            }
+        }
+    }
+}
+EOF
+    git add . && git commit -qm pathless
+    PATHLESS=1 hk check --all --update-baseline
+    run jq -r '[.findings[] | select(.path == null) | .message] | join(",")' hk-baseline.json
+    assert_output "config problem"
+
+    HK_EXCLUDE=b.txt run hk check --all --prune-baseline
+    assert_success
+    run jq -r '[.findings[] | select(.path == null) | .message] | join(",")' hk-baseline.json
+    assert_output "config problem"
+
+    run hk check --all --prune-baseline
+    assert_success
+    run jq -r '[.findings[] | select(.path == null)] | length' hk-baseline.json
+    assert_output "0"
+}
