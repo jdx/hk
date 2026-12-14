@@ -240,6 +240,7 @@ impl StepGroup {
             .map(Arc::new)
             .collect::<Vec<_>>();
         let batch_jobs = Arc::new(SharedBatchJobs::new(steps.clone()));
+        let mut fixer_files = self.announce_fixers(&ctx.hook_ctx)?;
         *ctx.hook_ctx.step_contexts.lock().unwrap() = self
             .steps
             .values()
@@ -257,6 +258,7 @@ impl StepGroup {
                         jobs_remaining: Arc::new(Mutex::new(0)),
                         jobs_total: Mutex::new(0),
                         status: Default::default(),
+                        fixer_files: Mutex::new(fixer_files.remove(&s.name)),
                     }),
                 )
             })
@@ -282,6 +284,7 @@ impl StepGroup {
                 let step_ctx = step_ctx.clone();
                 let hook_ctx = ctx.hook_ctx.clone();
                 async move {
+                    let _fixer_done = crate::step_context::FixerStepDone(step_ctx.clone());
                     let result = step
                         .clone()
                         .run_all_jobs(step_ctx.clone(), semaphore, fail_fast)
@@ -385,6 +388,69 @@ impl StepGroup {
             }
         }
         result
+    }
+
+    /// In a fix run, announce the files each fixer step of this group may
+    /// change, before any step starts: a job that only checks files then
+    /// waits until no fixer is left on them (see [`crate::file_rw_locks`]),
+    /// whichever of the two is ready first.
+    ///
+    /// The announcements are keyed by step name. A group with nothing but
+    /// fixers, or with none, announces nothing.
+    fn announce_fixers(
+        &self,
+        hook_ctx: &HookContext,
+    ) -> Result<HashMap<String, crate::file_rw_locks::FixerFiles>> {
+        if hook_ctx.run_type != RunType::Fix
+            || self.steps.values().all(|step| step.fixes())
+            || !self.steps.values().any(|step| step.fixes())
+        {
+            return Ok(Default::default());
+        }
+        let files = hook_ctx.files();
+        let behind_checks = self.fixers_behind_checks();
+        self.steps
+            .values()
+            .filter(|step| step.fixes())
+            .map(|step| {
+                // A fixer that waits for a check-only step must not hold that
+                // step up in turn. It announces nothing here; it names its
+                // files once it has built its jobs, after its dependencies.
+                let files = if behind_checks.contains(step.name.as_str()) {
+                    vec![]
+                } else {
+                    step.filter_files(&files)?
+                };
+                Ok((
+                    step.name.clone(),
+                    hook_ctx.file_locks.announce_fixer(&files),
+                ))
+            })
+            .collect()
+    }
+
+    /// The fixer steps of this group that wait, through `depends`, for a step
+    /// that only checks.
+    fn fixers_behind_checks(&self) -> HashSet<&str> {
+        fn waits_for_check<'a>(
+            steps: &'a IndexMap<String, Step>,
+            step: &'a Step,
+            seen: &mut HashSet<&'a str>,
+        ) -> bool {
+            step.depends.iter().any(|dep| {
+                // A dependency seen before did not lead to a check, or the
+                // search would have ended there.
+                steps.get(dep).is_some_and(|dep| {
+                    seen.insert(dep.name.as_str())
+                        && (!dep.fixes() || waits_for_check(steps, dep, seen))
+                })
+            })
+        }
+        self.steps
+            .values()
+            .filter(|step| step.fixes() && waits_for_check(&self.steps, step, &mut HashSet::new()))
+            .map(|step| step.name.as_str())
+            .collect()
     }
 
     pub(crate) fn files_in_contention_for(
@@ -529,6 +595,36 @@ mod tests {
         // A second failure racing in keeps the flag.
         mark_failure_abort(&failed, &aborted);
         assert!(aborted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn fixers_behind_checks_follow_depends_through_other_fixers() {
+        let step = |name: &str, fixes: bool, depends: &[&str]| {
+            let command = Some("true".parse().unwrap());
+            let step = Step {
+                name: name.to_string(),
+                depends: depends.iter().map(|dep| dep.to_string()).collect(),
+                check: if fixes { None } else { command.clone() },
+                fix: if fixes { command } else { None },
+                ..Default::default()
+            };
+            (name.to_string(), step)
+        };
+        let group = StepGroup {
+            steps: IndexMap::from([
+                step("lint", false, &[]),
+                step("fmt", true, &[]),
+                step("after-lint", true, &["lint"]),
+                step("after-both", true, &["fmt", "after-lint"]),
+                step("after-fmt", true, &["fmt", "missing"]),
+                step("looped", true, &["looped", "fmt"]),
+                step("lint-after-fmt", false, &["fmt"]),
+            ]),
+            ..Default::default()
+        };
+        let mut behind: Vec<_> = group.fixers_behind_checks().into_iter().collect();
+        behind.sort_unstable();
+        assert_eq!(behind, ["after-both", "after-lint"]);
     }
 
     #[test]

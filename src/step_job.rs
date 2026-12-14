@@ -358,8 +358,7 @@ impl StepJob {
         self.requested_run_type == RunType::Fix
             && self.run_type == RunType::Fix
             && !self.check_first
-            && self.step.fix.is_none()
-            && !self.step.applies_check_diff()
+            && !self.step.fixes()
     }
 
     /// Whether this job is rerunning a read-only `check` after applying a
@@ -374,9 +373,18 @@ impl StepJob {
                 .is_some_and(|check| check.effect() == Some(CommandEffect::Read))
     }
 
+    /// The file locks this job needs, if it can start now. A job that only
+    /// checks in a fix run starts once no fixer step is left on its files:
+    /// checking a file that a fixer is about to rewrite tells nothing about
+    /// the file the run leaves behind, and makes that fixer wait for the
+    /// check. A stomp step takes no file locks and so does not wait.
     fn try_flocks(&self, ctx: &StepContext) -> Option<Flocks> {
         if self.step.stomp {
             Some(Default::default())
+        } else if self.only_checks_in_fix_run() {
+            ctx.hook_ctx
+                .file_locks
+                .try_check(&self.files, self.takes_write_locks())
         } else if self.takes_write_locks() {
             ctx.hook_ctx.file_locks.try_write(&self.files)
         } else {
@@ -387,6 +395,11 @@ impl StepJob {
     async fn flocks(&self, ctx: &StepContext) -> Flocks {
         if self.step.stomp {
             Default::default()
+        } else if self.only_checks_in_fix_run() {
+            ctx.hook_ctx
+                .file_locks
+                .check_locks(&self.files, self.takes_write_locks())
+                .await
         } else if self.takes_write_locks() {
             ctx.hook_ctx.file_locks.write_locks(&self.files).await
         } else {

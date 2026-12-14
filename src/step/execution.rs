@@ -292,6 +292,8 @@ async fn recheck_group(
             jobs_remaining: Default::default(),
             jobs_total: Default::default(),
             status: Default::default(),
+            // Every fixer has finished by the time stale checks run again.
+            fixer_files: Default::default(),
         });
         hook_ctx
             .step_contexts
@@ -476,6 +478,9 @@ impl Step {
         if let Some(job) = jobs.first_mut() {
             job.semaphore = Some(semaphore);
         }
+        // The files this step can still fix are now known exactly: jobs that
+        // only check any other file no longer wait for this step.
+        ctx.set_fixer_jobs(&jobs);
         // Count all jobs (including those that will be marked skipped) for totals.
         // This avoids total being less than the number of completions we emit.
         let total_jobs_for_step = jobs.len();
@@ -507,6 +512,9 @@ impl Step {
             let step = job.step.clone();
             let mut job = job;
             set.spawn(async move {
+                // However this job ends, jobs waiting to check its files no
+                // longer wait for it.
+                let _fixer_job = ctx.fixer_job(&job.files);
                 let original_job_files = job.files.clone();
                 // A check that keeps seeing new destinations or intervening
                 // writes must eventually reach the fixer.
