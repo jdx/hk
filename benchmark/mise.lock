@@ -92,7 +92,7 @@ url_api = "https://api.github.com/repos/jqlang/jq/releases/assets/453012788"
 provenance = "github-attestations"
 
 [[tools.lefthook]]
-version = "2.2.4"
+version = "2.3.1"
 backend = "aqua:evilmartians/lefthook"
 specifiers = ["2.2.4"]
 
@@ -139,7 +139,7 @@ url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/79
 provenance = "github-attestations"
 
 [[tools.node]]
-version = "26.14.0"
+version = "26.15.0"
 backend = "core:node"
 specifiers = ["26.14.0"]
 
@@ -178,7 +178,7 @@ backend = "npm:eslint"
 specifiers = ["10.16.0"]
 
 [[tools."npm:prettier"]]
-version = "3.10.1"
+version = "3.10.2"
 aube = { path = ".mise/locks/npm-prettier/3.10.1", digest = "sha256:2d1e8d35e9c42e9df167e305f2f8d5fc6fa8ab982cf1070a7e5148d73b5c5534" }
 backend = "npm:prettier"
 specifiers = ["3.10.1"]
@@ -190,7 +190,7 @@ backend = "npm:typescript"
 specifiers = ["7.0.2"]
 
 [[tools."pipx:black"]]
-version = "26.10.1"
+version = "26.12.0"
 backend = "pipx:black"
 specifiers = ["26.10.1"]
 uv = { path = ".mise/locks/pipx-black/26.10.1", digest = "sha256:ada8794fdd35132c34e24ea7171feec5b628215c06af799f815a541f3fdd6e69" }
@@ -250,7 +250,7 @@ url = "https://github.com/pre-commit/pre-commit/releases/download/v4.7.0/pre-com
 url_api = "https://api.github.com/repos/pre-commit/pre-commit/releases/assets/637459099"
 
 [[tools.prek]]
-version = "0.5.12"
+version = "0.6.1"
 backend = "aqua:j178/prek"
 specifiers = ["0.5.12"]
 
@@ -384,7 +384,7 @@ url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/768307328
 provenance = "github-attestations"
 
 [[tools.shfmt]]
-version = "3.14.1"
+version = "3.15.0"
 backend = "aqua:mvdan/sh"
 specifiers = ["3.14.1"]
 
@@ -424,7 +424,7 @@ url = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_windo
 url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320827"
 
 [[tools.uv]]
-version = "0.13.10"
+version = "0.13.13"
 backend = "aqua:astral-sh/uv"
 specifiers = ["0.13.10"]
 
