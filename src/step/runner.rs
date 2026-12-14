@@ -794,10 +794,13 @@ impl Step {
                 argv[1..].iter().map(OsString::from).collect(),
             ),
             RenderedCommand::Shell(run) => {
-                let shell = match &self.shell {
-                    Some(shell) => split_shell(&shell.to_string()),
-                    None => ["sh", "-o", "errexit", "-c"].map(String::from).to_vec(),
-                };
+                // An empty `shell` is treated as unset rather than indexed.
+                let shell = self
+                    .shell
+                    .as_ref()
+                    .map(|shell| split_shell(&shell.to_string()))
+                    .filter(|shell| !shell.is_empty())
+                    .unwrap_or_else(|| ["sh", "-o", "errexit", "-c"].map(String::from).to_vec());
                 let mut args: Vec<OsString> = shell[1..].iter().map(OsString::from).collect();
                 args.push(run.into());
                 (shell[0].clone().into(), args)
@@ -1115,6 +1118,23 @@ mod tests {
             ..Default::default()
         };
         assert!(step.init("fmt").is_err());
+    }
+
+    #[test]
+    fn unix_launch_uses_the_default_shell_for_an_empty_one() {
+        let step = Step {
+            name: "test_step".to_string(),
+            shell: Some(Script {
+                linux: None,
+                macos: None,
+                windows: None,
+                other: Some(String::new()),
+            }),
+            ..Default::default()
+        };
+        let (program, args) = step.unix_launch(&RenderedCommand::Shell("true".to_string()));
+        assert_eq!(program, "sh");
+        assert_eq!(args, ["-o", "errexit", "-c", "true"].map(OsString::from));
     }
 
     #[test]
