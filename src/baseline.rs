@@ -567,6 +567,18 @@ impl Run {
 fn write_target(path: &Path) -> std::io::Result<PathBuf> {
     // As many links as Linux follows before it gives up on a loop.
     const MAX_LINKS: usize = 40;
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Ok(path.to_path_buf());
+    }
+    // The system resolves a chain that ends at a file best (on Windows,
+    // `read_link` can give a verbatim path that a lookup takes literally).
+    if let Ok(target) = std::fs::canonicalize(path) {
+        return Ok(target);
+    }
+    // The chain ends at a file that does not exist yet: follow it by hand.
     let mut target = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         match target.symlink_metadata() {
@@ -1058,7 +1070,9 @@ mod tests {
     #[test]
     fn an_update_does_not_pass_findings_it_cannot_record() {
         let run = run(&[], Mode::Update);
-        let judged = run.judge("lint", &[finding("/outside/repo/x.rs", 1, "r", "m")]);
+        // Absolute on every platform, and outside the repository.
+        let outside = std::env::temp_dir().join("hk-baseline-outside.rs");
+        let judged = run.judge("lint", &[finding(&outside.to_string_lossy(), 1, "r", "m")]);
         assert_eq!(
             judged,
             Judged {
