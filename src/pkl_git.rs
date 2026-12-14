@@ -271,7 +271,7 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
         _ => "sha1",
     };
     let commit = match init_and_fetch(&git_dir, &url, module, format) {
-        Err(err) if format == "sha1" && err.contains("mismatched algorithms") => {
+        Err(err) if format == "sha1" && is_object_format_mismatch(&err) => {
             remove_dir_forced(&git_dir)
                 .map_err(|e| format!("failed to remove {}: {e}", git_dir.display()))?;
             init_and_fetch(&git_dir, &url, module, "sha256")?
@@ -310,18 +310,28 @@ fn init_and_fetch(
     module: &GitModule,
     format: &str,
 ) -> Result<String, String> {
+    let mut args = vec!["init", "--bare", "--quiet", "--template="];
+    // SHA-1 is the default; git before 2.29 does not know the option.
     let object_format = format!("--object-format={format}");
-    git_strs(
-        git_dir,
-        &["init", "--bare", "--quiet", "--template=", &object_format],
-    )
-    .map_err(|err| {
+    if format != "sha1" {
+        args.push(&object_format);
+    }
+    git_strs(git_dir, &args).map_err(|err| {
         format!(
             "failed to fetch {}: `git init` failed: {err}",
             module.display_repo()
         )
     })?;
     fetch_rev(git_dir, url, module)
+}
+
+/// Whether git refused a fetch because the remote uses the other object
+/// format: protocol v2 reports mismatched algorithms, protocol v0 that the
+/// server does not support the repository's object format. git runs with
+/// `LC_ALL=C`, so the messages are untranslated.
+fn is_object_format_mismatch(err: &str) -> bool {
+    err.contains("mismatched algorithms")
+        || err.contains("does not support this repository's object format")
 }
 
 /// Fetch the module's ref into `git_dir` and return its commit SHA.
@@ -356,7 +366,7 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
             // serve the whole history.
             if let Err(err) = &fetched
                 && !err.contains("couldn't find remote ref")
-                && !err.contains("mismatched algorithms")
+                && !is_object_format_mismatch(err)
             {
                 debug!("shallow fetch of {what} failed, fetching full history: {err}");
                 fetched = git_strs(git_dir, &fetch_args(&[&refspec], false));
@@ -481,25 +491,43 @@ fn extract_pkl_files(git_dir: &Path, commit: &str, dest: &Path) -> Result<(), St
             }
             let mut target = dest.to_path_buf();
             target.extend(path.split('/'));
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            // A name the filesystem refuses (longer than it allows, say) is
+            // left out like one this platform cannot store. Nothing was
+            // written, so nothing partial is left behind.
+            let unstorable = |e: &std::io::Error| e.kind() == std::io::ErrorKind::InvalidFilename;
+            if let Some(parent) = target.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                if unstorable(&e) {
+                    debug!("skipping {path} from git: {e}");
+                    continue;
+                }
+                return Err(format!("{}: {e}", parent.display()));
             }
             // Every path in a tree is distinct, so a file that already exists
             // is another path the filesystem folds onto this one (`A.pkl` and
             // `a.pkl` where case is ignored). Refuse it rather than serve one
             // module for both. Any other failure, such as a full disk, fails
             // the fetch, so a partial copy is never cached.
-            let mut file = std::fs::OpenOptions::new()
+            let mut file = match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&target)
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::AlreadyExists => format!(
-                        "{path} names the same file as another path in the repository on this filesystem (paths that differ only in letter case?)"
-                    ),
-                    _ => format!("{}: {e}", target.display()),
-                })?;
+            {
+                Ok(file) => file,
+                Err(e) if unstorable(&e) => {
+                    debug!("skipping {path} from git: {e}");
+                    continue;
+                }
+                Err(e) => {
+                    return Err(match e.kind() {
+                        std::io::ErrorKind::AlreadyExists => format!(
+                            "{path} names the same file as another path in the repository on this filesystem (paths that differ only in letter case?)"
+                        ),
+                        _ => format!("{}: {e}", target.display()),
+                    });
+                }
+            };
             file.write_all(&contents)
                 .map_err(|e| format!("{}: {e}", target.display()))?;
         }

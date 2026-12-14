@@ -277,6 +277,28 @@ PKL
         assert_success
         assert_output --partial "shared-sha256"
     done
+
+    # Under protocol v0 git reports the other object format differently.
+    git -C "$sha256_remote" tag v0-protocol
+    git config --global protocol.version 0
+    echo 'amends "hk:/git/git.example.com/acme/sha256-config@v0-protocol/hk.pkl"' >hk.pkl
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-sha256"
+}
+
+@test "a module name too long for the filesystem is skipped, not fatal" {
+    # Longer than the 255 bytes most filesystems allow; git stores it anyway.
+    long="$(printf 'a%.0s' $(seq 1 260)).pkl"
+    blob="$(echo 'x = 1' | git -C "$REMOTE" hash-object -w --stdin)"
+    git -C "$REMOTE" update-index --add --cacheinfo "100644,$blob,lib/$long"
+    git -C "$REMOTE" commit -qm "long name"
+    git -C "$REMOTE" tag v-long
+    _use_shared v-long
+
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
 }
 
 @test "a repository directly under the host" {
