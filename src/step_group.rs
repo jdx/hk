@@ -438,7 +438,7 @@ impl StepGroup {
         {
             return Ok(waits);
         }
-        for step in self.steps.values().filter(|step| !step.fixes()) {
+        for step in self.steps.values().filter(|step| step.waits_for_fixers()) {
             let files = step.filter_files(&files)?;
             selected.insert(&step.name, files.into_iter().collect());
         }
@@ -455,6 +455,8 @@ impl StepGroup {
     }
 
     /// For each step that only checks, the fixer steps it must not wait for.
+    /// A stomp step takes no locks and waits for no fixer, so it has no entry
+    /// and claims nothing; only its `depends` count.
     ///
     /// A check waits for every fixer of its files, unless the fixer already
     /// waits for the check: it `depends` on it, or on a step that waits for
@@ -502,7 +504,7 @@ impl StepGroup {
             })
             .collect();
         let mut not_awaited: HashMap<&str, Vec<&str>> = HashMap::new();
-        let checks = || self.steps.values().filter(|step| !step.fixes());
+        let checks = || self.steps.values().filter(|step| step.waits_for_fixers());
         let fixers = || self.steps.values().filter(|step| step.fixes());
         let pairs = || checks().flat_map(|check| fixers().map(move |fixer| (check, fixer)));
         for sharing in [true, false] {
@@ -724,6 +726,23 @@ mod tests {
                 ("first", vec!["after-first"]),
                 ("second", vec!["after-second", "after-first"]),
             ])
+        );
+    }
+
+    #[test]
+    fn a_stomp_check_claims_no_fixer() {
+        // `first` waits for no fixer, so `after-first` does not wait for
+        // `second` through it, and `second` can wait for `after-first`.
+        let mut group = group_of(&[
+            ("first", false, &[]),
+            ("second", false, &[]),
+            ("after-second", true, &["second"]),
+            ("after-first", true, &["first"]),
+        ]);
+        group.steps.get_mut("first").unwrap().stomp = true;
+        assert_eq!(
+            group.fixers_not_awaited(|_, _| true),
+            HashMap::from([("second", vec!["after-second"])])
         );
     }
 

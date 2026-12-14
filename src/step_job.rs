@@ -382,7 +382,7 @@ impl StepJob {
     /// only `check_list_files` runs it check-first when the hook stages
     /// fixes, and waits like any other check.
     fn waits_for_fixers(&self) -> bool {
-        self.requested_run_type == RunType::Fix && !self.step.fixes()
+        self.requested_run_type == RunType::Fix && self.step.waits_for_fixers()
     }
 
     /// The file locks this job needs, if it can start now. A stomp step

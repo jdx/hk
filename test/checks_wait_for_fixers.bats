@@ -372,6 +372,41 @@ EOF
     hk fix
 }
 
+@test "a stomp check does not cost another check its fixer" {
+    # `first` waits for no fixer, so nothing keeps `second` from waiting for
+    # `after-first`, which cannot start until the slow `first` is done.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["first"] {
+        glob = "*.txt"
+        stomp = true
+        check = "sleep 1"
+    }
+    ["second"] {
+        glob = "*.txt"
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen-second'"
+    }
+    ["after-second"] {
+        glob = "*.txt"
+        depends = "second"
+        fix = "for f in {{files}}; do echo after-second >> \"\$f\"; done"
+    }
+    ["after-first"] {
+        glob = "*.txt"
+        depends = "first"
+        fix = "for f in {{files}}; do echo after-first >> \"\$f\"; done"
+    }
+}
+hooks { ["fix"] { fix = true; steps = linters } }
+EOF
+    _stage_files
+
+    hk fix
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-second")" "$(printf 'a\nafter-first\nb\nafter-first')"
+    assert_equal "$(cat a.txt)" "$(printf 'a\nafter-first\nafter-second')"
+}
+
 @test "each batch of a check waits only for the fixer batch of its files" {
     # Two batches of four files. The fixer's batch with a1.txt succeeds only
     # once the other batch's b1.txt has been checked, so that check must not
