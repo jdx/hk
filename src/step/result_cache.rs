@@ -340,7 +340,12 @@ fn find_on_path(
     let in_dir = |base: &Path| {
         extensions()
             .into_iter()
-            .map(|ext| PathBuf::from(format!("{}{ext}", base.join(program).display())))
+            .map(|ext| {
+                // Append in OS bytes: `display()` would mangle non-UTF-8 names.
+                let mut candidate = base.join(program).into_os_string();
+                candidate.push(ext);
+                PathBuf::from(candidate)
+            })
             .find(|c| is_executable(c))
     };
     let not_found = || eyre::eyre!("{name} is not on PATH");
@@ -576,6 +581,11 @@ mod tests {
         let shims = dir.join("shims");
         binary(&shims, "fmt");
         assert!(resolve_tool("fmt", Some(&shims.to_string_lossy()), None, dir).is_err());
+        // A working directory whose name is not UTF-8 is searched as it is.
+        let odd =
+            dir.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"odd\xff"));
+        let tool = binary(&odd.join("bin"), "fmt");
+        assert_eq!(find_on_path("fmt", Some("bin"), None, &odd).unwrap(), tool);
         // A real binary resolves to itself.
         let real = binary(&dir.join("real"), "fmt");
         assert_eq!(
