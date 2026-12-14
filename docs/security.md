@@ -13,7 +13,7 @@ hk has no trust prompt and no sandbox. This page states what it does so you can 
 hk executes or evaluates all of the following when it loads configuration:
 
 - **The project config.** hk looks in the current directory, then in each parent directory, for the first directory that has `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl`. `HK_FILE` replaces that search with one path.
-- **Everything the config imports or amends.** That includes local files, `https://` modules, and `package://` packages such as the one that provides `Builtins` and `Config`.
+- **Everything the config imports or amends.** That includes local files, `https://` modules, `package://` packages such as the one that provides `Builtins` and `Config`, and `hk:/git/` modules from a Git repository. Whoever can push a tag to that repository decides what a configuration pinned to the tag runs.
 - **The user config**, `~/.config/hk/config.pkl` (or `$HK_CONFIG_DIR/config.pkl`). Its steps and hooks are added to every project's configuration. When a project defines the same step, the project's definition wins.
 
 A step's `check`, `check_list_files`, `check_diff`, and `fix` commands, its `shell` and `prefix`, and a hook's `report` command then run on your machine as you, with your environment. A step's `env` and a root config's `env` are added to that environment. hk exports the root config's `env` to its own process, so every step and `report` command inherits it.
@@ -27,17 +27,22 @@ hk evaluates Pkl with its built-in evaluator, not the `pkl` binary. On a cache m
 - **Read environment variables** with `read("env:NAME")`. hk records the variables a config reads and includes their values in its config cache key.
 - **Read local files** with `read("file:///path")` or a relative path. Nothing restricts the path to the project directory.
 - **Fetch over the network.** A config can `import` or `amends` an `https://` module, `read` an `https://` URL, or import a `package://` package. Packages are downloaded to `HK_PKL_CACHE_DIR`.
+- **Fetch from a Git repository with your credentials.** An `hk:/git/<host>/<repository>@<ref>/<path>` import makes hk run the system `git fetch` for `https://<host>/<repository>`, once per repository and ref; the files are kept in `HK_CACHE_DIR`. See [Git repository](/configuration#share-git).
 
-The evaluator has no facility for running a process. Commands run later, when steps run.
+Apart from that `git`, the evaluator has no facility for running a process. Commands run later, when steps run.
+
+A Git fetch uses your Git configuration: credential helpers, SSH keys and agent, `core.sshCommand`, and `url.<base>.insteadOf` rules, so a config can make hk fetch any repository you can read. hk does not send the fetched files anywhere; they only become configuration. hk runs `git` without the variables that tie it to the current repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest of `git rev-parse --local-env-vars`), in a new empty repository under the cache, with no hooks. It checks nothing out and reads only regular `.pkl` files from Git's object database, so the fetched repository's hooks, filters, Git LFS, symlinks and submodules never run or resolve, and a module path cannot leave the fetched tree.
 
 hk does not pin or verify a checksum for a downloaded module or package. The version in the URL, as in `https://github.com/jdx/hk/releases/download/vX.Y.Z/hk@X.Y.Z.zip`, is the only pin. The only check is that a downloaded package is a readable archive.
+
+For a Git module, the ref is the pin. A full commit SHA names exact contents; a tag is whatever the tag pointed to when hk first fetched it, and hk never checks it again. hk refuses branches. It does not verify tag or commit signatures.
 
 Three settings change where evaluation gets its input:
 
 | Setting                | Effect                                                                                                                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `HK_PKL_EMBEDDED`      | On by default. When a config imports the package for the running hk's own version, hk uses the copy embedded in the binary and makes no request. See [environment variables](/environment_variables#hk-pkl-embedded). |
-| `HK_PKL_OFFLINE`       | Disables network access. Packages already in the cache, and the embedded package, still load; anything else fails. See [environment variables](/environment_variables#hk-pkl-offline). |
+| `HK_PKL_OFFLINE`       | Disables network access, including Git fetches. Packages and Git refs already in the cache, and the embedded package, still load; anything else fails. See [environment variables](/environment_variables#hk-pkl-offline). |
 | `HK_PKL_HTTP_REWRITE`  | Rewrites URL prefixes before the evaluator fetches them, in the form `https://source.example/=https://mirror.example/`. It applies to modules and packages alike, so whoever sets it controls what those URLs return. It is part of the config cache key. See [environment variables](/environment_variables#hk-pkl-http-rewrite). |
 
 `HK_PKL_HTTP_REWRITE` is read from the environment of the hk process. A config cannot set it, but anything that can set the process environment can use it to point imports at another server.
@@ -71,7 +76,7 @@ A command has a known effect only when `hk.pkl` wraps it in `Config.CommandSpec`
 - The effect is a declaration written in the same `hk.pkl` that defines the command. hk does not observe what a command does. A command declared `read` can still write files, and one declared `write` can still reach the network.
 - It does not limit the filesystem, network, or environment a command sees.
 - It does not examine a hook's `report` command, which runs after the steps.
-- It does not restrict Pkl evaluation. The reads and fetches described above happen before the gate runs.
+- It does not restrict Pkl evaluation, except that it does not fetch `hk:/git/` modules: a ref that is not already in the cache fails the run. The other reads and downloads described above happen before the gate runs.
 
 So `--safe` helps keep an agent or automation from running commands your configuration does not vouch for. It does not make an untrusted configuration safe to run.
 

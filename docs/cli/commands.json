@@ -2089,7 +2089,7 @@
         "hide": false,
         "args_override_self": true,
         "help": "Serve hk's Pkl modules to pkl as an external module reader",
-        "help_long": "Serve hk's Pkl modules to pkl as an external module reader\n\npkl starts this command to read `hk:` modules, so a config can `amends \"hk:/Config.pkl\"` and `import \"hk:/Builtins.pkl\"` and get the modules of the installed hk instead of a pinned package. It speaks Pkl's external reader protocol on stdin and stdout and is not meant to be run by hand. Register it in a PklProject:\n\n    evaluatorSettings {\n      externalModuleReaders {\n        [\"hk\"] { executable = \"hk\"; arguments { \"read\" } }\n      }\n    }\n\nor pass `--external-module-reader hk='hk read'` to `pkl eval`.",
+        "help_long": "Serve hk's Pkl modules to pkl as an external module reader\n\npkl starts this command to read `hk:` modules, so a config can `amends \"hk:/Config.pkl\"` and `import \"hk:/Builtins.pkl\"` and get the modules of the installed hk instead of a pinned package. It also serves modules from git repositories, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`, fetching them with the system git into hk's cache. It speaks Pkl's external reader protocol on stdin and stdout and is not meant to be run by hand. Register it in a PklProject:\n\n    evaluatorSettings {\n      externalModuleReaders {\n        [\"hk\"] { executable = \"hk\"; arguments { \"read\" } }\n      }\n    }\n\nor pass `--external-module-reader hk='hk read'` to `pkl eval`.",
         "name": "read",
         "aliases": [],
         "hidden_aliases": [],

@@ -12,6 +12,11 @@
 //! - `destructive` — removes something the user installed or configured, where
 //!   getting it back means redoing work. Deserves a confirmation prompt.
 //!
+//! Filling a cache that hk regenerates on demand does not make a command
+//! `write`: evaluating a config can download `package://` imports and fetch
+//! `hk:/git/` modules into it, which is idempotent and changes nothing the
+//! user sees, so `validate`, `config` and `read` stay `read`.
+//!
 //! **An unlisted command means "unknown", not "safe".** Consumers treat the
 //! absence of a value as "ask", so leaving a command out is the conservative
 //! choice and mislabeling one `read` is the dangerous one.
@@ -40,7 +45,8 @@ pub const EFFECTS: &[(&str, SpecCommandEffect)] = &[
     ("install", Write),
     ("migrate", Read),
     ("migrate pre-commit", Write),
-    // Serves modules embedded in hk to pkl over stdio.
+    // Serves hk's modules to pkl over stdio; an `hk:/git/` module is fetched
+    // into hk's cache first, which counts as read (see above).
     ("read", Read),
     ("sponsors", Read),
     // Deletes hook files from .git/hooks, which may not be exactly what was

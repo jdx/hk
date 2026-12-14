@@ -585,15 +585,88 @@ Conditions are expr-lang expressions, not Tera templates. Reference variables di
 
 ## Share configuration across repositories {#share-configuration}
 
-hk has no setting that fetches a configuration from a Git URL. Because `hk.pkl` is a Pkl module, each repository instead amends a shared module and adds what is specific to it. Each repository still evaluates its own configuration and runs its own steps; a change to the shared module reaches a repository when that repository adopts it.
+Because `hk.pkl` is a Pkl module, each repository amends a shared module and adds what is specific to it. Each repository still evaluates its own configuration and runs its own steps; a change to the shared module reaches a repository when that repository adopts it.
 
-| Pattern                                                  | Version pinned by      | Works offline                            | Needs                                |
-| -------------------------------------------------------- | ---------------------- | ---------------------------------------- | ------------------------------------ |
-| [Self-hosted package](#share-package)                    | Package version in URL | After the first download, from the cache | Any HTTPS file host                  |
-| [Relative `amends` or a Git submodule](#share-submodule) | Commit                 | Yes                                      | Checkout of the shared files         |
-| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                | No: refetched whenever hk re-evaluates   | Any HTTPS file host; not recommended |
+| Pattern                                                  | Version pinned by           | Works offline                            | Needs                                       |
+| -------------------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------- |
+| [Git repository](#share-git)                             | Tag or commit SHA in the URI | After the first fetch, from the cache    | `git`, and read access to the repository    |
+| [Self-hosted package](#share-package)                    | Package version in URL      | After the first download, from the cache | Any HTTPS file host                         |
+| [Relative `amends` or a Git submodule](#share-submodule) | Commit                      | Yes                                      | Checkout of the shared files                |
+| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                     | No: refetched whenever hk re-evaluates   | Any HTTPS file host; not recommended        |
 
-Use a package when many repositories share a configuration and you want versioned releases.
+Use a Git repository when the shared configuration is private: hk fetches it with your own Git credentials, which Pkl's `https:` and `package://` imports cannot send. Use a package when you want versioned releases from a plain file host.
+
+### Amend a module from a Git repository {#share-git}
+
+Keep the shared configuration in a Git repository and tag a release. Here the repository `github.com/acme/hk-config` has, at the tag `v1.2.0`:
+
+```pkl [hk.pkl]
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+import "lib/node.pkl"
+
+steps {
+  ["trailing_whitespace"] = Builtins.trailing_whitespace
+  ["prettier"] = node.prettier
+}
+```
+
+```pkl [lib/node.pkl]
+import "hk:/Builtins.pkl"
+
+prettier = (Builtins.prettier) {
+  exclude = "dist/**"
+}
+```
+
+A repository adopts it by tag and adds its own steps:
+
+```pkl
+amends "hk:/git/github.com/acme/hk-config@v1.2.0/hk.pkl"
+
+steps {
+  ["typecheck"] { check = "tsc --noEmit" }
+}
+```
+
+The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
+
+- **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). hk refuses a branch, because a branch moves and a cached copy of it would go stale without notice. An abbreviated SHA counts as a tag name, and a tag whose name contains `/` cannot be written in the URI, so name such a commit by its full SHA.
+- **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left out. A shared module can import other `.pkl` files but cannot `read()` other files from the repository. On a filesystem that ignores letter case, as macOS and Windows usually do, a repository with two `.pkl` paths that differ only in case fails to fetch.
+- The host is a name, without a port or user. To reach a port, a user, or a different URL, use an `insteadOf` rule as shown below.
+
+The shared module amends hk's schema with `hk:/Config.pkl`, as above, or with a pinned `package://` URL when every repository must get the same schema whatever hk it has installed (see [`hk:` modules and pinned packages](#hk-scheme)).
+
+#### Authentication {#share-git-auth}
+
+hk sends no credentials of its own. It runs `git fetch`, so whatever lets you `git clone` the repository lets hk fetch it: a credential helper for HTTPS (such as Git Credential Manager or `gh auth setup-git`), or SSH keys and an SSH agent. To fetch over SSH, add a `url.<base>.insteadOf` rule to your Git configuration; it can cover one organization or a whole host:
+
+```sh
+git config --global url."git@github.com:acme/".insteadOf "https://github.com/acme/"
+```
+
+The same rule sends the fetch to a mirror, an internal host, or a path on disk. On CI, configure Git with a token before hk runs, for example on GitHub Actions with a token that can read the repository:
+
+```sh
+git config --global url."https://x-access-token:${HK_CONFIG_TOKEN}@github.com/acme/".insteadOf "https://github.com/acme/"
+```
+
+When hk is not attached to a terminal (on CI, under an agent, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0` and, unless you configured your own SSH command (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`), runs SSH with `BatchMode=yes`, so a missing credential, a key that needs a passphrase the agent lacks, or an unknown host key fails rather than waiting for an answer. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to see what Git itself reports.
+
+#### Caching and offline use {#share-git-cache}
+
+hk fetches each repository and ref once, into `git/` under [`HK_CACHE_DIR`](/environment_variables#hk-cache-dir). After that, evaluation reads the cached files directly: no network and no `git` process, including with [`HK_PKL_OFFLINE=1`](/environment_variables#hk-pkl-offline), when the host is down, and when the remote is deleted. Several hk processes can fetch the same ref at once; each finishes with one complete copy.
+
+- To adopt a new version, tag it and change the ref in each repository's `amends` line. A tag moved after hk cached it is not noticed. [`hk cache clear`](/cli/cache/clear) deletes the fetched copies along with the rest of hk's cache, so the next run fetches again.
+- With `HK_PKL_OFFLINE=1`, a ref that has not been fetched fails and names the repository, the ref, and the cache directory.
+- `--safe` does not fetch. A ref already in the cache loads; one that is not fails, and running hk once without `--safe` (`hk validate`, say) fetches it. The MCP server's `start_safe_check` and `start_safe_fix` tools pass `--safe`, so they behave the same; `start_check` fetches. See [security](/security#safe).
+- On CI, persist `HK_CACHE_DIR` between runs to skip the fetch, or let hk fetch with the token above.
+
+The fetch never acts on the repository hk is running in. Inside a Git hook, Git sets `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE`; hk removes them, and the other variables `git rev-parse --local-env-vars` lists, before it starts `git`. Nothing is checked out from the fetched repository: hk reads the files from Git's object database, so the repository's hooks, filters, Git LFS, and submodules never run.
+
+#### With the `pkl` CLI and editors {#share-git-pkl}
+
+[`hk read`](/cli/read) serves `hk:/git/` modules as well as hk's own, so the `PklProject` registration and the `--external-module-reader 'hk=hk read'` flag shown in [`hk:` modules and pinned packages](#hk-scheme) cover them, with the same fetching and cache. pkl-lsp (0.9.0 and earlier) does not resolve `hk:` imports, so an editor using it cannot complete or type-check names from a Git module.
 
 ### Publish a versioned package {#share-package}
 

@@ -40,7 +40,7 @@ mod dir;
 mod execution;
 mod expr_env;
 mod filtering;
-mod git_env;
+pub(crate) mod git_env;
 mod job_builder;
 mod output;
 mod process_tree;

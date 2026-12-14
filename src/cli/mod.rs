@@ -195,6 +195,16 @@ impl Commands {
         }
     }
 
+    /// Whether a check, fix or run command was given `--safe`.
+    fn safe(&self) -> bool {
+        match self {
+            Self::Check(command) => command.hook.safe,
+            Self::Fix(command) => command.hook.safe,
+            Self::Run(command) => command.hook_options().safe,
+            _ => false,
+        }
+    }
+
     /// The hook a check, fix or run command executes, for labelling the
     /// structured result of a run that fails before the hook starts.
     fn hook_name(&self) -> Option<String> {
@@ -262,6 +272,14 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     }
 
     let output_format = args.command.output_format().unwrap_or(args.format);
+    // `--safe` runs only declared commands, so loading the configuration must
+    // not start `git` (and the credential helpers and SSH it may run) to
+    // fetch a `hk:/git/` module. A repository fetched before still loads.
+    if args.command.safe() {
+        crate::pkl_git::forbid_fetch(
+            "--safe does not fetch configuration; run hk once without --safe (`hk validate`) to fetch it",
+        );
+    }
 
     // Determine effective log level from CLI flags (env default applied by logger if None)
     let mut level: Option<log::LevelFilter> = None;
