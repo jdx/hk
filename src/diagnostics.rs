@@ -298,11 +298,16 @@ pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], di
     let backslash_separates = cfg!(windows) || format != DiagnosticFormat::Sarif;
     let dir = dir.replace('\\', "/");
     if Path::new(&dir).is_absolute() || dir.starts_with('/') {
-        // Each path is joined to the directory and resolved, then made
-        // relative to the repository root when it lands inside it, so
-        // `../shared/a.py` printed in `/repo/svc/api`, or `../repo/a.py`
-        // printed next to the repository, names the file in it. Paths
-        // outside the repository stay absolute.
+        // The directory, which exists since the command ran in it, is
+        // placed in the repository once (through a symlink, if need be).
+        // A path that stays inside is rebased onto that as for a relative
+        // `dir`, so `../shared/a.py` printed in `/repo/svc/api` names
+        // `svc/shared/a.py`. Any other path is joined to the directory and
+        // resolved, then made relative to the root when it lands inside
+        // (`../repo/a.py` printed next to the repository); paths outside
+        // the repository stay absolute.
+        let dir_in_repo = uri::repo_relative(Path::new(&dir))
+            .map(|relative| normalize(&relative.to_string_lossy().replace('\\', "/")));
         for path in diagnostics.iter_mut().flat_map(|diagnostic| {
             let fix = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut());
             diagnostic.path.as_mut().into_iter().chain(fix)
@@ -310,16 +315,30 @@ pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], di
             if path.is_empty() || is_absolute_like(path, backslash_separates) {
                 continue;
             }
+            if let Some(dir_in_repo) = &dir_in_repo {
+                let rebased = rebase(dir_in_repo, path, backslash_separates);
+                if rebased != ".." && !rebased.starts_with("../") {
+                    *path = rebased;
+                    continue;
+                }
+            }
             let relative = if backslash_separates {
                 path.replace('\\', "/")
             } else {
                 path.clone()
             };
             let joined = resolve_absolute(&format!("{dir}/{relative}"));
-            *path = uri::repo_relative(&joined)
+            let joined = uri::repo_relative(&joined)
                 .unwrap_or(joined)
                 .to_string_lossy()
-                .replace('\\', "/");
+                .into_owned();
+            // Only where `\` separates directories: in a SARIF path on
+            // Unix it is part of a file name.
+            *path = if backslash_separates {
+                joined.replace('\\', "/")
+            } else {
+                joined
+            };
         }
         return;
     }
@@ -2072,6 +2091,39 @@ mod tests {
         let escaped = rebased(&inside, "../../../hk-rebase-out.go");
         assert!(Path::new(&escaped).is_absolute(), "{escaped}");
         assert!(!escaped.contains(".."), "{escaped}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rebase_from_an_absolute_dir_keeps_sarif_backslashes() {
+        let sarif = |dir: &Path, path: &str| {
+            let mut d = [diag(Some(path))];
+            rebase_paths(DiagnosticFormat::Sarif, &mut d, &dir.to_string_lossy());
+            d[0].path.clone().unwrap()
+        };
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(sarif(&cwd.join("svc"), "a\\b.lock"), "svc/a\\b.lock");
+        let outside = std::env::temp_dir().join("hk-rebase-outside");
+        assert!(sarif(&outside, "a\\b.lock").ends_with("hk-rebase-outside/a\\b.lock"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rebase_from_a_symlinked_dir_needs_no_existing_parents() {
+        // The repository seen through a link that is neither the working
+        // directory nor its canonical path.
+        let cwd = std::env::current_dir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("repo");
+        std::os::unix::fs::symlink(&cwd, &link).unwrap();
+        assert_eq!(
+            rebased(&link.join("src").to_string_lossy(), "missing/dir/a.go"),
+            "src/missing/dir/a.go"
+        );
+        assert_eq!(
+            rebased(&link.join("src").to_string_lossy(), "../missing/a.go"),
+            "missing/a.go"
+        );
     }
 
     #[test]
