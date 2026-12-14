@@ -739,6 +739,16 @@
             "global": false
           },
           {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "short": [],
+            "long": ["sandbox"],
+            "hide": false,
+            "global": false
+          },
+          {
             "name": "sarif",
             "usage": "--sarif <PATH>",
             "help": "Write normalized diagnostics as SARIF",
@@ -1508,6 +1518,16 @@
             "help_first_line": "Reject commands with unknown or destructive effects before execution",
             "short": [],
             "long": ["safe"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "short": [],
+            "long": ["sandbox"],
             "hide": false,
             "global": false
           },
@@ -2442,6 +2462,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -2974,6 +3004,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -3475,6 +3515,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -3993,6 +4043,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -4507,6 +4567,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -5008,6 +5078,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -5535,6 +5615,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -6054,6 +6144,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -6590,6 +6690,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -7095,6 +7205,16 @@
             "help_first_line": "Reject commands with unknown or destructive effects before execution",
             "short": [],
             "long": ["safe"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access",
+            "short": [],
+            "long": ["sandbox"],
             "hide": false,
             "global": false
           },

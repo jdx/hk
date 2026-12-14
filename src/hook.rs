@@ -373,6 +373,9 @@ pub struct HookContext {
     /// Whether a failed step reported Git's index lock. This is tracked at the
     /// hook level so concurrent failures still produce only one actionable hint.
     git_index_lock_contention: AtomicBool,
+    /// Steps whose sandboxed command failed with output that looks like a
+    /// refused write or connection.
+    sandbox_denials: StdMutex<BTreeSet<String>>,
     /// Steps that failed because a command they run is not installed, with
     /// the mise tools that install it.
     missing_tools: StdMutex<IndexMap<String, &'static [&'static str]>>,
@@ -394,6 +397,8 @@ pub struct HookContext {
     /// The ranges of a `pre-push` that updates more than one ref, which a
     /// step needing one ref range cannot scan with a single command.
     pub ref_ranges: Vec<(String, String)>,
+    /// Whether commands declared `read` run in the OS sandbox (`--sandbox`).
+    pub sandbox: bool,
 }
 
 impl HookContext {
@@ -451,6 +456,7 @@ impl HookContext {
             cancelled_steps: StdMutex::new(HashSet::new()),
             fix_suggestions: StdMutex::new(Vec::new()),
             git_index_lock_contention: AtomicBool::new(false),
+            sandbox_denials: Default::default(),
             missing_tools: StdMutex::new(IndexMap::new()),
             should_stage,
             initial_untracked,
@@ -459,6 +465,7 @@ impl HookContext {
             passed_checks: Default::default(),
             recheck_after_fix: settings.recheck_after_fix,
             ref_ranges: Vec::new(),
+            sandbox: false,
         }
     }
 
@@ -650,6 +657,15 @@ impl HookContext {
 
     pub fn saw_git_index_lock_contention(&self) -> bool {
         self.git_index_lock_contention.load(Ordering::Relaxed)
+    }
+
+    /// Record that a sandboxed command of `step_name` failed with output that
+    /// suggests the sandbox refused something.
+    pub fn mark_sandbox_denial(&self, step_name: &str) {
+        self.sandbox_denials
+            .lock()
+            .unwrap()
+            .insert(step_name.to_string());
     }
 
     /// Record that `step_name` failed because a command it runs is missing.
@@ -1426,7 +1442,15 @@ impl Hook {
         let run_type = self.run_type(&opts);
         // fail_on_fix exists to surface fixes for review; staging would defeat that.
         let should_stage = should_stage && !(self.fail_on_fix && matches!(run_type, RunType::Fix));
-        if let Err(err) = self.validate_requested_steps(&opts) {
+        let sandbox = opts.sandbox || settings.sandbox;
+        // Before files are selected (which may stash) and before any step runs.
+        if let Err(err) = self.validate_requested_steps(&opts).and_then(|()| {
+            if sandbox {
+                crate::sandbox::preflight()
+            } else {
+                Ok(())
+            }
+        }) {
             crate::structured_output::emit_error_run(
                 output_format,
                 &self.name,
@@ -1637,6 +1661,15 @@ impl Hook {
             .wrap_err_with(|| format!("safe command validation also failed: {err}"))?;
             return Err(err);
         }
+        if sandbox && !opts.safe {
+            warn_unsandboxed_commands(
+                &groups,
+                self.report.as_ref(),
+                &files.iter().cloned().collect::<Vec<_>>(),
+                run_type,
+                &skip_steps,
+            )?;
+        }
         // Enrich Tera and expr contexts with git status for template/condition use
         let git_status_for_ctx = git_status.clone();
         let hook_vars = opts.hook_vars_with_refs();
@@ -1666,6 +1699,7 @@ impl Hook {
             git_status.unstaged_files.clone(),
         );
         hook_ctx.ref_ranges = ref_ranges;
+        hook_ctx.sandbox = sandbox;
         let hook_ctx = Arc::new(hook_ctx);
 
         crate::shutdown::watch(hook_ctx.failed.clone());
@@ -2074,6 +2108,21 @@ impl Hook {
             eprintln!("      https://hk.jdx.dev/hooks#hook-behavior");
         }
 
+        let sandbox_denials = std::mem::take(&mut *hook_ctx.sandbox_denials.lock().unwrap());
+        if !machine_output && !settings.silent && !sandbox_denials.is_empty() {
+            eprintln!(
+                "\n{}",
+                style::eyellow(format!(
+                    "hint: {} ran in hk's read-only sandbox (--sandbox) and may have failed because it was refused a write or a network connection.",
+                    sandbox_denials.iter().join(", ")
+                ))
+            );
+            eprintln!(
+                "      allow a path with `sandbox_writable`, or the network with `sandbox_network = true`, on the step."
+            );
+            eprintln!("      https://hk.jdx.dev/security#sandbox");
+        }
+
         let (missing_tool_steps, missing_tools) = hook_ctx.missing_tools();
         if !machine_output && !settings.silent && !missing_tools.is_empty() {
             eprintln!(
@@ -2154,8 +2203,19 @@ impl Hook {
         if let Some(report) = &self.report
             && let Ok(json) = hook_ctx.timing.to_json_string()
         {
-            match report_runner(report) {
-                Ok((cmd, run)) => {
+            let sandbox = (hook_ctx.sandbox && report.effect() == Some(CommandEffect::Read))
+                .then(|| crate::sandbox::CommandSandbox::new(&std::env::current_dir()?, &[], false))
+                .transpose();
+            match sandbox.and_then(|sandbox| {
+                let runner = report_runner(report, sandbox.as_ref())?;
+                Ok((runner, sandbox))
+            }) {
+                Ok(((mut cmd, run), sandbox)) => {
+                    if let Some(sandbox) = &sandbox {
+                        for (key, value) in sandbox.env() {
+                            cmd = cmd.env(key, value);
+                        }
+                    }
                     let pr = ProgressJobBuilder::new()
                         .body("report: {{message}}")
                         .prop("message", &run)
@@ -2622,12 +2682,24 @@ fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String,
 /// Builds the process for a hook-level `report` command and the text shown for it.
 ///
 /// Like before `report` accepted structured commands, the command is not
-/// rendered as a template: `HK_REPORT_JSON` carries the data.
-fn report_runner(report: &Command) -> Result<(ensembler::CmdLineRunner, String)> {
+/// rendered as a template: `HK_REPORT_JSON` carries the data. With `sandbox`,
+/// the command runs in it.
+fn report_runner(
+    report: &Command,
+    sandbox: Option<&crate::sandbox::CommandSandbox>,
+) -> Result<(ensembler::CmdLineRunner, String)> {
     match report {
-        Command::Spec(spec) => report_runner(&spec.command),
+        Command::Spec(spec) => report_runner(&spec.command, sandbox),
         Command::Argv(command) => {
             validate_report_command(report)?;
+            if let Some(sandbox) = sandbox {
+                let (program, args) = sandbox.wrap(
+                    command.argv[0].clone().into(),
+                    command.argv[1..].iter().map(Into::into).collect(),
+                )?;
+                let cmd = ensembler::CmdLineRunner::new_direct(program).args(args);
+                return Ok((cmd, command.argv.join(" ")));
+            }
             // The same launcher step argv commands use, so a Windows `.cmd` or
             // `.bat` executable gets batch-file handling and arguments are not
             // re-parsed by `cmd.exe`.
@@ -2637,6 +2709,14 @@ fn report_runner(report: &Command) -> Result<(ensembler::CmdLineRunner, String)>
         }
         Command::Shell(script) => {
             let run = script.to_string();
+            if let Some(sandbox) = sandbox {
+                let (program, args) = sandbox.wrap(
+                    "sh".into(),
+                    ["-o", "errexit", "-c", &run].map(Into::into).to_vec(),
+                )?;
+                let cmd = ensembler::CmdLineRunner::new_direct(program).args(args);
+                return Ok((cmd, run));
+            }
             let cmd = ensembler::CmdLineRunner::new("sh")
                 .arg("-o")
                 .arg("errexit")
@@ -2661,26 +2741,20 @@ fn validate_report_command(report: &Command) -> Result<()> {
     }
 }
 
-fn validate_safe_commands(
+/// Every command the run could execute, as `step.field` (or `report`) with
+/// its declared effect.
+fn runnable_command_effects(
     groups: &[StepGroup],
     report: Option<&Command>,
     files: &[PathBuf],
     run_type: RunType,
     skip_steps: &IndexMap<String, SkipReason>,
-) -> Result<()> {
-    let mut blockers = BTreeSet::new();
-    // The report command runs after every hook, so --safe must classify it
-    // like a step command.
+) -> Result<Vec<(String, Option<CommandEffect>)>> {
+    let mut commands = Vec::new();
+    // The report command runs after every hook, so it is classified like a
+    // step command.
     if let Some(report) = report {
-        match report.effect() {
-            None => {
-                blockers.insert("report: effect is unknown".to_string());
-            }
-            Some(CommandEffect::Destructive) => {
-                blockers.insert("report: effect is destructive".to_string());
-            }
-            Some(CommandEffect::Read | CommandEffect::Write) => {}
-        }
+        commands.push(("report".to_string(), report.effect()));
     }
     for group in groups {
         let files_in_contention = group.files_in_contention_for(files, run_type)?;
@@ -2690,22 +2764,59 @@ fn validate_safe_commands(
                 continue;
             }
             for (field, command) in step.commands_for_jobs(run_type, &jobs) {
-                match command.effect() {
-                    None => {
-                        blockers.insert(format!("{step_name}.{field}: effect is unknown"));
-                    }
-                    Some(CommandEffect::Destructive) => {
-                        blockers.insert(format!("{step_name}.{field}: effect is destructive"));
-                    }
-                    Some(CommandEffect::Read | CommandEffect::Write) => {}
-                }
+                commands.push((format!("{step_name}.{field}"), command.effect()));
             }
+        }
+    }
+    Ok(commands)
+}
+
+fn validate_safe_commands(
+    groups: &[StepGroup],
+    report: Option<&Command>,
+    files: &[PathBuf],
+    run_type: RunType,
+    skip_steps: &IndexMap<String, SkipReason>,
+) -> Result<()> {
+    let mut blockers = BTreeSet::new();
+    for (name, effect) in runnable_command_effects(groups, report, files, run_type, skip_steps)? {
+        match effect {
+            None => {
+                blockers.insert(format!("{name}: effect is unknown"));
+            }
+            Some(CommandEffect::Destructive) => {
+                blockers.insert(format!("{name}: effect is destructive"));
+            }
+            Some(CommandEffect::Read | CommandEffect::Write) => {}
         }
     }
     if !blockers.is_empty() {
         eyre::bail!(
             "--safe refused to run:\n  {}",
             blockers.into_iter().join("\n  ")
+        );
+    }
+    Ok(())
+}
+
+/// Under `--sandbox` without `--safe`, name the commands that will run
+/// outside the sandbox because they declare no effect.
+fn warn_unsandboxed_commands(
+    groups: &[StepGroup],
+    report: Option<&Command>,
+    files: &[PathBuf],
+    run_type: RunType,
+    skip_steps: &IndexMap<String, SkipReason>,
+) -> Result<()> {
+    let unknown = runnable_command_effects(groups, report, files, run_type, skip_steps)?
+        .into_iter()
+        .filter(|(_, effect)| effect.is_none())
+        .map(|(name, _)| name)
+        .collect::<BTreeSet<_>>();
+    if !unknown.is_empty() {
+        warn!(
+            "--sandbox: these commands declare no effect and run outside the sandbox: {}; add --safe to refuse them",
+            unknown.into_iter().join(", ")
         );
     }
     Ok(())
@@ -2879,7 +2990,7 @@ mod tests {
                 err.contains("must contain an executable"),
                 "{argv:?}: {err}"
             );
-            assert!(report_runner(&report).is_err(), "{argv:?}");
+            assert!(report_runner(&report, None).is_err(), "{argv:?}");
         }
         assert!(validate_report_command(&argv_report(&["true"])).is_ok());
     }
@@ -2896,7 +3007,7 @@ mod tests {
 
     #[test]
     fn report_argv_is_displayed_and_runs_directly() {
-        let (_, shown) = report_runner(&argv_report(&["echo", "a b"])).unwrap();
+        let (_, shown) = report_runner(&argv_report(&["echo", "a b"]), None).unwrap();
         assert_eq!(shown, "echo a b");
     }
 

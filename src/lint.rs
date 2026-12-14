@@ -99,6 +99,8 @@ const STEP_KEYS: &[&str] = &[
     "stomp",
     "env",
     "clean_git_env",
+    "sandbox_writable",
+    "sandbox_network",
     "stage",
     "exclude",
     "exclusive",

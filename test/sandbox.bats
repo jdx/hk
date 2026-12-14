@@ -1,0 +1,226 @@
+#!/usr/bin/env bats
+
+# `--sandbox` runs commands declared `effect = "read"` in an OS sandbox
+# (Landlock and seccomp on Linux, Seatbelt on macOS).
+
+setup() {
+    load 'test_helper/common_setup'
+    _common_setup
+    case "$(uname -s)" in
+        Linux | Darwin) ;;
+        *) skip "the sandbox supports Linux and macOS" ;;
+    esac
+    if [ "$(uname -s)" = Linux ] && ! hk __sandbox-exec -- true 2>/dev/null; then
+        skip "this kernel cannot enforce the sandbox"
+    fi
+}
+
+teardown() {
+    _common_teardown
+}
+
+# write_config STEP_BODY...: one `check` hook whose steps are the arguments.
+write_config() {
+    {
+        echo "amends \"$PKL_PATH/Config.pkl\""
+        echo 'hooks { ["check"] { steps {'
+        printf '%s\n' "$@"
+        echo '} } }'
+    } >hk.pkl
+    echo original >tracked.txt
+    git add .
+    git commit -qm init
+}
+
+@test "a read command cannot modify a tracked file" {
+    write_config '["edit"] { check = new CommandSpec { command = "echo changed > tracked.txt"; effect = "read" } }'
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "edit"
+    assert_output --partial "read-only sandbox"
+    assert_equal "$(cat tracked.txt)" original
+}
+
+@test "a read command cannot truncate, delete, rename, or add files" {
+    write_config \
+        '["truncate"] { check = new CommandSpec { command = "truncate -s 0 tracked.txt"; effect = "read" } }' \
+        '["delete"] { check = new CommandSpec { command = "rm -f tracked.txt"; effect = "read" } }' \
+        '["rename"] { check = new CommandSpec { command = "mv tracked.txt moved.txt"; effect = "read" } }' \
+        '["create"] { check = new CommandSpec { command = "touch new.txt"; effect = "read" } }' \
+        '["hook"] { check = new CommandSpec { command = "echo exit 1 > .git/hooks/pre-commit"; effect = "read" } }'
+
+    run hk check --all --sandbox --no-fail-fast
+    assert_failure
+    assert_equal "$(cat tracked.txt)" original
+    assert_file_not_exists moved.txt
+    assert_file_not_exists new.txt
+    assert_file_not_exists .git/hooks/pre-commit
+}
+
+@test "a grandchild that leaves the session cannot write either" {
+    # The step exits at once. Its grandchild calls setsid, outlives the step,
+    # then records that it ran (in a writable path) and tries to write.
+    cat >detach.sh <<'EOF'
+(perl -MPOSIX -e 'POSIX::setsid() or die; sleep 1; system("echo ran > proof/ran; echo changed > tracked.txt; echo changed > late.txt")' &)
+EOF
+    write_config '["detach"] {
+        sandbox_writable = List("proof")
+        check = new CommandSpec { command = "sh detach.sh"; effect = "read" }
+    }'
+
+    run hk check --all --sandbox
+    assert_success
+    sleep 3
+    assert_file_exists proof/ran
+    assert_equal "$(cat tracked.txt)" original
+    assert_file_not_exists late.txt
+}
+
+@test "a read command can write to its temp directory and sandbox_writable paths" {
+    write_config '["cache"] {
+        sandbox_writable = List(".tool-cache")
+        check = new CommandSpec {
+            command = "echo a > \"$TMPDIR/scratch\" && cat \"$TMPDIR/scratch\" && echo b > .tool-cache/entry"
+            effect = "read"
+        }
+    }'
+
+    run hk check --all --sandbox
+    assert_success
+    assert_equal "$(cat .tool-cache/entry)" b
+    assert_equal "$(cat tracked.txt)" original
+}
+
+@test "sandbox_writable refuses the work tree itself" {
+    write_config '["wide"] {
+        sandbox_writable = List(".")
+        check = new CommandSpec { command = "echo changed > tracked.txt"; effect = "read" }
+    }'
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "contains the work tree"
+    assert_equal "$(cat tracked.txt)" original
+}
+
+@test "write commands and commands without a declared effect are not sandboxed" {
+    write_config \
+        '["writer"] { check = new CommandSpec { command = "echo by-writer > writer.txt"; effect = "write" } }' \
+        '["legacy"] { check = "echo by-legacy > legacy.txt" }'
+
+    run hk check --all --sandbox
+    assert_success
+    assert_output --partial "legacy.check"
+    assert_output --partial "run outside the sandbox"
+    assert_file_exists writer.txt
+    assert_file_exists legacy.txt
+}
+
+@test "without --sandbox a read command runs unrestricted" {
+    write_config '["edit"] { check = new CommandSpec { command = "echo changed > tracked.txt"; effect = "read" } }'
+
+    run hk check --all
+    assert_success
+    assert_equal "$(cat tracked.txt)" changed
+}
+
+@test "HK_SANDBOX=1 enables the sandbox" {
+    write_config '["edit"] { check = new CommandSpec { command = "echo changed > tracked.txt"; effect = "read" } }'
+
+    HK_SANDBOX=1 run hk check --all
+    assert_failure
+    assert_equal "$(cat tracked.txt)" original
+}
+
+@test "a read command has no network unless sandbox_network is set" {
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    # Listens on and connects to a local port: it needs only a socket.
+    cat >net.py <<'EOF'
+import socket
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen(1)
+socket.create_connection(server.getsockname(), timeout=5).close()
+print("connected")
+EOF
+    write_config \
+        '["offline"] { check = new CommandSpec { command = "python3 net.py"; effect = "read" } }' \
+        '["online"] { sandbox_network = true; check = new CommandSpec { command = "python3 net.py"; effect = "read" } }'
+
+    run hk check --all --sandbox --no-fail-fast -S offline
+    assert_failure
+    refute_output --partial "connected"
+
+    run hk check --all --sandbox -S online
+    assert_success
+    assert_output --partial "connected"
+}
+
+@test "a read command cannot ask a process outside the sandbox to write" {
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    # Stands in for D-Bus or a tmux server: a process outside the sandbox
+    # that writes to the work tree when asked over a UNIX socket.
+    cat >server.py <<'EOF'
+import os, socket, sys
+path = sys.argv[1]
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen(1)
+open(path + ".ready", "w").close()
+conn, _ = server.accept()
+open("escaped.txt", "w").write(conn.recv(100).decode())
+EOF
+    cat >client.py <<'EOF'
+import socket, sys
+client = socket.socket(socket.AF_UNIX)
+client.connect(sys.argv[1])
+client.sendall(b"changed")
+EOF
+    sock="$(mktemp -d "${TMPDIR:-/tmp}/hk-sock.XXXXXX")/s"
+    python3 server.py "$sock" &
+    server=$!
+    for _ in $(seq 50); do [ -e "$sock.ready" ] && break; sleep 0.1; done
+    write_config "[\"ask\"] { check = new CommandSpec { command = \"python3 client.py $sock\"; effect = \"read\" } }"
+
+    assert_file_exists "$sock.ready"
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_file_not_exists escaped.txt
+
+    # Outside the sandbox the same client reaches the server.
+    python3 client.py "$sock"
+    wait "$server"
+    assert_equal "$(cat escaped.txt)" changed
+}
+
+@test "an unsupported kernel fails closed before any step runs" {
+    [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
+    write_config \
+        '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }' \
+        '["reader"] { check = new CommandSpec { command = "true"; effect = "read" } }'
+
+    # Simulate a kernel older than Linux 6.2 (Landlock ABI 2).
+    __HK_SANDBOX_LANDLOCK_ABI_CAP=2 run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "cannot enforce read-only commands"
+    assert_output --partial "Landlock ABI is 2"
+    assert_file_not_exists ran.txt
+}
+
+@test "the launcher refuses to type into the terminal" {
+    [ "$(uname -s)" = Linux ] || skip "the seccomp filter is Linux-only"
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    # ioctl(-1, TIOCSTI) fails with EBADF from the kernel, or EPERM from the
+    # filter before the kernel looks at the descriptor.
+    cat >tiocsti.py <<'EOF'
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+libc.ioctl(-1, ctypes.c_ulong(0x5412), None)
+print(os.strerror(ctypes.get_errno()))
+EOF
+    run hk __sandbox-exec -- python3 tiocsti.py
+    assert_success
+    assert_output "Operation not permitted"
+}

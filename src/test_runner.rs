@@ -33,7 +33,7 @@ async fn execute_cmd(
     stdin: &Option<String>,
 ) -> Result<(String, String, i32)> {
     let (stdout, stderr, code, _) =
-        execute_cmd_combined(step, tctx, base_dir, test, command, stdin).await?;
+        execute_cmd_combined(step, tctx, base_dir, test, command, stdin, None).await?;
     Ok((stdout, stderr, code))
 }
 
@@ -46,6 +46,7 @@ async fn execute_cmd_combined(
     test: &StepTest,
     command: &RenderedCommand,
     stdin: &Option<String>,
+    sandbox: Option<&crate::sandbox::CommandSandbox>,
 ) -> Result<(String, String, i32, String)> {
     let rendered_step_env = step
         .env
@@ -67,6 +68,11 @@ async fn execute_cmd_combined(
             })
     };
     let mut runner = match command {
+        _ if sandbox.is_some() => {
+            let (program, args) = step.unix_launch(command);
+            let (program, args) = sandbox.unwrap().wrap(program, args)?;
+            CmdLineRunner::new_direct(program).args(args)
+        }
         RenderedCommand::Argv(argv) => {
             argv_runner(argv, base_dir, env_value("PATH"), env_value("PATHEXT"))?
         }
@@ -97,6 +103,11 @@ async fn execute_cmd_combined(
             format!("HK_{}", key.to_ascii_uppercase()),
             tctx.string(key).unwrap_or_default(),
         );
+    }
+    if let Some(sandbox) = sandbox {
+        for (key, value) in sandbox.env() {
+            runner = runner.env(key, value);
+        }
     }
     for (k, v) in rendered_step_env {
         runner = runner.env(k, v);
@@ -585,7 +596,28 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
         );
         (String::new(), message.clone(), 1, message)
     } else {
-        execute_cmd_combined(step, &tctx, &base_dir, test, &run, &step.stdin).await?
+        // With HK_SANDBOX, a command declared `read` runs in the sandbox, as
+        // it would in a hook.
+        let sandbox = (crate::settings::Settings::get().sandbox
+            && run_cmd.effect() == Some(crate::step::CommandEffect::Read))
+        .then(|| {
+            crate::sandbox::CommandSandbox::new(
+                &base_dir,
+                &step.sandbox_writable,
+                step.sandbox_network,
+            )
+        })
+        .transpose()?;
+        execute_cmd_combined(
+            step,
+            &tctx,
+            &base_dir,
+            test,
+            &run,
+            &step.stdin,
+            sandbox.as_ref(),
+        )
+        .await?
     };
 
     // A diff test applies the patch as fix mode would, but a patch that

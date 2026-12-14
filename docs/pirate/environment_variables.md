@@ -1,7 +1,7 @@
 ---
 outline: [2, 2]
 description: The standing orders ye give hk through environment variables, for its files, watches (profiles), how the crew runs, the ship's log, Pkl evaluation, and stowing the hold.
-sourceHash: bf0af4f073b1
+sourceHash: f1b1e416add2
 ---
 
 # Standing orders (environment variables)
@@ -253,6 +253,12 @@ Same as `--quiet`: a step that passes says nothing, while a failed step still sh
 **Type:** boolean · **Unless ye say otherwise:** false
 
 In fix runs, send a lookout over the cargo again when a later sailmaker's mend changes files it already passed, and fail if they no longer pass muster. `recheck_after_fix` in `hk.pkl` or `hk.recheckAfterFix` in Git config hoists it too. See [Hooks](/hooks).
+
+## `HK_SANDBOX` {#hk-sandbox}
+
+**Type:** boolean · **Unless ye say otherwise:** false
+
+Experimental. Same as `--sandbox`: every command declared `effect = "read"` runs in an OS sandbox that refuses writes outside the command's temp directory and the step's `sandbox_writable` paths, and refuses network access unless the step sets `sandbox_network`. `hk.sandbox` in Git config sets it too, and `hk test` honours it. hk refuses to run when the system cannot enforce it. See [the sandbox](/security#sandbox).
 
 ## `HK_SKIP_HOOK` {#hk-skip-hook}
 

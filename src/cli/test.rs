@@ -20,6 +20,9 @@ pub struct Test {
 
 impl Test {
     pub async fn run(self) -> Result<()> {
+        if crate::settings::Settings::get().sandbox {
+            crate::sandbox::preflight()?;
+        }
         let cfg = Config::get()?;
         let mut count = 0usize;
         let mut to_run: Vec<(

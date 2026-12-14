@@ -56,6 +56,7 @@ flagset hook-options {
         conflicts --all --from-ref --glob --to-ref
     }
     flag --safe help="Reject commands with unknown or destructive effects before execution"
+    flag --sandbox help="Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access"
     flag --sarif help="Write normalized diagnostics as SARIF" {
         arg <PATH>
     }

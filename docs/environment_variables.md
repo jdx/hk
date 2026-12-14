@@ -254,6 +254,12 @@ Same as `--quiet`: successful steps print nothing, while a failed step still sho
 
 In fix runs, run a check again when a later step's fix changes files it already passed on, and fail if they no longer pass. Also set by `recheck_after_fix` in `hk.pkl` or `hk.recheckAfterFix` in Git config. See [Hooks](/hooks).
 
+## `HK_SANDBOX` {#hk-sandbox}
+
+**Type:** boolean · **Default:** false
+
+Experimental. Same as `--sandbox`: run every command declared `effect = "read"` in an OS sandbox that refuses writes outside the command's temp directory and the step's `sandbox_writable` paths, and refuses network access unless the step sets `sandbox_network`. Also set by `hk.sandbox` in Git config, and honored by `hk test`. hk refuses to run when the system cannot enforce it. See [the sandbox](/security#sandbox).
+
 ## `HK_SKIP_HOOK` {#hk-skip-hook}
 
 **Type:** comma-separated hook names · **Default:** empty

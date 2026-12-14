@@ -19,14 +19,15 @@ use clx::progress::ProgressStatus;
 use ensembler::CmdLineRunner;
 use eyre::WrapErr;
 use itertools::Itertools;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::command::argv_runner;
 use super::expr_env::eval_condition;
 use super::shell::{ShellType, split_shell};
 use super::types::{
-    CheckFirstCmd, Command, CommandPrefix, DiagnosticFormat, Pattern, RenderedCommand, RunType,
-    Step,
+    CheckFirstCmd, Command, CommandEffect, CommandPrefix, DiagnosticFormat, Pattern,
+    RenderedCommand, RunType, Step,
 };
 use crate::error::Error;
 
@@ -478,6 +479,19 @@ impl Step {
         } else {
             None
         };
+        // Under --sandbox, a command declared `read` runs in the OS sandbox.
+        let sandbox = if ctx.hook_ctx.sandbox && run_cmd.effect() == Some(CommandEffect::Read) {
+            Some(
+                crate::sandbox::CommandSandbox::new(
+                    &std::env::current_dir()?,
+                    &self.sandbox_writable,
+                    self.sandbox_network,
+                )
+                .wrap_err_with(|| format!("{self}: cannot set up the sandbox"))?,
+            )
+        } else {
+            None
+        };
         // On Windows, `cmd.exe` has its own quoting rules that collide with
         // Rust's MSVCRT-style argv escaping. `ShellType::Cmd::quote` produces
         // cmd-appropriate quoting for rendered `{{files}}` / `{{workspace_files}}`
@@ -485,6 +499,11 @@ impl Step {
         // `raw_arg` — otherwise Rust re-escapes the already-quoted payload and
         // cmd.exe delivers tools arguments with literal `"` characters embedded.
         let mut cmd = match &rendered_command {
+            _ if sandbox.is_some() => {
+                let (program, args) = self.unix_launch(&rendered_command);
+                let (program, args) = sandbox.as_ref().unwrap().wrap(program, args)?;
+                CmdLineRunner::new_direct(program).args(args)
+            }
             RenderedCommand::Argv(argv) => {
                 argv_runner(argv, &command_dir, child_env("PATH"), child_env("PATHEXT"))?
             }
@@ -565,6 +584,12 @@ impl Step {
                 for (key, value) in mise_env.iter() {
                     cmd = cmd.env(key, value);
                 }
+            }
+        }
+        // Before the step's own `env`, which may point `TMPDIR` elsewhere.
+        if let Some(sandbox) = &sandbox {
+            for (key, value) in sandbox.env() {
+                cmd = cmd.env(key, value);
             }
         }
         let reserve_cmd_percent = cfg!(windows)
@@ -667,6 +692,9 @@ impl Step {
                         );
                     }
                     self.collect_failure_hint(ctx, &e.3.combined_output);
+                    if sandbox.is_some() && crate::sandbox::looks_denied(&e.3.combined_output) {
+                        ctx.hook_ctx.mark_sandbox_denial(&self.name);
+                    }
                     // The shell exits 127 with a "not found" message when the
                     // tool is missing. Record it before a check-first command
                     // returns, so that run ends with the install hint too.
@@ -743,6 +771,27 @@ impl Step {
 }
 
 impl Step {
+    /// The program and arguments that run `rendered` on Unix, before any
+    /// wrapping: the argv itself, or the step's shell (default
+    /// `sh -o errexit -c`) with the script.
+    pub(crate) fn unix_launch(&self, rendered: &RenderedCommand) -> (OsString, Vec<OsString>) {
+        match rendered {
+            RenderedCommand::Argv(argv) => (
+                argv[0].clone().into(),
+                argv[1..].iter().map(OsString::from).collect(),
+            ),
+            RenderedCommand::Shell(run) => {
+                let shell = match &self.shell {
+                    Some(shell) => split_shell(&shell.to_string()),
+                    None => ["sh", "-o", "errexit", "-c"].map(String::from).to_vec(),
+                };
+                let mut args: Vec<OsString> = shell[1..].iter().map(OsString::from).collect();
+                args.push(run.into());
+                (shell[0].clone().into(), args)
+            }
+        }
+    }
+
     /// Leave out `check_diff` or `check_list_files` when it can't run with the
     /// step's `prefix` or `shell`, such as a builtin's shell script under an
     /// argv `prefix`.

@@ -1,6 +1,6 @@
 ---
 description: Rig yer Git hooks, learn how hk picks the staged cargo, and command the fixes, the stowing of the hold, and the order the hands work in.
-sourceHash: 2525beddde2b
+sourceHash: 9b75fe7e469c
 ---
 
 # Git hooks and stowing the hold
@@ -13,7 +13,7 @@ To rig the hooks, see [getting started](/getting_started#install-hooks).
 
 A step's `check` command should report problems without editing files: a lookout looks and touches nothing. Its `fix` command may edit them. A hook with `fix = true` works the fix workflow; steps with only a check command can still inspect the cargo.
 
-hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands.
+hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But by default hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands. With the experimental [`--sandbox`](/security#sandbox), a check declared `effect = "read"` that tries to edit files fails instead.
 
 Use [structured output and command effects](/agents) when ye wire checks into clockwork hands (coding agents) or other automation.
 
@@ -31,12 +31,12 @@ With the generated configuration:
 
 Step patterns, exclusions, ignore rules, and settings sift this selection further. Turning stashing on also changes the default selection to staged files.
 
-For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method decides whether untracked files are picked: `git` and `patch-file` pick tracked files only; `none` also picks the untracked files hk discovers. When ye leave `--stash` off, `HK_STASH` overrides the hook's setting.
+For both `hk run pre-commit --all` and `hk check --all`, the resolved stash method decides whether untracked files are picked: `git` and `patch-file` pick tracked files only; `none` also picks the untracked files hk discovers. When ye leave `--stash` off, `HK_STASH`, then `git config hk.stash`, override the hook's setting.
 
-`HK_STASH_UNTRACKED=0` stops hk discovering untracked files or stowing them in the hold. Setting it to `1` allows discovery and stashing, but still leaves untracked files out of `--all` when stashing is on.
+`HK_STASH_UNTRACKED=0`, or `git config hk.stashUntracked false`, stops hk discovering untracked files or stowing them in the hold. Setting the order to `1` allows discovery and stashing, but still leaves untracked files out of `--all` when stashing is on.
 
 ::: warning Mind ye: staged paths are not staged contents
-`--staged` does not stow unstaged changes in the hold. If a file carries both staged and unstaged edits, the command sees its working-tree contents, dock cargo and all. Use a hook set up with stashing when the staged version must be kept apart on its own. The one exception is the Git hook that `hk install --global` rigs across the whole fleet, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and pays no heed to `HK_STASH`, so a partial voyage stays partial.
+`--staged` does not stow unstaged changes in the hold. If a file carries both staged and unstaged edits, the command sees its working-tree contents, dock cargo and all. Use a hook set up with stashing when the staged version must be kept apart on its own. The one exception is the Git hook that `hk install --global` rigs across the whole fleet, which passes `--staged --from-hook`: it follows the hook's own `stash` setting and pays no heed to `HK_STASH` and `hk.stash`, so a partial voyage stays partial.
 :::
 
 Use `hk run pre-commit --plan` to read the passage plan: the steps and files it picks, before any of them run.
@@ -99,9 +99,9 @@ Linters still work on whole files. Loading one hunk aboard does not keep a forma
 | `"patch-file"`      | For now, another name for the Git stash implementation |
 | `"none"` or `false` | Leave unstaged work where it lies                      |
 
-A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no stash setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash).
+A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no stash setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash); for yer own clone, `git config hk.stash`.
 
-Untracked files are stowed along with the rest by default. `HK_STASH_UNTRACKED=0` also stops hk discovering them, which can help on very large worktrees but changes which files get picked.
+Untracked files are stowed along with the rest by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also stops hk discovering them, which can help on very large worktrees but changes which files get picked. It also means hk does not load aboard new files that a sailmaker creates, even ones matching an explicit [`stage`](/configuration) glob; load those yerself with `git add`. When `HK_STASH_UNTRACKED` is set, it outranks `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
 
 Files marked with `git add -N` (intent to add) have no staged content, so hk sets them aside as well, even with `HK_STASH_UNTRACKED=0`. Steps don't receive them, and afterward hk brings them back up and marks them intent-to-add again.
 
@@ -204,6 +204,11 @@ on a standing order, an environment variable:
 So `KNOWN_BROKEN=true git commit` will show a failed `cargo-check` but let
 the commit sail, while an ordinary `git commit` is still blocked by the same
 failure and hauled back to port.
+
+`allow_failure` decides the hook's result, not what a report may leave out.
+With `--sarif`, a `sarif` or `eslint-json` step whose check fails without
+printing its report still makes hk exit non-zero and write no SARIF file; see
+[diagnostics](/configuration#diagnostics).
 
 ## Commit-message hooks: the name ye christen her with {#commit-message-hooks}
 

@@ -79,6 +79,9 @@ pub(crate) struct HookOptions {
     /// Reject commands with unknown or destructive effects before execution
     #[usage(long)]
     pub safe: bool,
+    /// Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access
+    #[usage(long)]
+    pub sandbox: bool,
     /// Write normalized diagnostics as SARIF
     #[usage(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
     pub sarif: Option<PathBuf>,

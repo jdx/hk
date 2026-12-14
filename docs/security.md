@@ -1,12 +1,12 @@
 ---
-description: What running hk executes, what Pkl evaluation can read and fetch, how global hooks reach every repository, and what --safe does and does not guarantee.
+description: What running hk executes, what Pkl evaluation can read and fetch, how global hooks reach every repository, what --safe does and does not guarantee, and what the experimental --sandbox enforces on each platform.
 ---
 
 # Security model
 
 hk runs the commands your configuration declares. Treat `hk.pkl` like a Makefile or a CI workflow: it is code, and running hk in a repository runs that repository's configuration with your privileges.
 
-hk has no trust prompt and no sandbox. This page states what it does so you can decide what to review and where to run it.
+hk has no trust prompt, and by default it does not sandbox anything. An experimental [`--sandbox`](#sandbox) mode confines the commands a configuration declares read-only. This page states what hk does so you can decide what to review and where to run it.
 
 ## What counts as code {#what-counts-as-code}
 
@@ -75,12 +75,133 @@ A command has a known effect only when `hk.pkl` wraps it in `Config.CommandSpec`
 
 So `--safe` helps keep an agent or automation from running commands your configuration does not vouch for. It does not make an untrusted configuration safe to run.
 
+## The read-only sandbox (experimental) {#sandbox}
+
+`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and refuses network access. A check that tries to edit the files it checks fails instead of changing them:
+
+```sh
+hk check --all --sandbox
+HK_SANDBOX=1 hk run pre-commit
+git config hk.sandbox true
+```
+
+The sandbox is experimental: what it enforces and how it is configured may change.
+
+### Which commands it covers {#sandbox-commands}
+
+It covers every step command declared `read` (usually `check`, `check_list_files`, and `check_diff`) and a hook's `report` command declared `read`. It also covers `hk test` when `HK_SANDBOX=1` is set. It does not cover:
+
+- Commands declared `write` or `destructive`, such as fixers. Several builtin checks that write a cache, such as `ruff`, `mypy`, and `cargo_clippy`, are declared `write` and run unsandboxed.
+- Commands with no declared effect. hk warns about them under `--sandbox`; add `--safe` to refuse to run them.
+- hk itself, its git operations, and Pkl evaluation.
+
+The effect is declared by the same `hk.pkl` that defines the command, so a configuration can opt a command out by declaring it `write`. The sandbox protects you from a declared-read command that misbehaves, such as a linter, plugin, or tool that edits files, phones home, or has been compromised. It does not make an untrusted `hk.pkl` safe to run.
+
+### What a sandboxed command can write {#sandbox-writable}
+
+- Its own temp directory. hk creates a fresh one for each command, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward.
+- The step's `sandbox_writable` paths, such as a checker's cache directory:
+
+  ```pkl
+  ["ruff_format"] = (Builtins.ruff_format) {
+      sandbox_writable = List(".ruff_cache")
+  }
+  ```
+
+  A relative path is relative to the repository root. A path that does not exist is created as a directory before the command runs. hk refuses a path that is the repository root or one of its parents.
+- Terminal and null devices such as `/dev/null` and `/dev/tty`, and on Linux `/dev/shm`.
+
+Everything else is read-only to the command: the working tree, `.git` (including hooks and config), your home directory, hk's own cache, and `/tmp`. hk sets `GIT_OPTIONAL_LOCKS=0` so `git status` does not try to refresh the index. Listing `.git` in `sandbox_writable` lets a command change hooks and config that later run outside the sandbox.
+
+A writable path stays writable after the command ends. If an unsandboxed command later trusts what is there, such as a build cache, a sandboxed command can influence it through that path.
+
+`sandbox_network = true` gives a step's read commands network access, including UNIX domain sockets, which some tools use to talk to their plugins. That also lets them reach services on your machine that may act outside the sandbox for them, so allow it only for steps that need it.
+
+### Linux {#sandbox-linux}
+
+hk restricts itself with [Landlock](https://docs.kernel.org/userspace-api/landlock.html) and a seccomp filter, then executes the command. Both are inherited by every process the command starts, including processes that call `setsid` or keep running after the step ends, and neither can be removed.
+
+It needs Linux 6.2 or newer (Landlock ABI 3) with Landlock enabled (it is listed in `/sys/kernel/security/lsm`), on x86_64, aarch64, or riscv64. Otherwise hk refuses to run before any step starts:
+
+```text
+Error: --sandbox: cannot enforce read-only commands on this system: the kernel's Landlock ABI is 2; hk needs ABI 3 (Linux 6.2) or newer
+hk refused to run any step. Run without --sandbox (or HK_SANDBOX) to run them unsandboxed.
+```
+
+Enforced on every supported kernel:
+
+- **Files.** The command cannot create, write, truncate, rename, link, or delete files, or create directories, symlinks, FIFOs, or device nodes, outside its writable paths.
+- **Network and other processes.** Without `sandbox_network`, the command cannot create sockets other than netlink and `socketpair`: no TCP, UDP, ICMP, vsock, or UNIX domain sockets. That includes DNS lookups and connections to `localhost`, and it stops the command from asking a process outside the sandbox to write for it (the systemd user manager over D-Bus, a tmux server, or the Docker daemon). On Linux 6.7 and newer, Landlock also refuses TCP connect and bind.
+- **Terminal.** It cannot type into the terminal hk runs in (`TIOCSTI`).
+- **Processes.** It cannot trace or write into the memory of processes outside the sandbox. `io_uring` is unavailable to it, and a 32-bit x86 program is killed.
+
+Not enforced:
+
+- **File metadata.** Landlock does not restrict `chmod`, `chown`, timestamps, or extended attributes, so a command can still change the mode of a file it can read. Git reports a changed executable bit as a modification.
+- **Reads.** A command can read anything your user can, including secrets.
+- **Signals.** Before Linux 6.12 (Landlock ABI 6), a command can signal your other processes.
+- **With `sandbox_network`,** the network is open, including services on `localhost` that may act on your behalf.
+
+### macOS {#sandbox-macos}
+
+hk runs the command with `/usr/bin/sandbox-exec` and a Seatbelt profile. The profile is inherited by every process the command starts, including processes that call `setsid`. Apple marks `sandbox-exec` deprecated, but it works on current macOS; hk was tested on macOS 27.2.1. If it stops working, hk refuses to run before any step starts.
+
+Enforced:
+
+- **Files.** The command cannot create, write, truncate, rename, link, or delete files, or change their mode, flags, timestamps, or extended attributes, outside its writable paths.
+- **Other processes.** It cannot send Apple events, look up Mach services other than a short list of system services (user lookups, logging, preferences, and certificate checks), or signal processes outside the sandbox. This stops `launchctl submit`, `open`, and scripting Terminal from starting a process outside the sandbox.
+- **Network.** Without `sandbox_network`, it has no network and no UNIX domain sockets.
+
+Not enforced:
+
+- **Reads.** A command can read anything your user can.
+- **The per-user temp directory.** Bare `mktemp` on macOS ignores `TMPDIR` and writes to the per-user temp directory, which the sandbox refuses. Use `mktemp "$TMPDIR/name.XXXXXX"`.
+
+macOS logs each refusal. To see what a failing command was refused:
+
+```sh
+log show --last 5m --style compact --predicate 'sender == "Sandbox"'
+```
+
+### Other platforms {#sandbox-other}
+
+Windows and other platforms have no sandbox. `--sandbox` fails before any step starts.
+
+### When a sandboxed step fails {#sandbox-failures}
+
+A refused write fails with the tool's own error, usually `Permission denied` or `Operation not permitted`. When a sandboxed command fails with output like that, hk adds a hint at the end of the run naming the step, `sandbox_writable`, and `sandbox_network`. hk cannot see the refusal itself, so the hint says the failure _may_ come from the sandbox.
+
+Most builtins with read commands pass their own tests under the sandbox on Linux. These need an allowance on the step:
+
+| Builtin | Allowance | Why |
+| --- | --- | --- |
+| `ansible_lint` | `sandbox_writable = List("~/.ansible/tmp")` | Ansible's local temp directory |
+| `clj_kondo` | `sandbox_writable = List(".clj-kondo/.cache")` | Its analysis cache |
+| `osv_scanner` | `sandbox_network = true` | Queries the OSV database |
+| `phpstan` | `sandbox_writable = List("/tmp")` | PHP's opcache lock file; refused when the repository is under `/tmp` |
+| `pinact` | `sandbox_network = true` | Resolves action versions on GitHub |
+| `ruff_format` | `sandbox_writable = List(".ruff_cache")` | Its cache |
+| `ryl`, `ryl_format`, `ryl_markdown`, `ryl_markdown_format` | `sandbox_writable = List(".ryl_cache")` | Its cache |
+| `snakemake` | `sandbox_writable = List(".snakemake", "~/.cache/snakemake")` | Its working and source cache directories |
+| `tf_lint` | `sandbox_network = true` | Talks to its plugins over UNIX sockets |
+| `uv_export`, `uv_lock` | `sandbox_writable = List("~/.cache/uv")` | uv's cache (`uv cache dir`) |
+
+Amend the builtin to add one:
+
+```pkl
+["uv_lock"] = (Builtins.uv_lock) {
+    sandbox_writable = List("~/.cache/uv")
+}
+```
+
+Two builtins write to the files they check, so their read commands fail under the sandbox whatever you allow: `python_check_ast` (`python3 -m py_compile` writes `__pycache__` next to each file) and `tombi_format` (`tombi format --check` opens each file for writing).
+
 ## What hk does not do {#limits}
 
 - It does not ask before running a repository's `hk.pkl`, and has no trust or allowlist mechanism for configs.
-- It does not sandbox steps, `report` commands, or Pkl evaluation.
+- It does not sandbox steps or `report` commands unless you pass [`--sandbox`](#sandbox), and then only commands declared `read`. It never sandboxes Pkl evaluation.
 - It does not verify checksums or signatures for modules and packages it downloads.
-- It does not check that a command's declared effect matches what it does.
+- It does not check that a command's declared effect matches what it does. `--sandbox` enforces `read` on Linux and macOS within the limits above; it does not check `write` or `destructive`.
 
 ## Reporting a vulnerability {#reporting}
 
