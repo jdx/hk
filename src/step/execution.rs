@@ -564,11 +564,14 @@ impl Step {
                                         stderr,
                                         combined,
                                     );
-                                    ctx.hook_ctx.record_check_diff_patch(
-                                        &step.name,
-                                        diagnostic_dir.as_deref(),
-                                        stdout,
-                                    );
+                                    // Only `check_diff` prints a patch; a listing is not one.
+                                    if matches!(check_first_cmd, Some(CheckFirstCmd::Diff(_))) {
+                                        ctx.hook_ctx.record_check_diff_patch(
+                                            &step.name,
+                                            diagnostic_dir.as_deref(),
+                                            stdout,
+                                        );
+                                    }
                                     if step.check_failed_files
                                         && matches!(prev_run_type, RunType::Check)
                                     {

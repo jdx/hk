@@ -701,13 +701,16 @@ impl Inner {
         .await;
         match outcome {
             Outcome::Completed(result) => {
-                // The project loads again, so a later failure is shown again.
-                let prefix = Self::check_error_prefix(project);
-                self.state
-                    .lock()
-                    .unwrap()
-                    .shown_errors
-                    .retain(|message| !message.starts_with(&prefix));
+                // The project loads again, so a later failure is shown again;
+                // a run that a newer check replaced says nothing about that.
+                if self.is_current(uri, generation) {
+                    let prefix = Self::check_error_prefix(project);
+                    self.state
+                        .lock()
+                        .unwrap()
+                        .shown_errors
+                        .retain(|message| !message.starts_with(&prefix));
+                }
                 let text = text();
                 let diagnostics = result["steps"]
                     .as_array()

@@ -150,7 +150,6 @@ pub(super) async fn run_hk(
             break;
         }
     }
-    drop(handle_line);
     let status = tokio::select! {
         status = child.wait() => status,
         _ = cancel.cancelled() => {
