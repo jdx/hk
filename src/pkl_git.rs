@@ -79,12 +79,12 @@ impl GitModule {
                 ));
             }
         }
-        // The host, at least one repository segment, then `name@ref`.
+        // The host, any repository path segments, then `name@ref`.
         let at = segments
             .iter()
             .position(|segment| segment.contains('@'))
             .ok_or_else(usage)?;
-        if at < 2 {
+        if at < 1 {
             return Err(usage());
         }
         let host = segments[0];
@@ -260,13 +260,21 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
     let url = module.remote_url();
     let what = module.display_repo();
     debug!("fetching {what} from {url}");
-    git(
-        None,
-        &["init", "--bare", "--quiet", "--template="],
-        Some(&git_dir),
-    )
-    .map_err(|err| format!("failed to fetch {what}: `git init` failed: {err}"))?;
-    let commit = fetch_rev(&git_dir, &url, module)?;
+    // A fetch needs a repository with the remote's object format. A 64-digit
+    // pin says SHA-256; otherwise try SHA-1, the common case, and start over
+    // with SHA-256 when the server says it uses that.
+    let format = match &module.rev {
+        Rev::Commit(sha) if sha.len() == 64 => "sha256",
+        _ => "sha1",
+    };
+    let commit = match init_and_fetch(&git_dir, &url, module, format) {
+        Err(err) if format == "sha1" && err.contains("mismatched algorithms") => {
+            std::fs::remove_dir_all(&git_dir)
+                .map_err(|e| format!("failed to remove {}: {e}", git_dir.display()))?;
+            init_and_fetch(&git_dir, &url, module, "sha256")?
+        }
+        result => result?,
+    };
     extract_pkl_files(&git_dir, &commit, &tree)
         .map_err(|err| format!("failed to extract {what} (commit {commit}): {err}"))?;
     std::fs::remove_dir_all(&git_dir).ok();
@@ -294,6 +302,28 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
             ))
         }
     }
+}
+
+/// Create an empty bare repository at `git_dir` with the object format
+/// `format`, fetch the module's ref into it, and return its commit SHA.
+fn init_and_fetch(
+    git_dir: &Path,
+    url: &str,
+    module: &GitModule,
+    format: &str,
+) -> Result<String, String> {
+    let object_format = format!("--object-format={format}");
+    git_strs(
+        git_dir,
+        &["init", "--bare", "--quiet", "--template=", &object_format],
+    )
+    .map_err(|err| {
+        format!(
+            "failed to fetch {}: `git init` failed: {err}",
+            module.display_repo()
+        )
+    })?;
+    fetch_rev(git_dir, url, module)
 }
 
 /// Fetch the module's ref into `git_dir` and return its commit SHA.
@@ -401,7 +431,7 @@ fn extract_pkl_files(git_dir: &Path, commit: &str, dest: &Path) -> Result<(), St
         return Ok(());
     }
 
-    let mut child = git_command(Some(git_dir))
+    let mut child = git_command(git_dir)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -436,17 +466,35 @@ fn extract_pkl_files(git_dir: &Path, commit: &str, dest: &Path) -> Result<(), St
                 .read_exact(&mut contents)
                 .map_err(|e| format!("reading {path}: {e}"))?;
             contents.pop();
+            // A name this platform cannot store (a reserved name on
+            // Windows, say) is left out and reported as missing if imported.
+            if !storable_path(path) {
+                debug!("skipping {path} from git: not a valid file name here");
+                continue;
+            }
             let mut target = dest.to_path_buf();
             target.extend(path.split('/'));
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            // A name this platform cannot store (a reserved name on
-            // Windows, say) is left out and reported as missing if imported.
-            if let Err(err) = std::fs::write(&target, &contents) {
-                debug!("skipping {path} from git: {err}");
-            }
+            // Every path in a tree is distinct, so a file that already exists
+            // is another path the filesystem folds onto this one (`A.pkl` and
+            // `a.pkl` where case is ignored). Refuse it rather than serve one
+            // module for both. Any other failure, such as a full disk, fails
+            // the fetch, so a partial copy is never cached.
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => format!(
+                        "{path} names the same file as another path in the repository on this filesystem (paths that differ only in letter case?)"
+                    ),
+                    _ => format!("{}: {e}", target.display()),
+                })?;
+            file.write_all(&contents)
+                .map_err(|e| format!("{}: {e}", target.display()))?;
         }
         Ok(())
     })();
@@ -456,10 +504,36 @@ fn extract_pkl_files(git_dir: &Path, commit: &str, dest: &Path) -> Result<(), St
     result
 }
 
-/// `git` with the variables that tie it to the caller's repository removed,
-/// so a fetch from inside a git hook cannot touch the project, and with
-/// hooks pointed at nothing.
-fn git_command(git_dir: Option<&Path>) -> Command {
+/// Whether every segment of `path` is a file name this platform can store.
+/// Windows refuses some characters, trailing dots and spaces, and device
+/// names such as `CON` and `nul.pkl`.
+fn storable_path(path: &str) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    path.split('/').all(|segment| {
+        let stem = segment.split('.').next().unwrap_or_default();
+        let reserved = matches!(
+            stem.to_ascii_uppercase().as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || (stem.len() == 4
+            && ["COM", "LPT"]
+                .iter()
+                .any(|p| stem.to_ascii_uppercase().starts_with(p))
+            && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0'));
+        !reserved
+            && !segment.ends_with(['.', ' '])
+            && !segment
+                .chars()
+                .any(|c| "<>:\"|?*".contains(c) || (c as u32) < 32)
+    })
+}
+
+/// `git` for the scratch repository `git_dir`, with the variables that tie
+/// git to the caller's repository removed, so a fetch from inside a git hook
+/// cannot touch the project, and with hooks read from a directory that does
+/// not exist inside hk's own private staging directory, so none run.
+fn git_command(git_dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if crate::step::git_env::is_local_git_env(&name) {
@@ -472,27 +546,16 @@ fn git_command(git_dir: Option<&Path>) -> Command {
     if !console::user_attended_stderr() {
         cmd.env("GIT_TERMINAL_PROMPT", "0");
     }
-    let no_hooks = std::env::temp_dir().join("hk-no-git-hooks");
+    let no_hooks = git_dir.join("no-hooks");
     cmd.arg("-c")
         .arg(format!("core.hooksPath={}", no_hooks.display()));
-    if let Some(git_dir) = git_dir {
-        cmd.arg("--git-dir").arg(git_dir);
-    }
+    cmd.arg("--git-dir").arg(git_dir);
     cmd.stdin(Stdio::null());
     cmd
 }
 
-fn git(git_dir: Option<&Path>, args: &[&str], trailing: Option<&Path>) -> Result<String, String> {
-    let mut cmd = git_command(git_dir);
-    cmd.args(args);
-    if let Some(path) = trailing {
-        cmd.arg(path);
-    }
-    run(cmd)
-}
-
 fn git_strs<S: AsRef<str>>(git_dir: &Path, args: &[S]) -> Result<String, String> {
-    let mut cmd = git_command(Some(git_dir));
+    let mut cmd = git_command(git_dir);
     cmd.args(args.iter().map(AsRef::as_ref));
     run(cmd)
 }
@@ -529,6 +592,11 @@ mod tests {
 
         let nested = GitModule::parse("gitlab.example.com/group/sub/project@v1/hk.pkl").unwrap();
         assert_eq!(nested.repo, "gitlab.example.com/group/sub/project");
+
+        // A repository directly under the host.
+        let root = GitModule::parse("git.example.com/config@v1/hk.pkl").unwrap();
+        assert_eq!(root.repo, "git.example.com/config");
+        assert_eq!(root.remote_url(), "https://git.example.com/config");
     }
 
     #[test]

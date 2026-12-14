@@ -632,7 +632,7 @@ steps {
 The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
 
 - **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). hk refuses a branch, because a branch moves and a cached copy of it would go stale without notice. An abbreviated SHA counts as a tag name, and a tag whose name contains `/` cannot be written in the URI, so name such a commit by its full SHA.
-- **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left out. A shared module can import other `.pkl` files but cannot `read()` other files from the repository.
+- **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left out. A shared module can import other `.pkl` files but cannot `read()` other files from the repository. On a filesystem that ignores letter case, as macOS and Windows usually do, a repository with two `.pkl` paths that differ only in case fails to fetch.
 - The host is a name, without a port or user. To reach a port, a user, or a different URL, use an `insteadOf` rule as shown below.
 
 The shared module amends hk's schema with `hk:/Config.pkl`, as above, or with a pinned `package://` URL when every repository must get the same schema whatever hk it has installed (see [`hk:` modules and pinned packages](#hk-scheme)).

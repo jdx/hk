@@ -257,3 +257,48 @@ PKL
     assert_success
     assert_output --partial '"shared-v1"'
 }
+
+@test "a SHA-256 repository is fetched by tag and by full SHA" {
+    sha256_remote="$REMOTE_ROOT/acme/sha256-config"
+    git init -q --object-format=sha256 "$sha256_remote"
+    cp "$REMOTE/hk.pkl" "$sha256_remote/hk.pkl"
+    mkdir -p "$sha256_remote/lib"
+    cp "$REMOTE/lib/steps.pkl" "$sha256_remote/lib/steps.pkl"
+    echo 'version = "sha256"' >"$sha256_remote/common.pkl"
+    git -C "$sha256_remote" add .
+    git -C "$sha256_remote" commit -qm sha256
+    git -C "$sha256_remote" tag v1
+    sha="$(git -C "$sha256_remote" rev-parse HEAD)"
+    assert_equal "${#sha}" 64
+
+    for ref in v1 "$sha"; do
+        echo "amends \"hk:/git/git.example.com/acme/sha256-config@$ref/hk.pkl\"" >hk.pkl
+        run hk check --all --plan
+        assert_success
+        assert_output --partial "shared-sha256"
+    done
+}
+
+@test "a repository directly under the host" {
+    git clone -q "$REMOTE" "$REMOTE_ROOT/hk-config"
+    echo 'amends "hk:/git/git.example.com/hk-config@v1/hk.pkl"' >hk.pkl
+
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v1"
+}
+
+@test "the fetch runs no hooks, even ones the user configured" {
+    mkdir -p "$TEST_TEMP_DIR/user-hooks"
+    for hook in reference-transaction post-checkout post-merge; do
+        printf '#!/bin/sh\ntouch "%s/ran-%s"\n' "$TEST_TEMP_DIR" "$hook" >"$TEST_TEMP_DIR/user-hooks/$hook"
+        chmod +x "$TEST_TEMP_DIR/user-hooks/$hook"
+    done
+    git config --global core.hooksPath "$TEST_TEMP_DIR/user-hooks"
+    _use_shared v1
+
+    run hk validate
+    assert_success
+    run find "$TEST_TEMP_DIR" -maxdepth 1 -name 'ran-*'
+    assert_output ""
+}

@@ -73,6 +73,13 @@ EXPECTED_FAILURES = {
 }
 
 
+# Fixtures in these files only resolve through hk itself, so evaluating them
+# with a bare Apple Pkl proves nothing. pkl_git_modules.bats serves its modules
+# from a git remote through `hk read`, and its "pkl reads git modules through
+# hk read" test runs Apple Pkl that way.
+SKIPPED_FILES = {"pkl_git_modules.bats"}
+
+
 @dataclass(frozen=True)
 class Heredoc:
     line: int
@@ -147,6 +154,8 @@ def bats_fixtures() -> list[Fixture]:
     fixtures: list[Fixture] = []
     found_expected_failures: set[tuple[str, str]] = set()
     for path in sorted((ROOT / "test").glob("*.bats")):
+        if path.name in SKIPPED_FILES:
+            continue
         blocks = heredocs(path)
         support_by_scope: dict[str, list[tuple[str, str]]] = {}
         for block in blocks:
