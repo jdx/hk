@@ -132,11 +132,12 @@ impl Step {
 /// memory from `contents`; nothing is written. `Ok(None)` means the patch has
 /// no hunks for `file`.
 ///
-/// `file` is relative to `base`, the directory the patch's absolute paths are
-/// made relative to. A step's `dir` can make the patch's paths relative to a
-/// subdirectory, so a file patch is for `file` when its path, with git's `a/`
-/// or `b/` prefix or without, is a trailing part of `file`. Only patches for
-/// one file are expected, as a run on that single file prints.
+/// `file` is relative to `base`, the repository root, which the patch's
+/// absolute paths are made relative to. git's `a/` and `b/` prefixes are
+/// stripped only when the patch uses them, as when hk applies a patch. A
+/// patch path that names an existing file under `base` is that file; any
+/// other path is taken as relative to the step's `dir`, which must be a
+/// directory above `file`, so `file` has to end with it.
 pub(crate) fn patch_file_in_memory(
     diff: &str,
     base: &Path,
@@ -148,20 +149,32 @@ pub(crate) fn patch_file_in_memory(
     }
     let diff = normalize_diff_paths(diff);
     let diff = relativize_diff_paths(&diff, base);
+    let strip = usize::from(strips_git_prefixes(&diff, base));
     let diff = &*end_hunks_without_final_newline(&diff);
+    let file = without_cur_dir(file);
+    let names_file = |path: &str| {
+        let path = without_cur_dir(Path::new(path));
+        if path.is_absolute() || path.as_os_str().is_empty() {
+            return false;
+        }
+        if base.join(&path).exists() {
+            path == file
+        } else {
+            file.ends_with(&path)
+        }
+    };
     let mut current: Option<String> = None;
     for file_patch in PatchSet::parse(diff, ParseOptions::unidiff()) {
         let file_patch = file_patch.map_err(|err| err.to_string())?;
         let PatchKind::Text(patch) = file_patch.patch() else {
             return Err("binary patches are not supported".into());
         };
-        let names_file = |strip: usize| match file_patch.operation().strip_prefix(strip) {
-            FileOperation::Modify { original, modified } => [original, modified]
-                .iter()
-                .any(|path| file.ends_with(Path::new(path.as_ref()))),
-            _ => false,
+        let FileOperation::Modify { original, modified } =
+            file_patch.operation().strip_prefix(strip)
+        else {
+            continue;
         };
-        if !(names_file(0) || names_file(1)) {
+        if !(names_file(&original) || names_file(&modified)) {
             continue;
         }
         let base_contents = current.as_deref().unwrap_or(contents);
@@ -169,6 +182,13 @@ pub(crate) fn patch_file_in_memory(
         current = Some(patched);
     }
     Ok(current)
+}
+
+/// `path` without `.` components, so `./x` and `x` compare equal.
+fn without_cur_dir(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|component| !matches!(component, std::path::Component::CurDir))
+        .collect()
 }
 
 /// Why a patch wasn't applied.
@@ -1194,6 +1214,28 @@ mod patch_file_in_memory_tests {
         let patch = "--- /repo/x.txt\n+++ /repo/x.txt\n@@ -1 +1 @@\n-a\n+b\n";
         let patched = patch_file_in_memory(patch, Path::new("/repo"), Path::new("x.txt"), "a\n");
         assert_eq!(patched.unwrap(), Some("b\n".to_string()));
+    }
+
+    #[test]
+    fn a_path_naming_another_existing_file_is_not_this_file() {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("main.go"), "one\ntwo\n").unwrap();
+        std::fs::create_dir_all(base.path().join("lib")).unwrap();
+        std::fs::write(base.path().join("lib/main.go"), "one\ntwo\n").unwrap();
+        let root_patch = "--- main.go\n+++ main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        let lib_patch = "--- lib/main.go\n+++ lib/main.go\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
+        for patch in [root_patch, lib_patch] {
+            let patched =
+                patch_file_in_memory(patch, base.path(), Path::new("src/main.go"), "one\ntwo\n");
+            assert_eq!(patched.unwrap(), None, "{patch}");
+        }
+        let patched = patch_file_in_memory(
+            lib_patch,
+            base.path(),
+            Path::new("lib/main.go"),
+            "one\ntwo\n",
+        );
+        assert_eq!(patched.unwrap(), Some("one\nTWO\n".to_string()));
     }
 
     #[test]

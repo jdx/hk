@@ -97,13 +97,20 @@ pub(super) async fn run_hk(
     };
     let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
     let stderr = child.stderr.take().unwrap();
+    // Read stderr to the end, so hk never writes to a closed pipe, but keep
+    // only the start of it.
     let stderr_task = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr
-            .take(MAX_STDERR_BYTES as u64)
-            .read_to_end(&mut bytes)
-            .await;
-        String::from_utf8_lossy(&bytes).into_owned()
+        let mut stderr = stderr;
+        let mut kept = Vec::new();
+        let mut buffer = [0_u8; 8192];
+        while let Ok(count) = stderr.read(&mut buffer).await {
+            if count == 0 {
+                break;
+            }
+            let room = MAX_STDERR_BYTES.saturating_sub(kept.len());
+            kept.extend_from_slice(&buffer[..count.min(room)]);
+        }
+        String::from_utf8_lossy(&kept).into_owned()
     });
     let mut result = None;
     let mut handle_line = |line: &str| {
@@ -152,6 +159,12 @@ pub(super) async fn run_hk(
         }
     };
     if let Some(result) = result {
+        // A run that failed before any step started, such as one whose
+        // configuration does not load, says why in `failure`.
+        let no_steps = result["steps"].as_array().is_none_or(Vec::is_empty);
+        if no_steps && let Some(failure) = result["failure"].as_str() {
+            return Outcome::Failed(failure.to_string());
+        }
         return Outcome::Completed(result);
     }
     let stderr = tokio::time::timeout(DRAIN_GRACE, stderr_task)

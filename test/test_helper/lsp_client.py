@@ -282,6 +282,21 @@ def scenario_reload():
     )
     diagnostics(uri, lambda d: d == [], "the finding to clear after the config change")
     print("reloaded config: finding cleared")
+
+    # A configuration that does not load is shown as an error, not as a
+    # file with no findings.
+    config.write_text('amends "missing.pkl"\n')
+    notify(
+        "workspace/didChangeWatchedFiles",
+        {"changes": [{"uri": uri_of("hk.pkl"), "type": 2}]},
+    )
+    shown = wait_for(
+        lambda m: m.get("method") == "window/showMessage",
+        "the configuration error",
+    )
+    check(shown["params"]["type"] == 1, f"not an error: {shown}")
+    check("Failed to load configuration" in shown["params"]["message"], f"wrong message: {shown}")
+    print("broken config shown as an error")
     shutdown()
 
 

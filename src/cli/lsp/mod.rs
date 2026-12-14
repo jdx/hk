@@ -697,7 +697,12 @@ impl Inner {
             }
             Outcome::Cancelled => {}
             Outcome::Failed(reason) => {
-                self.show_error_once(&format!("hk could not check {}: {reason}", path.display()));
+                // Usually the configuration failed to load, which every file
+                // of the project hits, so the error names the project.
+                self.show_error_once(&format!(
+                    "hk could not check files in {}: {reason}",
+                    project.root.display()
+                ));
                 self.finish_check(uri, generation, Some(IndexMap::new()));
             }
         }

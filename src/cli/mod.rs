@@ -326,9 +326,12 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     logger::init(level);
     if trace_enabled {
         clx::progress::set_output(ProgressOutput::Text);
+        // Stdio protocol servers own stdout: a JSON trace line there would
+        // corrupt the stream the editor or agent host reads.
+        let stdio_server = matches!(args.command, Commands::Lsp(_) | Commands::Mcp(_));
         crate::trace::init_tracing(
             json_trace,
-            output_format != crate::structured_output::OutputFormat::Human,
+            stdio_server || output_format != crate::structured_output::OutputFormat::Human,
         )?;
     }
 

@@ -92,6 +92,7 @@ exited 0"
     assert_success
     assert_output "initialized hk
 reloaded config: finding cleared
+broken config shown as an error
 exited 0"
 }
 
