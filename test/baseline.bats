@@ -535,3 +535,15 @@ EOF
     run jq -r '[.findings[].path] | unique | join(" ")' hk-baseline.json
     assert_output "a.txt b.txt"
 }
+
+@test "baseline: waiting for another update stops at the hook's timeout" {
+    SLOW=5 hk check a.txt --update-baseline &
+    slow=$!
+    sleep 1
+    awk '{ print } /\["check"\] \{/ { print "        timeout = \"1s\"" }' hk.pkl > hk.pkl.new
+    mv hk.pkl.new hk.pkl
+    run hk check b.txt --update-baseline
+    assert_failure
+    assert_output --partial "gave up waiting for another baseline update or prune to finish"
+    wait "$slow"
+}

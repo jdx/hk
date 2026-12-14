@@ -1467,6 +1467,15 @@ impl Hook {
         };
         // Loaded after `Git::new` moves to the work tree root, so a relative
         // baseline path names the same file from any directory.
+        let timeout = self
+            .timeout
+            .as_deref()
+            .map(parse_timeout)
+            .transpose()
+            .map_err(|err| eyre::eyre!("{self}: {err}"))?;
+        let timeout_message = timeout.map(|limit| format!("{self}: timed out after {limit:?}"));
+        // parse_timeout rejects limits too large for an `Instant`
+        let deadline = timeout.and_then(|limit| run_started.checked_add(limit));
         // An update or prune holds a lock in the git directory from reading
         // the baseline to writing it.
         let baseline_lock = if matches!(
@@ -1484,34 +1493,26 @@ impl Hook {
         } else {
             Ok(None)
         };
-        let baseline = match baseline_lock.and_then(|lock| load_baseline(&opts, run_type, lock)) {
-            Ok(baseline) => baseline,
-            Err(err) => {
-                crate::structured_output::emit_error_run(
-                    output_format,
-                    &self.name,
-                    started_at,
-                    run_started.elapsed().as_millis(),
-                    err.to_string(),
-                    reports,
-                )
-                .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
-                return Err(err);
-            }
-        };
+        let baseline =
+            match baseline_lock.and_then(|lock| load_baseline(&opts, run_type, lock, deadline)) {
+                Ok(baseline) => baseline,
+                Err(err) => {
+                    crate::structured_output::emit_error_run(
+                        output_format,
+                        &self.name,
+                        started_at,
+                        run_started.elapsed().as_millis(),
+                        err.to_string(),
+                        reports,
+                    )
+                    .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
+                    return Err(err);
+                }
+            };
         // A hook timeout cancels the run like Ctrl-C does, so running steps stop and the
         // stash is restored, then the hook fails with the timeout rather than "cancelled".
         // The limit counts from the start of the run, so slow setup uses it up too.
         let timed_out = Arc::new(AtomicBool::new(false));
-        let timeout = self
-            .timeout
-            .as_deref()
-            .map(parse_timeout)
-            .transpose()
-            .map_err(|err| eyre::eyre!("{self}: {err}"))?;
-        let timeout_message = timeout.map(|limit| format!("{self}: timed out after {limit:?}"));
-        // parse_timeout rejects limits too large for an `Instant`
-        let deadline = timeout.and_then(|limit| run_started.checked_add(limit));
         // Changes an earlier, killed run left in the stash, before this run stashes more
         {
             let mut repo = repo.lock().await;
@@ -2804,6 +2805,7 @@ fn load_baseline(
     opts: &HookOptions,
     run_type: RunType,
     lock: Option<(PathBuf, Option<u32>)>,
+    deadline: Option<Instant>,
 ) -> Result<Option<Arc<crate::baseline::Run>>> {
     use crate::baseline::{Baseline, Mode, Run};
     let mode = opts.baseline_mode;
@@ -2824,7 +2826,7 @@ fn load_baseline(
         return Ok(None);
     }
     let lock = match lock {
-        Some((lock_path, shared_mode)) => Some(lock_baseline(&lock_path, shared_mode)?),
+        Some((lock_path, shared_mode)) => Some(lock_baseline(&lock_path, shared_mode, deadline)?),
         None => None,
     };
     let baseline = match Baseline::load(&path)? {
@@ -2854,26 +2856,45 @@ fn load_baseline(
 }
 
 /// Lock `path` for a baseline update or prune, waiting for another one to
-/// finish.
-fn lock_baseline(path: &Path, shared_mode: Option<u32>) -> Result<std::fs::File> {
+/// finish until the hook's deadline, or [`BASELINE_LOCK_WAIT`] without one.
+fn lock_baseline(
+    path: &Path,
+    shared_mode: Option<u32>,
+    deadline: Option<Instant>,
+) -> Result<std::fs::File> {
     let file = crate::stash_lock::open_lock_file(path, shared_mode)
         .wrap_err_with(|| format!("failed to open baseline lock {}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
+    let give_up = deadline.unwrap_or_else(|| Instant::now() + BASELINE_LOCK_WAIT);
+    let mut waiting = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(err)) => {
+                return Err(err).wrap_err_with(|| format!("failed to lock {}", path.display()));
+            }
+        }
+        if Instant::now() >= give_up {
+            eyre::bail!(
+                "gave up waiting for another baseline update or prune to finish; it holds {}",
+                path.display()
+            );
+        }
+        if !waiting {
+            waiting = true;
             info!(
                 "waiting for another baseline update or prune to finish (it holds {})",
                 path.display()
             );
-            file.lock()
-                .wrap_err_with(|| format!("failed to lock {}", path.display()))?;
         }
-        Err(std::fs::TryLockError::Error(err)) => {
-            return Err(err).wrap_err_with(|| format!("failed to lock {}", path.display()));
-        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    Ok(file)
 }
+
+/// How long an update or prune waits for another to finish when the hook
+/// has no `timeout`. A step that itself runs an update would otherwise wait
+/// on its own run forever.
+const BASELINE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String, SkipReason> {
     let mut m: IndexMap<String, SkipReason> = IndexMap::new();
