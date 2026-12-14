@@ -374,3 +374,15 @@ PKL
         assert_output --regexp '^drwx------'
     done
 }
+
+@test "a SHA-1 repository is fetched when the user's default is SHA-256" {
+    git config --global init.defaultObjectFormat sha256
+    _use_shared v1
+    run hk validate
+    assert_success
+
+    rm -rf "$HK_CACHE_DIR/git"
+    git config --global --unset init.defaultObjectFormat
+    GIT_DEFAULT_HASH=sha256 run hk validate
+    assert_success
+}

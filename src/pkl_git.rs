@@ -318,13 +318,13 @@ fn init_and_fetch(
     module: &GitModule,
     format: &str,
 ) -> Result<String, String> {
-    let mut args = vec!["init", "--bare", "--quiet", "--template="];
-    // SHA-1 is the default; git before 2.29 does not know the option.
-    let object_format = format!("--object-format={format}");
-    if format != "sha1" {
-        args.push(&object_format);
-    }
-    git_strs(git_dir, &args).map_err(|err| {
+    // GIT_DEFAULT_HASH overrides the user's own default
+    // (`init.defaultObjectFormat`), and git before 2.29, which knows no
+    // other format and rejects `--object-format`, ignores it.
+    let mut init = git_command(git_dir);
+    init.env("GIT_DEFAULT_HASH", format)
+        .args(["init", "--bare", "--quiet", "--template="]);
+    run(init).map_err(|err| {
         format!(
             "failed to fetch {}: `git init` failed: {err}",
             module.display_repo()
