@@ -26,7 +26,8 @@ phpstan = new Config.Step {
     local const testMaker = new helpers.TestMaker {
       filename = "test.php"
       extra_files {
-        ["phpstan.neon"] = """
+        ["phpstan.neon"] =
+          """
           parameters:
             level: 0
             tmpDir: .phpstan-tmp
