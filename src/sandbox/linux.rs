@@ -197,7 +197,9 @@ fn probe_checks(dir: &Path, writable: &[OsString]) -> Result<(), String> {
     Ok(())
 }
 
-fn handled_fs(abi: u32) -> u64 {
+/// The filesystem rights the ruleset handles. With `network`, connecting to
+/// UNIX sockets is left alone, as the seccomp filter leaves `AF_UNIX` alone.
+fn handled_fs(abi: u32, network: bool) -> u64 {
     let mut rights = FS_WRITE_FILE
         | FS_REMOVE_DIR
         | FS_REMOVE_FILE
@@ -214,7 +216,7 @@ fn handled_fs(abi: u32) -> u64 {
     if abi >= 3 {
         rights |= FS_TRUNCATE;
     }
-    if abi >= 9 {
+    if abi >= 9 && !network {
         rights |= FS_RESOLVE_UNIX;
     }
     rights
@@ -234,11 +236,12 @@ fn handled_net(abi: u32, network: bool) -> u64 {
     rights
 }
 
-fn scoped(abi: u32) -> u64 {
-    if abi >= 6 {
-        SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL
-    } else {
-        0
+/// Signals stay scoped either way; abstract UNIX sockets only without `network`.
+fn scoped(abi: u32, network: bool) -> u64 {
+    match (abi >= 6, network) {
+        (false, _) => 0,
+        (true, false) => SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL,
+        (true, true) => SCOPE_SIGNAL,
     }
 }
 
@@ -317,11 +320,11 @@ pub(crate) fn enforce(writable: &[OsString], network: bool) -> Result<(), String
             "the kernel's Landlock ABI is {abi}; hk needs ABI {MIN_ABI} (Linux 6.2) or newer"
         ));
     }
-    let handled = handled_fs(abi);
+    let handled = handled_fs(abi, network);
     let attr = RulesetAttr {
         handled_access_fs: handled,
         handled_access_net: handled_net(abi, network),
-        scoped: scoped(abi),
+        scoped: scoped(abi, network),
     };
     // Pass only the fields this ABI knows: an older kernel rejects a larger
     // struct with nonzero fields it does not understand.
@@ -582,15 +585,17 @@ mod tests {
 
     #[test]
     fn handled_rights_follow_the_abi() {
-        assert_eq!(handled_fs(1) & (FS_REFER | FS_TRUNCATE), 0);
-        assert_ne!(handled_fs(3) & FS_TRUNCATE, 0);
-        assert_eq!(handled_fs(8) & FS_RESOLVE_UNIX, 0);
-        assert_ne!(handled_fs(9) & FS_RESOLVE_UNIX, 0);
+        assert_eq!(handled_fs(1, false) & (FS_REFER | FS_TRUNCATE), 0);
+        assert_ne!(handled_fs(3, false) & FS_TRUNCATE, 0);
+        assert_eq!(handled_fs(8, false) & FS_RESOLVE_UNIX, 0);
+        assert_ne!(handled_fs(9, false) & FS_RESOLVE_UNIX, 0);
+        assert_eq!(handled_fs(9, true) & FS_RESOLVE_UNIX, 0);
         assert_eq!(handled_net(3, false), 0);
         assert_eq!(handled_net(4, false), NET_BIND_TCP | NET_CONNECT_TCP);
         assert_eq!(handled_net(10, true), 0);
-        assert_eq!(scoped(5), 0);
-        assert_eq!(scoped(6), SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL);
+        assert_eq!(scoped(5, false), 0);
+        assert_eq!(scoped(6, false), SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL);
+        assert_eq!(scoped(6, true), SCOPE_SIGNAL);
     }
 
     #[test]

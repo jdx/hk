@@ -481,9 +481,11 @@ impl Step {
         };
         // Under --sandbox, a command declared `read` runs in the OS sandbox.
         let sandbox = if ctx.hook_ctx.sandbox && run_cmd.effect() == Some(CommandEffect::Read) {
+            let root = std::env::current_dir()?;
             Some(
                 crate::sandbox::CommandSandbox::new(
-                    &std::env::current_dir()?,
+                    &root,
+                    &[&root],
                     &self.sandbox_writable,
                     self.sandbox_network,
                 )
@@ -698,10 +700,21 @@ impl Step {
                     // The shell exits 127 with a "not found" message when the
                     // tool is missing. Record it before a check-first command
                     // returns, so that run ends with the install hint too.
-                    let tool_missing = e.3.status.code() == Some(COMMAND_NOT_FOUND_EXIT_CODE)
-                        && e.3.combined_output.contains("not found");
+                    let tool_missing = (e.3.status.code() == Some(COMMAND_NOT_FOUND_EXIT_CODE)
+                        && e.3.combined_output.contains("not found"))
+                        || (sandbox.is_some()
+                            && crate::sandbox::program_not_found(
+                                e.3.status.code(),
+                                &e.3.combined_output,
+                            ));
                     if tool_missing {
-                        ctx.hook_ctx.mark_missing_tool(&self.name, None);
+                        // A sandboxed argv command is started by the sandbox
+                        // launcher, which reports its program as not found.
+                        let program = match (&rendered_command, &sandbox) {
+                            (RenderedCommand::Argv(argv), Some(_)) => Some(argv[0].as_str()),
+                            _ => None,
+                        };
+                        ctx.hook_ctx.mark_missing_tool(&self.name, program);
                     }
                     if job.check_first && matches!(job.run_type, RunType::Check) {
                         Err(Error::CheckListFailed {

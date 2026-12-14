@@ -1,7 +1,7 @@
 ---
 title: "hk run post-rewrite"
 description: "The cargo it takes and the flags ye can fly with hk run post-rewrite."
-sourceHash: 32ba07002926
+sourceHash: 25646644297c
 pirateUntranslated: 3
 ---
 
@@ -43,7 +43,7 @@ Run the post-rewrite hook, the bosun's pipe that calls all hands after a rewrite
 - **`--no-stage`** — Disable auto-staging of fixed files: mended cargo stays on the dock, unstaged
 - **`--pr`** — Run only on the cargo changed in the current PR or branch (a shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before anything runs
-- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access
+- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory and `sandbox_writable`, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
 - **`--sarif <PATH>`** — Write normalized diagnostics as SARIF: what the lookouts sang out
 - **`--skip-step <STEP>`** — Skip specific step(s): those hands sit this one out
 - **`--stage`** — Enable auto-staging of fixed files: mended cargo is loaded aboard

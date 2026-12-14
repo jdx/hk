@@ -42,7 +42,7 @@ Run the pre-rebase hook
 - **`--no-stage`** — Disable auto-staging of fixed files
 - **`--pr`** — Check only files changed in the current PR/branch (shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before execution
-- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access
+- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory and `sandbox_writable`, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
 - **`--sarif <PATH>`** — Write normalized diagnostics as SARIF
 - **`--skip-step <STEP>`** — Skip specific step(s)
 - **`--stage`** — Enable auto-staging of fixed files

@@ -1,6 +1,6 @@
 ---
 description: Rig yer Git hooks, learn how hk picks the staged cargo, and command the fixes, the stowing of the hold, and the order the hands work in.
-sourceHash: 9b75fe7e469c
+sourceHash: cc1173166bbd
 ---
 
 # Git hooks and stowing the hold
@@ -13,7 +13,7 @@ To rig the hooks, see [getting started](/getting_started#install-hooks).
 
 A step's `check` command should report problems without editing files: a lookout looks and touches nothing. Its `fix` command may edit them. A hook with `fix = true` works the fix workflow; steps with only a check command can still inspect the cargo.
 
-hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But by default hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands. With the experimental [`--sandbox`](/security#sandbox), a check declared `effect = "read"` that tries to edit files fails instead.
+hk takes read locks for checks and write locks for fixes. These lashings coordinate the hands that pick the same files. But by default hk does not sandbox commands or catch every write a step never declared, so a check that edits files can interfere with the other hands. With the experimental [`--sandbox`](/security#sandbox), the operating system refuses a check declared `effect = "read"` any write outside its temp directory and `sandbox_writable` paths, so the files it inspects lie untouched. The check fails if its tool owns up to the refused write; one that shrugs it off still passes.
 
 Use [structured output and command effects](/agents) when ye wire checks into clockwork hands (coding agents) or other automation.
 
@@ -99,7 +99,7 @@ Linters still work on whole files. Loading one hunk aboard does not keep a forma
 | `"patch-file"`      | For now, another name for the Git stash implementation |
 | `"none"` or `false` | Leave unstaged work where it lies                      |
 
-A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no stash setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash); for yer own clone, `git config hk.stash`.
+A hook defaults to `"none"`, with one exception: when the config has top-level `steps` (the setup `hk init` creates), hk fills in `"git"` for `pre-commit`, even a `pre-commit` hook ye define yerself with no `stash` setting. Set `stash = "none"` on the hook to leave unstaged work where it lies. To change course for a single run, use `--stash` or [`HK_STASH`](/environment_variables#hk-stash); for yer own clone, `git config hk.stash`.
 
 Untracked files are stowed along with the rest by default. `HK_STASH_UNTRACKED=0` or `git config hk.stashUntracked false` also stops hk discovering them, which can help on very large worktrees but changes which files get picked. It also means hk does not load aboard new files that a sailmaker creates, even ones matching an explicit [`stage`](/configuration) glob; load those yerself with `git add`. When `HK_STASH_UNTRACKED` is set, it outranks `hk.stashUntracked`, so `HK_STASH_UNTRACKED=1` keeps discovery on.
 

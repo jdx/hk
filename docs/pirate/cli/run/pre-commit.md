@@ -1,7 +1,7 @@
 ---
 title: "hk run pre-commit"
 description: "Inspect the hook's passage plan first. A real run can fix, stage, and stash files, just as its configuration orders."
-sourceHash: 7f4b9192e0a5
+sourceHash: cdbdc4f38c65
 pirateUntranslated: 3
 ---
 
@@ -43,7 +43,7 @@ Run the pre-commit hook, the bosun's pipe that calls all hands before she sets s
 - **`--no-stage`** — Disable auto-staging of fixed files: mended cargo stays on the dock, unstaged
 - **`--pr`** — Run only on the cargo changed in the current PR or branch (a shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before anything runs
-- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes and network access
+- **`--sandbox`** — Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory and `sandbox_writable`, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces
 - **`--sarif <PATH>`** — Write normalized diagnostics as SARIF: what the lookouts sang out
 - **`--skip-step <STEP>`** — Skip specific step(s): those hands sit this one out
 - **`--stage`** — Enable auto-staging of fixed files: mended cargo is loaded aboard

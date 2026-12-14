@@ -69,7 +69,8 @@ pub(crate) fn preflight() -> Result<()> {
         }
         Err(reason) => Err(eyre::eyre!(
             "--sandbox: cannot enforce read-only commands on this system: {reason}\n\
-             hk refused to run any step. Run without --sandbox (or HK_SANDBOX) to run them unsandboxed."
+             hk refused to run any step. To run them unsandboxed, drop --sandbox, unset HK_SANDBOX, \
+             and unset hk.sandbox (git config --unset hk.sandbox, with --global or --system where it is set)."
         )),
     }
 }
@@ -82,23 +83,43 @@ pub(crate) struct CommandSandbox {
 }
 
 impl CommandSandbox {
-    /// A sandbox for a command run from the work tree `root`, which may also
-    /// write to `writable` (relative to `root`, absolute, or `~/`-prefixed).
+    /// A sandbox for a command run from `cwd`, which may also write to
+    /// `writable` (relative to `cwd`, absolute, or `~/`-prefixed).
     ///
     /// A writable path that does not exist is created as a directory. A path
-    /// that is `root` or one of its parents is refused: it would make the
-    /// whole work tree writable.
-    pub(crate) fn new(root: &Path, writable: &[String], network: bool) -> Result<Self> {
+    /// that is one of the `protected` directories (the work tree) or one of
+    /// their parents is refused: it would make the whole work tree writable.
+    /// So is a `TMPDIR` inside one, where the command's temp directory would be.
+    pub(crate) fn new(
+        cwd: &Path,
+        protected: &[&Path],
+        writable: &[String],
+        network: bool,
+    ) -> Result<Self> {
+        let cwd = cwd.canonicalize()?;
+        let protected = protected
+            .iter()
+            .map(|path| path.canonicalize())
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let temp_root = std::env::temp_dir();
+        let temp_root = temp_root.canonicalize().unwrap_or(temp_root);
+        if let Some(root) = protected.iter().find(|root| temp_root.starts_with(root)) {
+            eyre::bail!(
+                "the temp directory {} is inside the work tree {}, so a sandboxed command \
+                 could write to the work tree through it; set TMPDIR to a directory outside it",
+                temp_root.display(),
+                root.display()
+            );
+        }
         let tmp = tempfile::Builder::new().prefix("hk-sandbox-").tempdir()?;
-        let root = root.canonicalize()?;
         let mut paths = Vec::with_capacity(writable.len());
         for entry in writable {
-            let path = resolve(&root, entry);
+            let path = resolve(&cwd, entry);
             if !path.exists() {
                 std::fs::create_dir_all(&path)?;
             }
             let path = path.canonicalize()?;
-            if root.starts_with(&path) {
+            if let Some(root) = protected.iter().find(|root| root.starts_with(&path)) {
                 eyre::bail!(
                     "sandbox_writable entry {entry:?} ({}) contains the work tree {}; \
                      list the directories inside it the command writes to",
@@ -183,6 +204,15 @@ fn resolve(root: &Path, entry: &str) -> PathBuf {
     }
 }
 
+/// Whether a sandboxed command failed because its program was not found.
+/// hk's Linux launcher exits 127 with "not found", as a shell does, which
+/// the caller already recognizes; macOS's `sandbox-exec` exits 71 (EX_OSERR).
+pub(crate) fn program_not_found(code: Option<i32>, output: &str) -> bool {
+    code == Some(71)
+        && output.contains("sandbox-exec: execvp() of")
+        && output.contains("No such file or directory")
+}
+
 /// Words in a failed command's output that suggest the sandbox refused
 /// something. hk cannot see the denial itself, so the hint says "may".
 pub(crate) fn looks_denied(output: &str) -> bool {
@@ -208,7 +238,7 @@ mod tests {
         let root = dir.path().join("repo");
         std::fs::create_dir_all(&root).unwrap();
         for entry in [".", "..", root.to_str().unwrap()] {
-            let err = CommandSandbox::new(&root, &[entry.to_string()], false)
+            let err = CommandSandbox::new(&root, &[&root], &[entry.to_string()], false)
                 .err()
                 .unwrap_or_else(|| panic!("{entry} was accepted"));
             assert!(err.to_string().contains("contains the work tree"), "{err}");
@@ -218,12 +248,42 @@ mod tests {
     #[test]
     fn creates_a_missing_writable_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let sandbox = CommandSandbox::new(dir.path(), &[".cache/tool".to_string()], false).unwrap();
+        let sandbox = CommandSandbox::new(
+            dir.path(),
+            &[dir.path()],
+            &[".cache/tool".to_string()],
+            false,
+        )
+        .unwrap();
         assert!(dir.path().join(".cache/tool").is_dir());
         assert_eq!(
             sandbox.writable,
             vec![dir.path().join(".cache/tool").canonicalize().unwrap()]
         );
+    }
+
+    #[test]
+    fn protects_every_given_root() {
+        // `hk test` runs in a fixture directory but protects the repository too.
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, repo) = (dir.path().join("fixture"), dir.path().join("repo"));
+        std::fs::create_dir_all(&fixture).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo_entry = repo.to_str().unwrap().to_string();
+        let entries = std::slice::from_ref(&repo_entry);
+        assert!(CommandSandbox::new(&fixture, &[&fixture], entries, false).is_ok());
+        let err = CommandSandbox::new(&fixture, &[&fixture, &repo], &[repo_entry], false)
+            .err()
+            .expect("the repository was accepted");
+        assert!(err.to_string().contains("contains the work tree"), "{err}");
+    }
+
+    #[test]
+    fn recognizes_sandbox_exec_not_finding_the_program() {
+        let output = "sandbox-exec: execvp() of 'ruff' failed: No such file or directory";
+        assert!(program_not_found(Some(71), output));
+        assert!(!program_not_found(Some(1), output));
+        assert!(!program_not_found(Some(71), "ruff: error"));
     }
 
     #[test]

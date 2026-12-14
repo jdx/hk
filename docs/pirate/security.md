@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: ad440ec7d2c4
+sourceHash: c514316fbf1d
 ---
 
 # Security model: the ship's defences
@@ -78,7 +78,7 @@ So `--safe` helps keep a clockwork hand or automation from running commands yer 
 
 ## The read-only sandbox (experimental) {#sandbox}
 
-`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and refuses network access. A hand inspecting the cargo that tries to edit the files it inspects fails instead of changing them:
+`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A hand inspecting the cargo that tries to edit the files it inspects leaves them untouched, and fails if its tool owns up to the refused write:
 
 ```sh
 hk check --all --sandbox
@@ -126,7 +126,7 @@ It needs Linux 6.2 or newer (Landlock ABI 3) with Landlock enabled (it is listed
 
 ```text
 Error: --sandbox: cannot enforce read-only commands on this system: the kernel's Landlock ABI is 2; hk needs ABI 3 (Linux 6.2) or newer
-hk refused to run any step. Run without --sandbox (or HK_SANDBOX) to run them unsandboxed.
+hk refused to run any step. To run them unsandboxed, drop --sandbox, unset HK_SANDBOX, and unset hk.sandbox (git config --unset hk.sandbox, with --global or --system where it is set).
 ```
 
 Enforced on every supported kernel:
@@ -195,7 +195,7 @@ Refit the builtin to add one:
 }
 ```
 
-Two of the standing crew write to the very files they inspect, so their read commands fail under the sandbox whatever ye allow: `python_check_ast` (`python3 -m py_compile` writes `__pycache__` next to each file) and `tombi_format` (`tombi format --check` opens each file for writing).
+Two of the standing crew write beside or into the very files they inspect. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each inspected directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`). `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the inspected files themselves are writable, which scuttles the sandbox.
 
 ## What hk does not do {#limits}
 

@@ -77,7 +77,7 @@ So `--safe` helps keep an agent or automation from running commands your configu
 
 ## The read-only sandbox (experimental) {#sandbox}
 
-`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and refuses network access. A check that tries to edit the files it checks fails instead of changing them:
+`--sandbox` makes the operating system enforce `effect = "read"`. Every command declared `read` runs in a sandbox that refuses writes outside its own temp directory and the step's [`sandbox_writable`](#sandbox-writable) paths, and refuses network access unless the step sets `sandbox_network`. A check that tries to edit the files it checks leaves them unchanged, and fails if its tool reports the refused write:
 
 ```sh
 hk check --all --sandbox
@@ -125,7 +125,7 @@ It needs Linux 6.2 or newer (Landlock ABI 3) with Landlock enabled (it is listed
 
 ```text
 Error: --sandbox: cannot enforce read-only commands on this system: the kernel's Landlock ABI is 2; hk needs ABI 3 (Linux 6.2) or newer
-hk refused to run any step. Run without --sandbox (or HK_SANDBOX) to run them unsandboxed.
+hk refused to run any step. To run them unsandboxed, drop --sandbox, unset HK_SANDBOX, and unset hk.sandbox (git config --unset hk.sandbox, with --global or --system where it is set).
 ```
 
 Enforced on every supported kernel:
@@ -194,7 +194,7 @@ Amend the builtin to add one:
 }
 ```
 
-Two builtins write to the files they check, so their read commands fail under the sandbox whatever you allow: `python_check_ast` (`python3 -m py_compile` writes `__pycache__` next to each file) and `tombi_format` (`tombi format --check` opens each file for writing).
+Two builtins write beside or into the files they check. `python_check_ast` (`python3 -m py_compile`) writes `__pycache__` next to each file, so it works only with each checked directory's `__pycache__` in `sandbox_writable` (`pkg/__pycache__` for `pkg/a.py`). `tombi_format` (`tombi format --check`) opens each file for writing, so it fails unless the checked files themselves are writable, which defeats the sandbox.
 
 ## What hk does not do {#limits}
 

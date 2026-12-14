@@ -2204,7 +2204,10 @@ impl Hook {
             && let Ok(json) = hook_ctx.timing.to_json_string()
         {
             let sandbox = (hook_ctx.sandbox && report.effect() == Some(CommandEffect::Read))
-                .then(|| crate::sandbox::CommandSandbox::new(&std::env::current_dir()?, &[], false))
+                .then(|| {
+                    let root = std::env::current_dir()?;
+                    crate::sandbox::CommandSandbox::new(&root, &[&root], &[], false)
+                })
                 .transpose();
             match sandbox.and_then(|sandbox| {
                 let runner = report_runner(report, sandbox.as_ref())?;

@@ -84,6 +84,9 @@ pub(crate) fn profile(writable: usize, network: bool) -> String {
         p.push_str(&format!("\n  (subpath (param \"W{i}\"))"));
     }
     p.push_str(")\n");
+    // cfprefsd writes preferences for its clients, so file-write* does not
+    // cover them. Reads still go through it.
+    p.push_str("(deny user-preference-write)\n");
     // Devices a step writes to without touching a file.
     p.push_str(
         "(allow file-write-data file-ioctl\n  \

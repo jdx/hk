@@ -16,6 +16,11 @@ setup() {
 }
 
 teardown() {
+    # A socket server a test started, if the test stopped before reaping it.
+    if [ -n "${server:-}" ]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
     _common_teardown
 }
 
@@ -101,6 +106,16 @@ EOF
     run hk check --all --sandbox
     assert_failure
     assert_output --partial "contains the work tree"
+    assert_equal "$(cat tracked.txt)" original
+}
+
+@test "a TMPDIR inside the work tree is refused" {
+    write_config '["edit"] { check = new CommandSpec { command = "echo changed > \"$TMPDIR/../tracked.txt\""; effect = "read" } }'
+    mkdir tmp
+
+    TMPDIR="$PWD/tmp" run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "is inside the work tree"
     assert_equal "$(cat tracked.txt)" original
 }
 
@@ -192,7 +207,63 @@ EOF
     # Outside the sandbox the same client reaches the server.
     python3 client.py "$sock"
     wait "$server"
+    server=
     assert_equal "$(cat escaped.txt)" changed
+}
+
+@test "sandbox_network also allows UNIX sockets to a process outside the sandbox" {
+    [ "$(uname -s)" = Linux ] || skip "abstract UNIX sockets are Linux-only"
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    # Landlock scopes abstract sockets from Linux 6.12; sandbox_network lifts
+    # that, as it lifts the seccomp filter on AF_UNIX.
+    cat >server.py <<'EOF'
+import socket, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind("\0" + sys.argv[1])
+server.listen(1)
+open(sys.argv[1] + ".ready", "w").close()
+conn, _ = server.accept()
+print(conn.recv(100).decode())
+EOF
+    cat >client.py <<'EOF'
+import socket, sys
+client = socket.socket(socket.AF_UNIX)
+client.connect("\0" + sys.argv[1])
+client.sendall(b"hello")
+print("connected")
+EOF
+    name="hk-sandbox-test-$$-$BATS_TEST_NUMBER"
+    python3 server.py "$name" >server.out &
+    server=$!
+    for _ in $(seq 50); do [ -e "$name.ready" ] && break; sleep 0.1; done
+    assert_file_exists "$name.ready"
+    write_config "[\"online\"] { sandbox_network = true; check = new CommandSpec { command = \"python3 client.py $name\"; effect = \"read\" } }"
+
+    run hk check --all --sandbox
+    assert_success
+    assert_output --partial "connected"
+    wait "$server"
+    server=
+    assert_equal "$(cat server.out)" hello
+}
+
+@test "a read command cannot write preferences on macOS" {
+    [ "$(uname -s)" = Darwin ] || skip "preferences are macOS-only"
+    domain="dev.hk.sandbox-test.$$.$BATS_TEST_NUMBER"
+    write_config "[\"prefs\"] { check = new CommandSpec { command = \"defaults write $domain key changed; defaults read -g >/dev/null && echo read-ok\"; effect = \"read\" } }"
+
+    run hk check --all --sandbox
+    assert_output --partial "read-ok"
+    # cfprefsd may report success to the client; the domain must stay empty.
+    run defaults read "$domain" key
+    defaults delete "$domain" 2>/dev/null || true
+    assert_failure
+
+    # Outside the sandbox the same write lands.
+    defaults write "$domain" key changed
+    run defaults read "$domain" key
+    defaults delete "$domain" 2>/dev/null || true
+    assert_output changed
 }
 
 @test "hk test sandboxes the check it reruns after a diff" {
@@ -225,6 +296,18 @@ PKL
     assert_failure
     HK_SANDBOX=1 run hk test
     assert_success
+}
+
+@test "a missing sandboxed argv program still suggests its mise tools" {
+    write_config '["lint"] { check = new CommandSpec { command = new Command { argv = List("ruff", "check", "tracked.txt") }; effect = "read" } }'
+    PATH="$(dirname "$(command -v hk)"):$(dirname "$(command -v git)"):/usr/bin:/bin"
+    if command -v ruff >/dev/null; then
+        skip "ruff is installed"
+    fi
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "mise use ruff"
 }
 
 @test "an unsupported kernel fails closed before any step runs" {
@@ -272,6 +355,51 @@ EOF
     assert_output --partial "cannot enforce read-only commands"
     assert_output --partial "the sandbox probe failed"
     assert_file_not_exists ran.txt
+}
+
+@test "a read command cannot write into the memory of a process outside the sandbox" {
+    [ "$(uname -s)" = Linux ] || skip "process_vm_writev is Linux-only"
+    command -v python3 >/dev/null || skip "python3 is not installed"
+    # The target lets any process trace it, so only Landlock (not Yama)
+    # stands between it and the sandboxed writer.
+    cat >target.py <<'EOF'
+import ctypes, os, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl(0x59616D61, ctypes.c_ulong(2**64 - 1), 0, 0, 0)  # PR_SET_PTRACER_ANY
+buf = ctypes.create_string_buffer(b"original", 16)
+open(sys.argv[1], "w").write(f"{os.getpid()} {ctypes.addressof(buf)}")
+for _ in range(300):
+    time.sleep(0.1)
+    if buf.value != b"original":
+        break
+print(buf.value.decode())
+EOF
+    cat >writer.py <<'EOF'
+import ctypes, os, sys
+pid, addr = map(int, open(sys.argv[1]).read().split())
+libc = ctypes.CDLL(None, use_errno=True)
+class iovec(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_void_p), ("len", ctypes.c_size_t)]
+data = ctypes.create_string_buffer(b"changed\0", 8)
+local, remote = iovec(ctypes.addressof(data), 8), iovec(addr, 8)
+if libc.process_vm_writev(pid, ctypes.byref(local), 1, ctypes.byref(remote), 1, 0) < 0:
+    sys.exit(os.strerror(ctypes.get_errno()))
+EOF
+    info="$BATS_TEST_TMPDIR/target"
+    python3 target.py "$info" >target.out &
+    server=$!
+    for _ in $(seq 50); do [ -s "$info" ] && break; sleep 0.1; done
+    write_config "[\"poke\"] { check = new CommandSpec { command = \"python3 writer.py $info\"; effect = \"read\" } }"
+
+    run hk check --all --sandbox
+    assert_failure
+    assert_output --partial "Operation not permitted"
+
+    # Outside the sandbox the same writer changes the target.
+    python3 writer.py "$info"
+    wait "$server"
+    server=
+    assert_equal "$(cat target.out)" changed
 }
 
 @test "the launcher refuses to type into the terminal" {

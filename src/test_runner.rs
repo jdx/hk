@@ -48,8 +48,16 @@ fn test_sandbox(
     {
         return Ok(None);
     }
-    crate::sandbox::CommandSandbox::new(base_dir, &step.sandbox_writable, step.sandbox_network)
-        .map(Some)
+    // Relative allowances resolve against the test's directory, which with
+    // `tmpdir` is a fixture outside the repository; both are protected.
+    let root = git_util::find_work_tree_root();
+    crate::sandbox::CommandSandbox::new(
+        base_dir,
+        &[base_dir, &root],
+        &step.sandbox_writable,
+        step.sandbox_network,
+    )
+    .map(Some)
 }
 
 /// Like `execute_cmd`, and also returns stdout and stderr interleaved as hk's own check runs
