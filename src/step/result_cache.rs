@@ -42,6 +42,8 @@ pub struct Inputs<'a> {
     pub tools: &'a [String],
     /// The `PATH` the command sees, for resolving `tools`; `None` for hk's own.
     pub path: Option<&'a str>,
+    /// The `PATHEXT` the command sees on Windows; `None` for hk's own.
+    pub pathext: Option<&'a str>,
     /// Configuration file names the tool looks for beside each file it reads
     /// and in every parent directory, added to the files in the key.
     pub config: &'a [String],
@@ -104,7 +106,10 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     let tools = inputs
         .tools
         .iter()
-        .map(|tool| Ok((tool, tool_identity(tool, inputs.path, inputs.dir)?)))
+        .map(|tool| {
+            let identity = tool_identity(tool, inputs.path, inputs.pathext, inputs.dir)?;
+            Ok((tool, identity))
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut buf = Vec::new();
     add(&mut buf, "hk", env!("CARGO_PKG_VERSION").as_bytes());
@@ -182,8 +187,13 @@ fn config_files(names: &[String], files: &[PathBuf], dir: &Path) -> Result<Vec<P
 /// What a tool's results depend on besides its arguments and inputs: the
 /// executable `name` runs as, with its size, modification time and (on Unix)
 /// inode, so installing another version, in place or elsewhere, changes it.
-fn tool_identity(name: &str, path: Option<&str>, dir: &Path) -> Result<String> {
-    let real = resolve_tool(name, path, dir)?;
+fn tool_identity(
+    name: &str,
+    path: Option<&str>,
+    pathext: Option<&str>,
+    dir: &Path,
+) -> Result<String> {
+    let real = resolve_tool(name, path, pathext, dir)?;
     let meta = std::fs::metadata(&real)?;
     let modified = meta
         .modified()?
@@ -208,9 +218,13 @@ fn tool_identity(name: &str, path: Option<&str>, dir: &Path) -> Result<String> {
 ///
 /// A mise shim could be followed with `mise which`, but that costs about as
 /// much as the shim launch a skipped check saves.
-fn resolve_tool(name: &str, path: Option<&str>, dir: &Path) -> Result<PathBuf> {
-    let found =
-        find_on_path(name, path, dir).ok_or_else(|| eyre::eyre!("{name} is not on PATH"))?;
+fn resolve_tool(
+    name: &str,
+    path: Option<&str>,
+    pathext: Option<&str>,
+    dir: &Path,
+) -> Result<PathBuf> {
+    let found = find_on_path(name, path, pathext, dir)?;
     let real = std::fs::canonicalize(&found)?;
     let in_shims = found
         .parent()
@@ -265,31 +279,57 @@ fn is_script(path: &Path) -> Result<bool> {
 
 /// The executable `name` runs as on `path` (hk's `PATH` when `None`), with
 /// relative entries taken from `dir`, as the command would find it.
-fn find_on_path(name: &str, path: Option<&str>, dir: &Path) -> Option<PathBuf> {
+///
+/// On Windows, `cmd.exe` looks in the working directory before `PATH`, and
+/// both it and a directly started program try the step's `PATHEXT`. When the
+/// working directory holds a match that `PATH` alone would not pick, which of
+/// the two runs depends on how the command starts, so the tool is not keyed.
+fn find_on_path(
+    name: &str,
+    path: Option<&str>,
+    pathext: Option<&str>,
+    dir: &Path,
+) -> Result<PathBuf> {
     let program = Path::new(name);
-    let candidates = |base: PathBuf| -> Vec<PathBuf> {
+    let extensions = || -> Vec<String> {
         if cfg!(windows) && program.extension().is_none() {
-            std::env::var("PATHEXT")
-                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+            pathext
+                .map(str::to_string)
+                .or_else(|| std::env::var("PATHEXT").ok())
+                .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_string())
                 .split(';')
                 .filter(|ext| !ext.is_empty())
-                .map(|ext| PathBuf::from(format!("{}{ext}", base.display())))
+                .map(str::to_string)
                 .collect()
         } else {
-            vec![base]
+            vec![String::new()]
         }
     };
-    if program.components().count() > 1 {
-        return candidates(dir.join(program))
+    let in_dir = |base: &Path| {
+        extensions()
             .into_iter()
-            .find(|c| is_executable(c));
+            .map(|ext| PathBuf::from(format!("{}{ext}", base.join(program).display())))
+            .find(|c| is_executable(c))
+    };
+    let not_found = || eyre::eyre!("{name} is not on PATH");
+    if program.components().count() > 1 {
+        return in_dir(dir).ok_or_else(not_found);
     }
     let path = path
         .map(std::ffi::OsString::from)
-        .or_else(|| std::env::var_os("PATH"))?;
-    std::env::split_paths(&path)
-        .flat_map(|entry| candidates(dir.join(entry).join(program)))
-        .find(|c| is_executable(c))
+        .or_else(|| std::env::var_os("PATH"))
+        .ok_or_else(not_found)?;
+    let on_path = std::env::split_paths(&path).find_map(|entry| in_dir(&dir.join(entry)));
+    if cfg!(windows)
+        && let Some(local) = in_dir(dir)
+        && on_path.as_ref() != Some(&local)
+    {
+        eyre::bail!(
+            "{} in the working directory may run instead of the {name} on PATH",
+            local.display()
+        );
+    }
+    on_path.ok_or_else(not_found)
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -400,6 +440,7 @@ mod tests {
             cache_inputs: None,
             tools: &[],
             path: None,
+            pathext: None,
             config: &[],
         }
     }
@@ -478,25 +519,25 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         // Missing.
-        assert!(resolve_tool("absent", Some(&dir.to_string_lossy()), dir).is_err());
+        assert!(resolve_tool("absent", Some(&dir.to_string_lossy()), None, dir).is_err());
         // A script, such as a Python entry point or a tool stub.
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("lint"), "#!/bin/sh\nexec real-lint\n").unwrap();
         std::fs::set_permissions(bin.join("lint"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(resolve_tool("lint", Some(&bin.to_string_lossy()), dir).is_err());
+        assert!(resolve_tool("lint", Some(&bin.to_string_lossy()), None, dir).is_err());
         // A proxy under another name, such as rustup's `rustfmt`.
         binary(&bin, "rustup");
         std::os::unix::fs::symlink(bin.join("rustup"), bin.join("rustfmt")).unwrap();
-        assert!(resolve_tool("rustfmt", Some(&bin.to_string_lossy()), dir).is_err());
+        assert!(resolve_tool("rustfmt", Some(&bin.to_string_lossy()), None, dir).is_err());
         // Another version manager's shim.
         let shims = dir.join("shims");
         binary(&shims, "fmt");
-        assert!(resolve_tool("fmt", Some(&shims.to_string_lossy()), dir).is_err());
+        assert!(resolve_tool("fmt", Some(&shims.to_string_lossy()), None, dir).is_err());
         // A real binary resolves to itself.
         let real = binary(&dir.join("real"), "fmt");
         assert_eq!(
-            resolve_tool("fmt", Some(&dir.join("real").to_string_lossy()), dir).unwrap(),
+            resolve_tool("fmt", Some(&dir.join("real").to_string_lossy()), None, dir).unwrap(),
             real.canonicalize().unwrap()
         );
         // And a check keyed on a missing tool is never cached.
@@ -523,10 +564,10 @@ mod tests {
         let links = dir.join("links");
         std::fs::create_dir_all(&links).unwrap();
         std::os::unix::fs::symlink(&mise, links.join("fmt")).unwrap();
-        let err = resolve_tool("fmt", Some(&links.to_string_lossy()), dir).unwrap_err();
+        let err = resolve_tool("fmt", Some(&links.to_string_lossy()), None, dir).unwrap_err();
         assert!(format!("{err}").contains("shim"), "{err}");
         // mise itself is a tool like any other.
-        assert!(resolve_tool("mise", Some(&dir.join("bin").to_string_lossy()), dir).is_ok());
+        assert!(resolve_tool("mise", Some(&dir.join("bin").to_string_lossy()), None, dir).is_ok());
     }
 
     #[test]

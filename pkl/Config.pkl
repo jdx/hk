@@ -558,6 +558,10 @@ open class Step {
   /// mise, `mise activate` or hooks installed with `hk install --mise` put the tools
   /// themselves on `PATH`.
   ///
+  /// hk resolves each tool on the `PATH` it gives the command. Leave `cache_tools` (and
+  /// `cache`) off for a command that picks its own tool, such as `PATH=/opt/bin:$PATH shfmt`
+  /// or `mise x -- shfmt`.
+  ///
   /// ```pkl
   /// cache_tools = List("shfmt")
   /// ```

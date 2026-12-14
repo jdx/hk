@@ -464,6 +464,7 @@ impl Step {
                 cache_inputs: self.cache_inputs.as_deref(),
                 tools: self.cache_tools.as_deref().unwrap_or_default(),
                 path: child_env("PATH"),
+                pathext: child_env("PATHEXT"),
                 config: self.cache_config.as_deref().unwrap_or_default(),
             })
         };

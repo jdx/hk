@@ -446,6 +446,7 @@ The key is a SHA-256 of:
 hk does not cache the check at all when it cannot tell which version a tool is:
 
 - the tool is not on `PATH`;
+- on Windows, the working directory holds a match that `PATH` alone would not pick, since `cmd.exe` would run it but a directly started command would not;
 - it is a script (`#!`, `.cmd`, `.bat`, `.ps1`), such as a Python entry point or a tool stub;
 - it is a shim of [mise](https://mise.jdx.dev) or another version manager (asdf, rbenv, pyenv, …), or resolves to a binary under another name, such as rustup's `rustfmt` proxy;
 - the step has a `prefix` (`mise x --`, `npx`, `aube exec`), which can run another build of the tool than the one on `PATH`.
@@ -478,6 +479,7 @@ hk cannot see everything a tool reads. Leave `cache` off for a step whose result
 - files outside the job other than its configuration, such as scripts that `shellcheck -x` follows, imported modules, or type information from dependencies;
 - plugins or libraries loaded at run time, from `node_modules`, a virtualenv, or shared libraries that update without the executable changing;
 - user-level configuration outside the directories above its files, such as `~/.config/<tool>`, unless you list it in `cache_inputs`;
+- a command that picks its own tool inside `check`, such as `PATH=/opt/bin:$PATH shfmt …` or `mise x -- shfmt …`: hk resolves `cache_tools` on the `PATH` it gives the command;
 - the network, such as a remote schema.
 
 #### Which builtins cache {#cache-builtins}

@@ -90,7 +90,7 @@ check() {
     assert_equal "$(check)" ran
     assert_equal "$(check)" skipped
     # Reinstalled in place.
-    touch -d '2001-01-01' "$TEST_TEMP_DIR/bin/shfmt"
+    touch -t 200101010000 "$TEST_TEMP_DIR/bin/shfmt"
     assert_equal "$(check)" ran
     assert_equal "$(check)" skipped
     # Another installation earlier on PATH.
