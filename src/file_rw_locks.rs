@@ -23,7 +23,9 @@
 //! once no announced fixer is left on any of its files, so it checks what the
 //! fixers leave behind. Without that wait a type checker can start in the gap
 //! between two fixers of the same files, check content the second is about to
-//! rewrite, and keep that fixer waiting for the whole check.
+//! rewrite, and keep that fixer waiting for the whole check. The one fixer a
+//! job does not wait for is a fixer that itself waits for the job's step;
+//! the caller names those.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -49,6 +51,14 @@ impl Mode {
     }
 }
 
+/// Names one announcement of a fixer step in a lock table.
+pub type FixerId = u32;
+
+/// Which announced fixers a job waits for before it starts: `None` for a job
+/// that waits for none, otherwise every fixer of its files but the listed
+/// ones, which wait for the job's own step.
+type AfterFixers = Option<Arc<[FixerId]>>;
+
 struct Table {
     /// Each path's position in `paths` and in the per-file vectors below. A
     /// path keeps its position for the rest of the hook run, unless it is
@@ -71,8 +81,9 @@ struct Table {
     /// a file under a read lock can tell from this whether anything may have
     /// written it since.
     writes: Vec<u64>,
-    /// Announced fixer steps that may still change each file.
-    fixers: Vec<u32>,
+    /// The announced fixer steps that may still change each file.
+    fixers: Vec<Vec<FixerId>>,
+    next_fixer: FixerId,
     /// Jobs waiting for locks, oldest first. After every change to the table,
     /// each of them conflicts with a job holding locks, or waits for an
     /// announced fixer.
@@ -83,8 +94,7 @@ struct Table {
 struct Waiter {
     id: u64,
     mode: Mode,
-    /// Whether the job also waits for announced fixers to finish.
-    after_fixers: bool,
+    after_fixers: AfterFixers,
     files: Arc<[usize]>,
     ready: oneshot::Sender<()>,
 }
@@ -92,12 +102,18 @@ struct Waiter {
 /// The files an announced fixer step may still change, withdrawn when
 /// dropped. See [`FileRwLocks::announce_fixer`].
 pub struct FixerFiles {
+    id: FixerId,
     table: Arc<Mutex<Table>>,
     /// How many of the step's jobs have yet to finish with each file.
     remaining: Mutex<HashMap<usize, u32>>,
 }
 
 impl FixerFiles {
+    /// The name a job gives to not wait for this fixer.
+    pub fn id(&self) -> FixerId {
+        self.id
+    }
+
     /// Replace the announced files with the files of the step's jobs, once
     /// those are known. A file in no job is no longer announced, and a file in
     /// several jobs stays announced until each of them has finished.
@@ -112,12 +128,12 @@ impl FixerFiles {
         }
         for &f in by_job.keys() {
             if !remaining.contains_key(&f) {
-                table.fixers[f] += 1;
+                table.fixers[f].push(self.id);
             }
         }
         for &f in remaining.keys() {
             if !by_job.contains_key(&f) {
-                table.fixers[f] -= 1;
+                table.withdraw_fixer(f, self.id);
             }
         }
         *remaining = by_job;
@@ -133,7 +149,7 @@ impl FixerFiles {
                 *jobs -= 1;
                 if *jobs == 0 {
                     remaining.remove(&f);
-                    table.fixers[f] -= 1;
+                    table.withdraw_fixer(f, self.id);
                 }
             }
         }
@@ -148,7 +164,7 @@ impl FixerFiles {
         }
         let mut table = self.table.lock().unwrap();
         for (f, _) in remaining.drain() {
-            table.fixers[f] -= 1;
+            table.withdraw_fixer(f, self.id);
         }
         table.wake();
     }
@@ -248,6 +264,7 @@ impl FileRwLocks {
             writer: Vec::new(),
             writes: Vec::new(),
             fixers: Vec::new(),
+            next_fixer: 0,
             queue: VecDeque::new(),
             next_id: 0,
         };
@@ -325,42 +342,45 @@ impl FileRwLocks {
     /// Take read locks on `files` if no writer holds any of them, without
     /// waiting.
     pub fn try_read(&self, files: &[PathBuf]) -> Option<Flocks> {
-        self.try_lock(files, Mode::Read, false)
+        self.try_lock(files, Mode::Read, None)
     }
 
     /// Take write locks on `files` if nothing holds any of them, without
     /// waiting.
     pub fn try_write(&self, files: &[PathBuf]) -> Option<Flocks> {
-        self.try_lock(files, Mode::Write, false)
+        self.try_lock(files, Mode::Write, None)
     }
 
     /// Acquire read locks on `files`, waiting for any writers to finish.
     pub async fn read_locks(&self, files: &[PathBuf]) -> Flocks {
-        self.lock(files, Mode::Read, false).await
+        self.lock(files, Mode::Read, None).await
     }
 
     /// Acquire write locks on `files`, waiting for any readers or writers to
     /// finish.
     pub async fn write_locks(&self, files: &[PathBuf]) -> Flocks {
-        self.lock(files, Mode::Write, false).await
+        self.lock(files, Mode::Write, None).await
     }
 
     /// Announce that a fixer step may change `files`, until the returned
     /// value is dropped. Jobs asking for [`Self::check_locks`] on any of them
     /// wait for that.
     ///
-    /// Only for a step that never waits for a job that would wait for it: a
-    /// fixer that `depends` on a check-only step announces once that step is
-    /// done.
+    /// A job whose step the fixer waits for, as when the fixer `depends` on
+    /// it, must not wait for the fixer in turn: it passes the fixer's
+    /// [`FixerFiles::id`] to [`Self::check_locks`].
     pub fn announce_fixer(&self, files: &[PathBuf]) -> FixerFiles {
         let mut table = self.table.lock().unwrap();
         let files = table.resolve(files);
+        let id = table.next_fixer;
+        table.next_fixer += 1;
         let mut remaining = HashMap::with_capacity(files.len());
         for &f in files.iter() {
-            table.fixers[f] += 1;
+            table.fixers[f].push(id);
             remaining.insert(f, 1);
         }
         FixerFiles {
+            id,
             table: self.table.clone(),
             remaining: Mutex::new(remaining),
         }
@@ -369,29 +389,41 @@ impl FileRwLocks {
     /// Take locks for a job that only checks `files` in a fix run, if nothing
     /// holds a conflicting lock and no announced fixer may still change one
     /// of them, without waiting. `write` asks for write locks, for a check
-    /// that writes a cache.
-    pub fn try_check(&self, files: &[PathBuf], write: bool) -> Option<Flocks> {
-        self.try_lock(files, Mode::for_write(write), true)
+    /// that writes a cache. The fixers in `not_awaited` are not waited for.
+    pub fn try_check(
+        &self,
+        files: &[PathBuf],
+        write: bool,
+        not_awaited: &Arc<[FixerId]>,
+    ) -> Option<Flocks> {
+        self.try_lock(files, Mode::for_write(write), Some(not_awaited.clone()))
     }
 
     /// Acquire locks for a job that only checks `files` in a fix run, waiting
     /// for conflicting jobs and for every announced fixer of the files to
-    /// finish.
-    pub async fn check_locks(&self, files: &[PathBuf], write: bool) -> Flocks {
-        self.lock(files, Mode::for_write(write), true).await
+    /// finish, except those in `not_awaited`.
+    pub async fn check_locks(
+        &self,
+        files: &[PathBuf],
+        write: bool,
+        not_awaited: &Arc<[FixerId]>,
+    ) -> Flocks {
+        self.lock(files, Mode::for_write(write), Some(not_awaited.clone()))
+            .await
     }
 
-    fn try_lock(&self, files: &[PathBuf], mode: Mode, after_fixers: bool) -> Option<Flocks> {
+    fn try_lock(&self, files: &[PathBuf], mode: Mode, after_fixers: AfterFixers) -> Option<Flocks> {
         let mut table = self.table.lock().unwrap();
         let files = table.resolve(files);
-        self.start(&mut table, files, mode, after_fixers).ok()
+        self.start(&mut table, files, mode, after_fixers.as_deref())
+            .ok()
     }
 
-    async fn lock(&self, files: &[PathBuf], mode: Mode, after_fixers: bool) -> Flocks {
+    async fn lock(&self, files: &[PathBuf], mode: Mode, after_fixers: AfterFixers) -> Flocks {
         let (wait, ready) = {
             let mut table = self.table.lock().unwrap();
             let files = table.resolve(files);
-            let files = match self.start(&mut table, files, mode, after_fixers) {
+            let files = match self.start(&mut table, files, mode, after_fixers.as_deref()) {
                 Ok(flocks) => return flocks,
                 Err(files) => files,
             };
@@ -427,7 +459,7 @@ impl FileRwLocks {
         table: &mut Table,
         files: Arc<[usize]>,
         mode: Mode,
-        after_fixers: bool,
+        after_fixers: Option<&[FixerId]>,
     ) -> Result<Flocks, Arc<[usize]>> {
         if !table.can_start(&files, mode, after_fixers) {
             return Err(files);
@@ -461,7 +493,7 @@ impl Table {
         self.readers.push(0);
         self.writer.push(false);
         self.writes.push(0);
-        self.fixers.push(0);
+        self.fixers.push(Vec::new());
         i
     }
 
@@ -476,10 +508,20 @@ impl Table {
         positions.into()
     }
 
+    /// `fixer` may no longer change file `f`.
+    fn withdraw_fixer(&mut self, f: usize, fixer: FixerId) {
+        self.fixers[f].retain(|&id| id != fixer);
+    }
+
     /// Whether nothing holds a lock that conflicts with this request and,
-    /// with `after_fixers`, no announced fixer may still change its files.
-    fn can_start(&self, files: &[usize], mode: Mode, after_fixers: bool) -> bool {
-        if after_fixers && files.iter().any(|&f| self.fixers[f] > 0) {
+    /// with `after_fixers`, no announced fixer it waits for may still change
+    /// its files.
+    fn can_start(&self, files: &[usize], mode: Mode, after_fixers: Option<&[FixerId]>) -> bool {
+        if let Some(not_awaited) = after_fixers
+            && files
+                .iter()
+                .any(|&f| self.fixers[f].iter().any(|id| !not_awaited.contains(id)))
+        {
             return false;
         }
         match mode {
@@ -515,7 +557,7 @@ impl Table {
         &mut self,
         files: Arc<[usize]>,
         mode: Mode,
-        after_fixers: bool,
+        after_fixers: AfterFixers,
         ready: oneshot::Sender<()>,
     ) -> u64 {
         let id = self.next_id;
@@ -536,7 +578,7 @@ impl Table {
         let mut i = 0;
         while i < self.queue.len() {
             let waiter = &self.queue[i];
-            if self.can_start(&waiter.files, waiter.mode, waiter.after_fixers) {
+            if self.can_start(&waiter.files, waiter.mode, waiter.after_fixers.as_deref()) {
                 let waiter = self.queue.remove(i).unwrap();
                 self.hold(&waiter.files, waiter.mode);
                 // The receiver lives until `Wait::drop` has taken the request
@@ -572,7 +614,7 @@ mod tests {
     ) -> JoinHandle<Flocks> {
         let locks = locks.clone();
         let files = paths(files);
-        let handle = tokio::spawn(async move { locks.lock(&files, mode, false).await });
+        let handle = tokio::spawn(async move { locks.lock(&files, mode, None).await });
         settle().await;
         handle
     }
@@ -754,10 +796,17 @@ mod tests {
         assert!(locks.try_write(&paths(&["a"])).is_some());
     }
 
+    /// Locks for a check of `files` that waits for every announced fixer, if
+    /// it can start now.
+    fn try_check(locks: &FileRwLocks, files: &[&str], write: bool) -> Option<Flocks> {
+        locks.try_check(&paths(files), write, &Arc::from([]))
+    }
+
     async fn spawn_check(locks: &Arc<FileRwLocks>, files: &[&str]) -> JoinHandle<Flocks> {
         let locks = locks.clone();
         let files = paths(files);
-        let handle = tokio::spawn(async move { locks.check_locks(&files, false).await });
+        let handle =
+            tokio::spawn(async move { locks.check_locks(&files, false, &Arc::from([])).await });
         settle().await;
         handle
     }
@@ -767,10 +816,10 @@ mod tests {
         let locks = Arc::new(FileRwLocks::new(paths(&["a", "b"])));
         let fixer = locks.announce_fixer(&paths(&["a"]));
         // Nothing holds a lock on `a`, but the fixer has yet to run.
-        assert!(locks.try_check(&paths(&["a"]), false).is_none());
-        assert!(locks.try_check(&paths(&["a"]), true).is_none());
+        assert!(try_check(&locks, &["a"], false).is_none());
+        assert!(try_check(&locks, &["a"], true).is_none());
         // Other files, and jobs that are not checks, are not held up.
-        assert!(locks.try_check(&paths(&["b"]), true).is_some());
+        assert!(try_check(&locks, &["b"], true).is_some());
         assert!(locks.try_write(&paths(&["a"])).is_some());
         let check = spawn_check(&locks, &["a", "b"]).await;
         assert!(!check.is_finished());
@@ -816,25 +865,58 @@ mod tests {
         // Two jobs share `b`; no job has `c`.
         let jobs = [paths(&["a", "b"]), paths(&["b"])];
         fixer.set_jobs(jobs.iter().map(Vec::as_slice));
-        assert!(locks.try_check(&paths(&["c"]), false).is_some());
-        assert!(locks.try_check(&paths(&["a"]), false).is_none());
+        assert!(try_check(&locks, &["c"], false).is_some());
+        assert!(try_check(&locks, &["a"], false).is_none());
         fixer.finish_job(&jobs[0]);
-        assert!(locks.try_check(&paths(&["a"]), false).is_some());
-        assert!(locks.try_check(&paths(&["b"]), false).is_none());
+        assert!(try_check(&locks, &["a"], false).is_some());
+        assert!(try_check(&locks, &["b"], false).is_none());
         fixer.finish_job(&jobs[1]);
-        assert!(locks.try_check(&paths(&["b"]), false).is_some());
+        assert!(try_check(&locks, &["b"], false).is_some());
     }
 
     #[tokio::test]
-    async fn fixer_announced_late_names_its_jobs() {
+    async fn fixer_jobs_can_name_files_it_did_not_announce() {
         let locks = Arc::new(FileRwLocks::new(paths(&["a", "b"])));
         let fixer = locks.announce_fixer(&[]);
         let jobs = [paths(&["a"])];
         fixer.set_jobs(jobs.iter().map(Vec::as_slice));
-        assert!(locks.try_check(&paths(&["a"]), false).is_none());
-        assert!(locks.try_check(&paths(&["b"]), false).is_some());
+        assert!(try_check(&locks, &["a"], false).is_none());
+        assert!(try_check(&locks, &["b"], false).is_some());
         drop(fixer);
-        assert!(locks.try_check(&paths(&["a"]), false).is_some());
+        assert!(try_check(&locks, &["a"], false).is_some());
+    }
+
+    #[tokio::test]
+    async fn check_skips_the_fixers_that_wait_for_it() {
+        let locks = Arc::new(FileRwLocks::new(paths(&["a", "b"])));
+        let behind = locks.announce_fixer(&paths(&["a", "b"]));
+        let other = locks.announce_fixer(&paths(&["b"]));
+        let not_awaited: Arc<[FixerId]> = Arc::from([behind.id()]);
+        // `behind` waits for this check, so only `other` holds it up.
+        assert!(
+            locks
+                .try_check(&paths(&["a"]), false, &not_awaited)
+                .is_some()
+        );
+        assert!(
+            locks
+                .try_check(&paths(&["b"]), false, &not_awaited)
+                .is_none()
+        );
+        // A check that `behind` does not wait for still waits for it.
+        assert!(try_check(&locks, &["a"], false).is_none());
+        let check = {
+            let (locks, not_awaited) = (locks.clone(), not_awaited.clone());
+            tokio::spawn(
+                async move { locks.check_locks(&paths(&["b"]), false, &not_awaited).await },
+            )
+        };
+        settle().await;
+        assert!(!check.is_finished());
+        drop(other);
+        settle().await;
+        assert!(check.is_finished());
+        drop(behind);
     }
 
     #[tokio::test]

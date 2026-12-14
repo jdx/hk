@@ -373,18 +373,29 @@ impl StepJob {
                 .is_some_and(|check| check.effect() == Some(CommandEffect::Read))
     }
 
-    /// The file locks this job needs, if it can start now. A job that only
-    /// checks in a fix run starts once no fixer step is left on its files:
-    /// checking a file that a fixer is about to rewrite tells nothing about
-    /// the file the run leaves behind, and makes that fixer wait for the
-    /// check. A stomp step takes no file locks and so does not wait.
+    /// Whether this job starts only once no fixer step is left on its files:
+    /// any job of a step that only checks, in a fix run. Checking a file that
+    /// a fixer is about to rewrite tells nothing about the file the run leaves
+    /// behind, and makes that fixer wait for the check.
+    ///
+    /// This goes by the step, not by what the job is running: a step with
+    /// only `check_list_files` runs it check-first when the hook stages
+    /// fixes, and waits like any other check.
+    fn waits_for_fixers(&self) -> bool {
+        self.requested_run_type == RunType::Fix && !self.step.fixes()
+    }
+
+    /// The file locks this job needs, if it can start now. A stomp step
+    /// takes no file locks, and so waits for nothing.
     fn try_flocks(&self, ctx: &StepContext) -> Option<Flocks> {
         if self.step.stomp {
             Some(Default::default())
-        } else if self.only_checks_in_fix_run() {
-            ctx.hook_ctx
-                .file_locks
-                .try_check(&self.files, self.takes_write_locks())
+        } else if self.waits_for_fixers() {
+            ctx.hook_ctx.file_locks.try_check(
+                &self.files,
+                self.takes_write_locks(),
+                &ctx.fixers_not_awaited,
+            )
         } else if self.takes_write_locks() {
             ctx.hook_ctx.file_locks.try_write(&self.files)
         } else {
@@ -395,10 +406,14 @@ impl StepJob {
     async fn flocks(&self, ctx: &StepContext) -> Flocks {
         if self.step.stomp {
             Default::default()
-        } else if self.only_checks_in_fix_run() {
+        } else if self.waits_for_fixers() {
             ctx.hook_ctx
                 .file_locks
-                .check_locks(&self.files, self.takes_write_locks())
+                .check_locks(
+                    &self.files,
+                    self.takes_write_locks(),
+                    &ctx.fixers_not_awaited,
+                )
                 .await
         } else if self.takes_write_locks() {
             ctx.hook_ctx.file_locks.write_locks(&self.files).await

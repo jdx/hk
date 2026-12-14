@@ -294,6 +294,7 @@ async fn recheck_group(
             status: Default::default(),
             // Every fixer has finished by the time stale checks run again.
             fixer_files: Default::default(),
+            fixers_not_awaited: Default::default(),
         });
         hook_ctx
             .step_contexts

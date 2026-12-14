@@ -10,14 +10,8 @@ teardown() {
 # In a fix run, a step that only checks starts once no fixer is left on its
 # files, so it checks what the run leaves behind.
 
-_hooks() {
-    cat <<EOF >> hk.pkl
-hooks {
-    ["check"] { steps = linters }
-    ["fix"] { fix = true; steps = linters }
-    ["pre-commit"] { fix = true; steps = linters }
-}
-EOF
+# Commit the configuration and stage a.txt and b.txt.
+_stage_files() {
     git add hk.pkl
     git commit -qm "initial commit"
     echo a > a.txt
@@ -33,7 +27,7 @@ amends "$PKL_PATH/Config.pkl"
 local linters = new Mapping<String, Step> {
     ["lint"] {
         glob = "b.txt"
-        check = $1
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen'"
     }
     ["slow"] {
         glob = "a.txt"
@@ -44,34 +38,85 @@ local linters = new Mapping<String, Step> {
         fix = "for f in {{files}}; do echo fixed >> \"\$f\"; done"
     }
 }
+hooks {
+    ["check"] { steps = linters }
+    ["fix"] { fix = true; steps = linters }
+    ["pre-commit"] { fix = true; steps = linters }
+}
 EOF
-    _hooks
+    _stage_files
 }
 
 @test "a check waits for a fixer of its files that cannot start yet" {
-    _slow_fixer_config "\"cat {{files}} > '$BATS_TEST_TMPDIR/seen'\""
+    _slow_fixer_config
 
     hk fix
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'b\nfixed')"
 }
 
 @test "a read-only check waits for a fixer of its files that cannot start yet" {
-    _slow_fixer_config "new CommandSpec { command = \"cat {{files}} > '$BATS_TEST_TMPDIR/seen'\"; effect = \"read\" }"
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["lint"] {
+        glob = "b.txt"
+        check = new CommandSpec { command = "cat {{files}} > '$BATS_TEST_TMPDIR/seen'"; effect = "read" }
+    }
+    ["slow"] {
+        glob = "a.txt"
+        fix = "sleep 1"
+    }
+    ["all"] {
+        glob = "*.txt"
+        fix = "for f in {{files}}; do echo fixed >> \"\$f\"; done"
+    }
+}
+hooks { ["fix"] { fix = true; steps = linters } }
+EOF
+    _stage_files
 
     hk fix
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'b\nfixed')"
 }
 
 @test "the pre-commit hook checks files after their fixers" {
-    _slow_fixer_config "\"cat {{files}} > '$BATS_TEST_TMPDIR/seen'\""
+    _slow_fixer_config
     hk install
 
     git commit -qm "add files"
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'b\nfixed')"
 }
 
+@test "a step that lists failing files waits for fixers when it checks first" {
+    # A hook that stages fixes runs `check_list_files` first for a step whose
+    # files have unstaged changes, even when the step has nothing to fix with.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["lint"] {
+        glob = "b.txt"
+        check_list_files = "cat {{files}} > '$BATS_TEST_TMPDIR/seen'"
+    }
+    ["slow"] {
+        glob = "a.txt"
+        fix = "sleep 1"
+    }
+    ["all"] {
+        glob = "*.txt"
+        fix = "for f in {{files}}; do echo fixed >> \"\$f\"; done"
+    }
+}
+hooks { ["pre-commit"] { fix = true; stash = "none"; steps = linters } }
+EOF
+    _stage_files
+    echo unstaged >> b.txt
+
+    hk run pre-commit
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'b\nunstaged\nfixed')"
+}
+
 @test "hk check does not wait for fixers" {
-    _slow_fixer_config "\"cat {{files}} > '$BATS_TEST_TMPDIR/seen'\""
+    _slow_fixer_config
 
     hk check
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "b"
@@ -92,8 +137,9 @@ local linters = new Mapping<String, Step> {
         fix = "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do test -f '$BATS_TEST_TMPDIR/linted' && exit 0; sleep 0.5; done; exit 1"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     hk fix
 }
@@ -116,8 +162,9 @@ local linters = new Mapping<String, Step> {
         fix = "sleep 1; for f in {{files}}; do echo before >> \"\$f\"; done"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     hk fix
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'a\nbefore\nb\nbefore')"
@@ -143,12 +190,77 @@ local linters = new Mapping<String, Step> {
         fix = "for f in {{files}}; do echo last >> \"\$f\"; done"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     hk fix
     assert_equal "$(cat "$BATS_TEST_TMPDIR/seen")" "$(printf 'a\nb')"
     assert_equal "$(cat a.txt)" "$(printf 'a\nafter\nlast')"
+}
+
+@test "a check waits for a fixer that depends on another check" {
+    # `after` cannot start until the slow `lint` is done. `other` waits for
+    # it all the same, and `lint` does not.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["lint"] {
+        glob = "*.txt"
+        check = "sleep 1; cat {{files}} > '$BATS_TEST_TMPDIR/seen-lint'"
+    }
+    ["after"] {
+        glob = "*.txt"
+        depends = "lint"
+        fix = "for f in {{files}}; do echo after >> \"\$f\"; done"
+    }
+    ["other"] {
+        glob = "*.txt"
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen-other'"
+    }
+}
+hooks { ["fix"] { fix = true; steps = linters } }
+EOF
+    _stage_files
+
+    hk fix
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-lint")" "$(printf 'a\nb')"
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-other")" "$(printf 'a\nafter\nb\nafter')"
+}
+
+@test "checks whose fixers depend on each other's check all finish" {
+    # `first` waits for `after-second`, which waits for `second`. `second`
+    # does not wait for `after-first` in turn, or nothing could start.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["first"] {
+        glob = "*.txt"
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen-first'"
+    }
+    ["second"] {
+        glob = "*.txt"
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen-second'"
+    }
+    ["after-second"] {
+        glob = "*.txt"
+        depends = "second"
+        fix = "for f in {{files}}; do echo after-second >> \"\$f\"; done"
+    }
+    ["after-first"] {
+        glob = "*.txt"
+        depends = "first"
+        fix = "for f in {{files}}; do echo after-first >> \"\$f\"; done"
+    }
+}
+hooks { ["fix"] { fix = true; steps = linters } }
+EOF
+    _stage_files
+
+    hk fix
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-second")" "$(printf 'a\nb')"
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-first")" "$(printf 'a\nafter-second\nb\nafter-second')"
+    assert_equal "$(cat a.txt)" "$(printf 'a\nafter-second\nafter-first')"
 }
 
 @test "a check runs after a fixer of its files fails" {
@@ -165,8 +277,9 @@ local linters = new Mapping<String, Step> {
         fix = "sleep 1; exit 1"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     run hk fix
     assert_failure
@@ -192,8 +305,9 @@ local linters = new Mapping<String, Step> {
         fix = "exit 1"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     hk fix
     assert_file_exists "$BATS_TEST_TMPDIR/linted"
@@ -214,8 +328,9 @@ local linters = new Mapping<String, Step> {
         fix = "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do test -f '$BATS_TEST_TMPDIR/linted' && exit 0; sleep 0.5; done; exit 1"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
-    _hooks
+    _stage_files
 
     hk fix
 }
@@ -239,6 +354,7 @@ local linters = new Mapping<String, Step> {
         fix = "./fmt.sh {{files}}"
     }
 }
+hooks { ["fix"] { fix = true; steps = linters } }
 EOF
     cat <<SCRIPT > fmt.sh
 #!/bin/bash
@@ -255,7 +371,7 @@ for f; do echo fixed >> "\$f"; done
 SCRIPT
     chmod +x fmt.sh
     git add fmt.sh
-    _hooks
+    _stage_files
     git rm -q --cached a.txt b.txt
     rm a.txt b.txt
     for f in a1 a2 a3 a4 b1 b2 b3 b4; do echo "$f" > "$f.txt"; done

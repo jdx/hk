@@ -1,5 +1,5 @@
 use crate::{
-    file_rw_locks::FixerFiles,
+    file_rw_locks::{FixerFiles, FixerId},
     hook::HookContext,
     step::{SharedBatchJobs, Step},
     step_depends::StepDepends,
@@ -29,6 +29,9 @@ pub struct StepContext {
     /// jobs that only check them wait for it. `None` for a step that fixes
     /// nothing, outside a fix run, and once the step has finished.
     pub fixer_files: Mutex<Option<FixerFiles>>,
+    /// The announced fixers this step's jobs do not wait for when they only
+    /// check, because those fixers wait for this step.
+    pub fixers_not_awaited: Arc<[FixerId]>,
 }
 
 /// Ends a step's fixer announcement when dropped, so that jobs waiting to
@@ -323,6 +326,7 @@ mod tests {
             jobs_remaining: Default::default(),
             status: Default::default(),
             fixer_files: Default::default(),
+            fixers_not_awaited: Default::default(),
         }
     }
 
