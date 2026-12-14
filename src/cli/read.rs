@@ -4,9 +4,12 @@ use crate::Result;
 ///
 /// pkl starts this command to read `hk:` modules, so a config can
 /// `amends "hk:/Config.pkl"` and `import "hk:/Builtins.pkl"` and get the
-/// modules of the installed hk instead of a pinned package. It speaks Pkl's
-/// external reader protocol on stdin and stdout and is not meant to be run
-/// by hand. Register it in a PklProject:
+/// modules of the installed hk instead of a pinned package. It also serves
+/// modules from git repositories, such as
+/// `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`, fetching them with the
+/// system git into hk's cache. It speaks Pkl's external reader protocol on
+/// stdin and stdout and is not meant to be run by hand. Register it in a
+/// PklProject:
 ///
 ///     evaluatorSettings {
 ///       externalModuleReaders {

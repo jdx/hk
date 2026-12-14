@@ -1,0 +1,582 @@
+//! Pkl modules from git repositories, served under `hk:/git/`.
+//!
+//! `hk:/git/github.com/acme/hk-config@v1.2.0/hk.pkl` is the file `hk.pkl` in
+//! the repository `https://github.com/acme/hk-config` at the tag `v1.2.0`.
+//! hk fetches the repository once with the system `git`, so SSH keys,
+//! credential helpers and `url.<base>.insteadOf` rules apply as they do for
+//! any other fetch, and keeps its `.pkl` files under `HK_CACHE_DIR`. Every
+//! later read is served from that copy with no network and no `git` process.
+//!
+//! The ref must be a tag or a full commit SHA. A branch moves, and a cached
+//! copy of it would go stale with no signal, so it is refused.
+//!
+//! Only the repository's regular `.pkl` files are extracted, read straight
+//! from git's object database: nothing is checked out, so no filter, hook,
+//! LFS smudge or submodule of the fetched repository runs, and a symlink in
+//! it is not followed out of the tree.
+
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// The path under the `hk:` scheme that git modules live in.
+pub const PREFIX: &str = "git/";
+
+/// Why this process must not fetch, when it must not. Set before the
+/// configuration is loaded (by `--safe`).
+static FETCH_FORBIDDEN: OnceLock<String> = OnceLock::new();
+
+/// Refuse network fetches from now on; cached repositories still load.
+pub fn forbid_fetch(reason: impl Into<String>) {
+    let _ = FETCH_FORBIDDEN.set(reason.into());
+}
+
+/// A module in a git repository at a pinned ref, parsed from the path of a
+/// `hk:/git/...` URI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitModule {
+    /// `github.com/acme/hk-config`
+    pub repo: String,
+    pub rev: Rev,
+    /// The module's path segments inside the repository.
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rev {
+    Tag(String),
+    /// A full commit SHA, lowercased.
+    Commit(String),
+}
+
+impl Rev {
+    fn as_str(&self) -> &str {
+        match self {
+            Rev::Tag(tag) => tag,
+            Rev::Commit(sha) => sha,
+        }
+    }
+}
+
+impl GitModule {
+    /// Parse the part of a `hk:/git/...` URI after `hk:/git/`:
+    /// `<host>/<repository path>@<ref>/<module path>`.
+    pub fn parse(rest: &str) -> Result<Self, String> {
+        let decoded = percent_decode(rest)
+            .ok_or_else(|| format!("`hk:/{PREFIX}{rest}` is not a valid URI path"))?;
+        let segments: Vec<&str> = decoded.split('/').collect();
+        let usage = || {
+            format!(
+                "`hk:/{PREFIX}{rest}` is not a git module URI; write `hk:/git/<host>/<repository>@<tag or commit SHA>/<path>.pkl`, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`"
+            )
+        };
+        for segment in &segments {
+            if !valid_segment(segment) {
+                return Err(format!(
+                    "{}: `{segment}` is not allowed as a path segment, so the path cannot leave the repository",
+                    usage()
+                ));
+            }
+        }
+        // The host, at least one repository segment, then `name@ref`.
+        let at = segments
+            .iter()
+            .position(|segment| segment.contains('@'))
+            .ok_or_else(usage)?;
+        if at < 2 {
+            return Err(usage());
+        }
+        let host = segments[0];
+        if !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+        {
+            return Err(format!("{}: `{host}` is not a host name", usage()));
+        }
+        let (name, rev) = segments[at].split_once('@').ok_or_else(usage)?;
+        if name.is_empty() || rev.is_empty() {
+            return Err(usage());
+        }
+        let path: Vec<String> = segments[at + 1..].iter().map(|s| s.to_string()).collect();
+        if path.is_empty() {
+            return Err(usage());
+        }
+        let mut repo: Vec<&str> = segments[..at].to_vec();
+        repo.push(name);
+        let rev = parse_rev(rev).map_err(|why| format!("{}: {why}", usage()))?;
+        Ok(Self {
+            repo: repo.join("/"),
+            rev,
+            path,
+        })
+    }
+
+    /// The URL hk asks git to fetch. Git's `url.<base>.insteadOf` rules can
+    /// turn it into an SSH URL or a mirror.
+    pub fn remote_url(&self) -> String {
+        format!("https://{}", self.repo)
+    }
+
+    /// `github.com/acme/hk-config@v1.2.0`
+    pub fn display_repo(&self) -> String {
+        format!("{}@{}", self.repo, self.rev.as_str())
+    }
+
+    fn cache_dir(&self) -> PathBuf {
+        let key = crate::hash::hash_to_str(&(self.remote_url(), self.rev.as_str()));
+        let name = self
+            .repo
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            .collect::<String>();
+        cache_root().join(format!("{name}-{key}"))
+    }
+}
+
+/// Where fetched repositories are kept.
+pub fn cache_root() -> PathBuf {
+    crate::env::HK_CACHE_DIR.join("git")
+}
+
+fn valid_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | ':'))
+}
+
+fn parse_rev(rev: &str) -> Result<Rev, String> {
+    let is_hex = rev.chars().all(|c| c.is_ascii_hexdigit());
+    if is_hex && (rev.len() == 40 || rev.len() == 64) {
+        return Ok(Rev::Commit(rev.to_ascii_lowercase()));
+    }
+    // What `git check-ref-format` refuses in one component of a ref name.
+    let invalid = rev.starts_with(['-', '.'])
+        || rev.ends_with('.')
+        || rev.ends_with(".lock")
+        || rev == "@"
+        || rev.contains("..")
+        || rev.contains("@{")
+        || rev
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c));
+    if invalid {
+        return Err(format!("`{rev}` is not a valid tag name"));
+    }
+    Ok(Rev::Tag(rev.to_string()))
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The source of the git module at `rest` (the URI path after `hk:/git/`),
+/// fetching its repository first if it is not cached. `None` when the
+/// repository has no such `.pkl` file.
+pub fn read_module(rest: &str) -> Result<Option<String>, String> {
+    let module = GitModule::parse(rest)?;
+    let tree = ensure_fetched(&module)?;
+    let mut file = tree;
+    file.extend(&module.path);
+    match std::fs::read_to_string(&file) {
+        Ok(source) => Ok(Some(source)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("failed to read {}: {err}", file.display())),
+    }
+}
+
+/// Explain a `hk:/git/` URI that names no module.
+pub fn not_found_message(rest: &str) -> String {
+    match GitModule::parse(rest) {
+        Ok(module) => format!(
+            "{} has no file `{}`; check the path, and that it is a `.pkl` file committed at that ref (hk serves only `.pkl` files from a git repository)",
+            module.display_repo(),
+            module.path.join("/")
+        ),
+        Err(err) => err,
+    }
+}
+
+/// The directory holding the module's repository files, fetched if needed.
+fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
+    let dir = module.cache_dir();
+    let tree = dir.join("tree");
+    if tree.is_dir() {
+        return Ok(tree);
+    }
+    let not_cached = |why: &str| {
+        format!(
+            "{} is not in hk's cache ({}), and {why}",
+            module.display_repo(),
+            dir.display()
+        )
+    };
+    if *crate::env::HK_PKL_OFFLINE {
+        return Err(not_cached(
+            "HK_PKL_OFFLINE is set; unset it to fetch the repository once",
+        ));
+    }
+    if let Some(reason) = FETCH_FORBIDDEN.get() {
+        return Err(not_cached(reason));
+    }
+    fetch(module, &dir)?;
+    Ok(tree)
+}
+
+/// Fetch the module's repository at its ref and extract its `.pkl` files to
+/// `dest/tree`. The work happens in a temporary directory beside `dest`,
+/// which is renamed into place when complete, so a concurrent hk sees either
+/// nothing or a whole tree. When two fetch at once, the first rename wins.
+fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
+    let root = cache_root();
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("failed to create {}: {e}", root.display()))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".fetch-")
+        .tempdir_in(&root)
+        .map_err(|e| format!("failed to create a directory in {}: {e}", root.display()))?;
+    let git_dir = staging.path().join("repo.git");
+    let tree = staging.path().join("tree");
+
+    let url = module.remote_url();
+    let what = module.display_repo();
+    debug!("fetching {what} from {url}");
+    git(
+        None,
+        &["init", "--bare", "--quiet", "--template="],
+        Some(&git_dir),
+    )
+    .map_err(|err| format!("failed to fetch {what}: `git init` failed: {err}"))?;
+    let commit = fetch_rev(&git_dir, &url, module)?;
+    extract_pkl_files(&git_dir, &commit, &tree)
+        .map_err(|err| format!("failed to extract {what} (commit {commit}): {err}"))?;
+    std::fs::remove_dir_all(&git_dir).ok();
+    let meta = serde_json::json!({
+        "url": url,
+        "ref": module.rev.as_str(),
+        "commit": commit,
+    });
+    std::fs::write(staging.path().join("source.json"), meta.to_string())
+        .map_err(|e| format!("failed to write to {}: {e}", staging.path().display()))?;
+
+    let staged = staging.keep();
+    match std::fs::rename(&staged, dest) {
+        Ok(()) => Ok(()),
+        Err(_) if dest.join("tree").is_dir() => {
+            // Another hk finished first; its copy is the same commit.
+            std::fs::remove_dir_all(&staged).ok();
+            Ok(())
+        }
+        Err(err) => {
+            std::fs::remove_dir_all(&staged).ok();
+            Err(format!(
+                "failed to move the fetched copy of {what} to {}: {err}",
+                dest.display()
+            ))
+        }
+    }
+}
+
+/// Fetch the module's ref into `git_dir` and return its commit SHA.
+fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, String> {
+    let what = module.display_repo();
+    let fetch_args = |refspecs: &[&str], shallow: bool| {
+        let mut args = vec![
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+        ];
+        if shallow {
+            args.push("--depth=1");
+        }
+        args.push("--");
+        args.push(url);
+        args.extend_from_slice(refspecs);
+        args.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+    };
+    let failed = |err: String| {
+        format!(
+            "failed to fetch {what} from {url}:\n{err}\nCheck that the repository exists, that you can reach it (try `git ls-remote {url}`), and that git has credentials for it: an SSH key with a `url.<base>.insteadOf` rule, or a credential helper"
+        )
+    };
+    match &module.rev {
+        Rev::Tag(tag) => {
+            let refspec = format!("+refs/tags/{tag}:refs/hk/fetched");
+            let args = fetch_args(&[&refspec], true);
+            if let Err(err) = git_strs(git_dir, &args) {
+                if err.contains("couldn't find remote ref") {
+                    let hint = if tag.len() >= 7 && tag.chars().all(|c| c.is_ascii_hexdigit()) {
+                        " A commit must be named by its full SHA."
+                    } else {
+                        ""
+                    };
+                    return Err(format!(
+                        "{url} has no tag `{tag}` (from {what}). hk accepts a tag or a full commit SHA; a branch is refused because it moves.{hint}"
+                    ));
+                }
+                return Err(failed(err));
+            }
+            git_strs(
+                git_dir,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "refs/hk/fetched^{commit}",
+                ],
+            )
+            .map(|out| out.trim().to_string())
+            .map_err(|_| format!("tag `{tag}` in {url} does not point to a commit"))
+        }
+        Rev::Commit(sha) => {
+            // Servers on protocol v2 serve any reachable commit by SHA. An
+            // older or stricter server only serves its refs, so fall back
+            // to fetching all branches and tags and looking for the commit.
+            let shallow = git_strs(git_dir, &fetch_args(&[sha], true));
+            if shallow.is_err() {
+                git_strs(
+                    git_dir,
+                    &fetch_args(
+                        &[
+                            "+refs/heads/*:refs/hk/heads/*",
+                            "+refs/tags/*:refs/hk/tags/*",
+                        ],
+                        false,
+                    ),
+                )
+                .map_err(failed)?;
+            }
+            let object = format!("{sha}^{{commit}}");
+            match git_strs(git_dir, &["rev-parse", "--verify", "--quiet", &object]) {
+                Ok(out) => Ok(out.trim().to_string()),
+                Err(_) => Err(format!(
+                    "{url} has no commit {sha} reachable from its branches or tags (from {what})"
+                )),
+            }
+        }
+    }
+}
+
+/// Write every regular `.pkl` file of `commit` under `dest`, read from the
+/// object database. Symlinks, submodules and other files are left out.
+fn extract_pkl_files(git_dir: &Path, commit: &str, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let listing = git_strs(git_dir, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let mut files: Vec<(String, String)> = Vec::new();
+    for entry in listing.split('\0').filter(|e| !e.is_empty()) {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let mut meta = meta.split(' ');
+        let (Some(mode), Some(kind), Some(oid)) = (meta.next(), meta.next(), meta.next()) else {
+            continue;
+        };
+        let regular = matches!(mode, "100644" | "100755") && kind == "blob";
+        if regular && path.ends_with(".pkl") && path.split('/').all(valid_segment) {
+            files.push((oid.to_string(), path.to_string()));
+        }
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+
+    let mut child = git_command(Some(git_dir))
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let oids: String = files.iter().map(|(oid, _)| format!("{oid}\n")).collect();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(oids.as_bytes());
+    });
+    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("piped stdout"));
+    let result = (|| {
+        for (oid, path) in &files {
+            let mut header = String::new();
+            if stdout.read_line(&mut header).map_err(|e| e.to_string())? == 0 {
+                return Err(format!("git cat-file stopped before {path}"));
+            }
+            let size: usize = match header.trim_end().split(' ').collect::<Vec<_>>()[..] {
+                [got, "blob", size] if got == oid => size
+                    .parse()
+                    .map_err(|_| format!("unexpected git cat-file output: {header}"))?,
+                _ => {
+                    return Err(format!(
+                        "unexpected git cat-file output for {path}: {header}"
+                    ));
+                }
+            };
+            // The contents, then a newline.
+            let mut contents = vec![0; size + 1];
+            stdout
+                .read_exact(&mut contents)
+                .map_err(|e| format!("reading {path}: {e}"))?;
+            contents.pop();
+            let mut target = dest.to_path_buf();
+            target.extend(path.split('/'));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            // A name this platform cannot store (a reserved name on
+            // Windows, say) is left out and reported as missing if imported.
+            if let Err(err) = std::fs::write(&target, &contents) {
+                debug!("skipping {path} from git: {err}");
+            }
+        }
+        Ok(())
+    })();
+    drop(stdout);
+    let _ = writer.join();
+    let _ = child.wait();
+    result
+}
+
+/// `git` with the variables that tie it to the caller's repository removed,
+/// so a fetch from inside a git hook cannot touch the project, and with
+/// hooks pointed at nothing.
+fn git_command(git_dir: Option<&Path>) -> Command {
+    let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if crate::step::git_env::is_local_git_env(&name) {
+            cmd.env_remove(name);
+        }
+    }
+    // With nobody at a terminal (CI, an agent, the MCP server), a password
+    // prompt would hang the run; fail instead. Credential helpers and an SSH
+    // agent still apply.
+    if !console::user_attended_stderr() {
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+    }
+    let no_hooks = std::env::temp_dir().join("hk-no-git-hooks");
+    cmd.arg("-c")
+        .arg(format!("core.hooksPath={}", no_hooks.display()));
+    if let Some(git_dir) = git_dir {
+        cmd.arg("--git-dir").arg(git_dir);
+    }
+    cmd.stdin(Stdio::null());
+    cmd
+}
+
+fn git(git_dir: Option<&Path>, args: &[&str], trailing: Option<&Path>) -> Result<String, String> {
+    let mut cmd = git_command(git_dir);
+    cmd.args(args);
+    if let Some(path) = trailing {
+        cmd.arg(path);
+    }
+    run(cmd)
+}
+
+fn git_strs<S: AsRef<str>>(git_dir: &Path, args: &[S]) -> Result<String, String> {
+    let mut cmd = git_command(Some(git_dir));
+    cmd.args(args.iter().map(AsRef::as_ref));
+    run(cmd)
+}
+
+fn run(mut cmd: Command) -> Result<String, String> {
+    let output = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if stderr.is_empty() {
+            format!("git exited with {}", output.status)
+        } else {
+            stderr
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_host_repository_ref_and_path() {
+        let module = GitModule::parse("github.com/acme/hk-config@v1.2.0/shared/hk.pkl").unwrap();
+        assert_eq!(module.repo, "github.com/acme/hk-config");
+        assert_eq!(module.rev, Rev::Tag("v1.2.0".into()));
+        assert_eq!(module.path, vec!["shared", "hk.pkl"]);
+        assert_eq!(module.remote_url(), "https://github.com/acme/hk-config");
+
+        let nested = GitModule::parse("gitlab.example.com/group/sub/project@v1/hk.pkl").unwrap();
+        assert_eq!(nested.repo, "gitlab.example.com/group/sub/project");
+    }
+
+    #[test]
+    fn full_shas_are_commits_and_everything_else_is_a_tag() {
+        let sha = "0123456789ABCDEF0123456789abcdef01234567";
+        let module = GitModule::parse(&format!("h.example/o/r@{sha}/a.pkl")).unwrap();
+        assert_eq!(module.rev, Rev::Commit(sha.to_ascii_lowercase()));
+        let short = GitModule::parse("h.example/o/r@0123456/a.pkl").unwrap();
+        assert_eq!(short.rev, Rev::Tag("0123456".into()));
+        // Percent-encoded as Pkl spells URIs.
+        let encoded = GitModule::parse("h.example/o/r@v1%2B1/a%20b.pkl").unwrap();
+        assert_eq!(encoded.rev, Rev::Tag("v1+1".into()));
+        assert_eq!(encoded.path, vec!["a b.pkl"]);
+    }
+
+    #[test]
+    fn rejects_malformed_uris_and_escapes() {
+        for rest in [
+            "github.com/acme/hk-config/hk.pkl",
+            "github.com@v1/hk.pkl",
+            "github.com/acme@v1/hk.pkl/../../../x.pkl",
+            "github.com/acme/r@v1/../x.pkl",
+            "github.com/acme/r@v1/./x.pkl",
+            "github.com/acme/r@v1//x.pkl",
+            "github.com/acme/r@v1/a%2F..%2F..%2Fx.pkl",
+            "github.com/acme/r@v1/a%5Cb.pkl",
+            "github.com/acme/r@v1/C:x.pkl",
+            "github.com/acme/r@v1",
+            "github.com/acme/r@/x.pkl",
+            "github.com/acme/@v1/x.pkl",
+            "user@github.com/acme/r@v1/x.pkl",
+            "github.com/acme/r@v1..2/x.pkl",
+            "github.com/acme/r@-v1/x.pkl",
+            "github.com/acme/r@v1.lock/x.pkl",
+            "github.com/acme/r@v~1/x.pkl",
+        ] {
+            assert!(GitModule::parse(rest).is_err(), "{rest} should be rejected");
+        }
+    }
+
+    #[test]
+    fn cache_dirs_differ_by_repository_and_ref() {
+        let a = GitModule::parse("h.example/o/r@v1/a.pkl").unwrap();
+        let b = GitModule::parse("h.example/o/r@v1/b/c.pkl").unwrap();
+        let c = GitModule::parse("h.example/o/r@v2/a.pkl").unwrap();
+        let d = GitModule::parse("h.example/o2/r@v1/a.pkl").unwrap();
+        assert_eq!(a.cache_dir(), b.cache_dir());
+        assert_ne!(a.cache_dir(), c.cache_dir());
+        assert_ne!(a.cache_dir(), d.cache_dir());
+    }
+}

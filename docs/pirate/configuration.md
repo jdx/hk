@@ -561,15 +561,88 @@ Mind: conditions are expr-lang expressions, not Tera templates. Name variables d
 
 ## One set of charts for many ships: share configuration across repositories {#share-configuration}
 
-hk has no setting that fetches its charts from a Git URL. Because `hk.pkl` is a Pkl module, each repository instead amends a shared module and adds what is its own. Each ship still evaluates its own charts and runs its own steps; a change to the shared module reaches a ship when that ship adopts it.
+Because `hk.pkl` is a Pkl module, each repository amends a shared module and adds what is its own. Each ship still evaluates its own charts and runs its own steps; a change to the shared module reaches a ship when that ship adopts it.
 
-| Pattern                                                  | Version pinned by      | Works offline                             | Needs                                       |
-| -------------------------------------------------------- | ---------------------- | ----------------------------------------- | ------------------------------------------- |
-| [Self-hosted package](#share-package)                    | Package version in URL | After the first download, from the locker | Any HTTPS file host                         |
-| [Relative `amends` or a Git submodule](#share-submodule) | Commit                 | Yes                                       | Checkout of the shared files                |
-| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                | No: refetched whenever hk re-evaluates    | Any HTTPS file host; not recommended, matey |
+| Pattern                                                  | Version pinned by           | Works offline                             | Needs                                       |
+| -------------------------------------------------------- | --------------------------- | ----------------------------------------- | ------------------------------------------- |
+| [Git repository](#share-git)                             | Tag or commit SHA in the URI | After the first fetch, from the locker    | `git`, and read access to the repository    |
+| [Self-hosted package](#share-package)                    | Package version in URL      | After the first download, from the locker | Any HTTPS file host                         |
+| [Relative `amends` or a Git submodule](#share-submodule) | Commit                      | Yes                                       | Checkout of the shared files                |
+| Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                     | No: refetched whenever hk re-evaluates    | Any HTTPS file host; not recommended, matey |
 
-Use a package when many ships share their charts and ye want versioned releases.
+Use a Git repository when the shared charts are private: hk fetches them with yer own Git credentials, which Pkl's `https:` and `package://` imports can't send. Use a package when ye want versioned releases from a plain file host.
+
+### Charts from a Git repository: amend a module from a Git repository {#share-git}
+
+Keep the shared charts in a Git repository and tag a release. Here the repository `github.com/acme/hk-config` has, at the tag `v1.2.0`:
+
+```pkl [hk.pkl]
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+import "lib/node.pkl"
+
+steps {
+  ["trailing_whitespace"] = Builtins.trailing_whitespace
+  ["prettier"] = node.prettier
+}
+```
+
+```pkl [lib/node.pkl]
+import "hk:/Builtins.pkl"
+
+prettier = (Builtins.prettier) {
+  exclude = "dist/**"
+}
+```
+
+A ship adopts them by tag and signs on hands of its own:
+
+```pkl
+amends "hk:/git/github.com/acme/hk-config@v1.2.0/hk.pkl"
+
+steps {
+  ["typecheck"] { check = "tsc --noEmit" }
+}
+```
+
+The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
+
+- **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). hk refuses a branch, for a branch moves and a copy of it in the locker would go stale without a word. An abbreviated SHA counts as a tag name, and a tag whose name has a `/` in it can't be written in the URI, so name such a commit by its full SHA.
+- **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left ashore. A shared module can import other `.pkl` files but can't `read()` other files from the repository.
+- The host is a name, with no port or user. To reach a port, a user, or a different URL, use an `insteadOf` rule as shown below.
+
+The shared module amends hk's schema with `hk:/Config.pkl`, as above, or with a pinned `package://` URL when every ship must get the same schema whatever hk she has aboard (see [`hk:` modules and pinned packages](#hk-scheme)).
+
+#### Who may board: authentication {#share-git-auth}
+
+hk sends no credentials of its own. It runs `git fetch`, so whatever lets ye `git clone` the repository lets hk fetch it: a credential helper for HTTPS (such as Git Credential Manager or `gh auth setup-git`), or SSH keys and an SSH agent. To fetch over SSH, add a `url.<base>.insteadOf` rule to yer Git configuration; it can cover one organization or a whole host:
+
+```sh
+git config --global url."git@github.com:acme/".insteadOf "https://github.com/acme/"
+```
+
+The same rule sends the fetch to a mirror, an internal host, or a path on disk. On the harbour-master's side, rig Git with a token before hk runs, for example on GitHub Actions with a token that can read the repository:
+
+```sh
+git config --global url."https://x-access-token:${HK_CONFIG_TOKEN}@github.com/acme/".insteadOf "https://github.com/acme/"
+```
+
+When hk isn't attached to a terminal (under the harbour-master, under a clockwork hand, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0`, so a missing credential fails rather than waiting on a password nobody will type. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to hear what Git itself reports.
+
+#### Keeping them in the locker: caching and offline use {#share-git-cache}
+
+hk fetches each repository and ref once, into `git/` under [`HK_CACHE_DIR`](/environment_variables#hk-cache-dir). After that, evaluation reads the files from hk's locker directly: no boat sent ashore and no `git` process, including with [`HK_PKL_OFFLINE=1`](/environment_variables#hk-pkl-offline), when the host is down, and when the remote is gone. Several hk processes can fetch the same ref at once; each finishes with one whole copy.
+
+- To adopt a new version, tag it and change the ref in each ship's `amends` line. A tag moved after hk put it in the locker isn't noticed. [`hk cache clear`](/cli/cache/clear) empties the fetched copies along with the rest of hk's locker, so the next run fetches again.
+- With `HK_PKL_OFFLINE=1`, a ref that hasn't been fetched fails and names the repository, the ref, and the locker's directory.
+- `--safe` doesn't fetch. A ref already in the locker loads; one that isn't fails, and running hk once without `--safe` (`hk validate`, say) fetches it. The MCP server's `start_safe_check` and `start_safe_fix` tools pass `--safe`, so they behave the same; `start_check` fetches. See [security](/security#safe).
+- Under the harbour-master, keep `HK_CACHE_DIR` between runs to skip the fetch, or let hk fetch with the token above.
+
+The fetch never touches the ship hk is sailing in. Inside a Git hook, Git sets `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE`; hk removes them, and the other standing orders `git rev-parse --local-env-vars` lists, before it starts `git`. Nothing is checked out from the fetched repository: hk reads the files from Git's object database, so that repository's hooks, filters, Git LFS, and submodules never run.
+
+#### With the `pkl` CLI and editors {#share-git-pkl}
+
+[`hk read`](/cli/read) serves `hk:/git/` modules as well as hk's own, so the `PklProject` registration and the `--external-module-reader 'hk=hk read'` flag shown in [`hk:` modules and pinned packages](#hk-scheme) cover them, with the same fetching and the same locker. pkl-lsp (0.9.0 and earlier) doesn't resolve `hk:` imports, so an editor using it can't complete or type-check names from a Git module.
 
 ### Publish a versioned package {#share-package}
 

@@ -34,6 +34,7 @@ mod mise_env;
 mod output_file;
 mod par;
 mod passed_checks;
+mod pkl_git;
 mod pkl_modules;
 mod plan;
 mod settings;

@@ -26,7 +26,7 @@ const LOCAL_ENV_VARS: &[&str] = &[
     "GIT_WORK_TREE",
 ];
 
-fn is_local_git_env(name: &OsStr) -> bool {
+pub(crate) fn is_local_git_env(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
