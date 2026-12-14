@@ -263,6 +263,43 @@ EOF
     assert_equal "$(cat a.txt)" "$(printf 'a\nafter-second\nafter-first')"
 }
 
+@test "a check that shares no file with a fixer does not cost another check its fixer" {
+    # `first` and `after-second` have no file in common, so nothing keeps
+    # `second` from waiting for `after-first`, the fixer of its file, which
+    # cannot start until the slow `first` is done.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local linters = new Mapping<String, Step> {
+    ["first"] {
+        glob = "a.txt"
+        check = "sleep 1"
+    }
+    ["second"] {
+        glob = "b.txt"
+        check = "cat {{files}} > '$BATS_TEST_TMPDIR/seen-second'"
+    }
+    ["after-second"] {
+        glob = "c.txt"
+        depends = "second"
+        fix = "for f in {{files}}; do echo after-second >> \"\$f\"; done"
+    }
+    ["after-first"] {
+        glob = "b.txt"
+        depends = "first"
+        fix = "for f in {{files}}; do echo after-first >> \"\$f\"; done"
+    }
+}
+hooks { ["fix"] { fix = true; steps = linters } }
+EOF
+    _stage_files
+    echo c > c.txt
+    git add c.txt
+
+    hk fix
+    assert_equal "$(cat "$BATS_TEST_TMPDIR/seen-second")" "$(printf 'b\nafter-first')"
+    assert_equal "$(cat c.txt)" "$(printf 'c\nafter-second')"
+}
+
 @test "a check runs after a fixer of its files fails" {
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"

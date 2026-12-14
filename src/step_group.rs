@@ -419,14 +419,31 @@ impl StepGroup {
         }
         let files = hook_ctx.files();
         let mut waits = FixerWaits::default();
+        let mut selected: HashMap<&str, HashSet<PathBuf>> = HashMap::new();
         for step in self.steps.values().filter(|step| step.fixes()) {
             let files = step.filter_files(&files)?;
             waits.announced.insert(
                 step.name.clone(),
                 hook_ctx.file_locks.announce_fixer(&files),
             );
+            selected.insert(&step.name, files.into_iter().collect());
         }
-        for (check, fixers) in self.fixers_not_awaited() {
+        // No fixer waits for a check unless one `depends` on a step of this
+        // group, so every check waits for every fixer of its files.
+        let in_group = |dep: &String| self.steps.contains_key(dep);
+        if !self
+            .steps
+            .values()
+            .any(|step| step.fixes() && step.depends.iter().any(in_group))
+        {
+            return Ok(waits);
+        }
+        for step in self.steps.values().filter(|step| !step.fixes()) {
+            let files = step.filter_files(&files)?;
+            selected.insert(&step.name, files.into_iter().collect());
+        }
+        let share_files = |check: &str, fixer: &str| !selected[check].is_disjoint(&selected[fixer]);
+        for (check, fixers) in self.fixers_not_awaited(share_files) {
             let fixers = fixers
                 .iter()
                 .filter_map(|fixer| waits.announced.get(*fixer))
@@ -445,7 +462,16 @@ impl StepGroup {
     /// fixers it has claimed. Waiting for such a fixer would leave the two
     /// waiting for each other. Checks claim fixers in the order the steps are
     /// declared, so which fixers a check waits for never depends on timing.
-    fn fixers_not_awaited(&self) -> HashMap<&str, Vec<&str>> {
+    ///
+    /// `share_files` says whether a check and a fixer select a file in
+    /// common. Those pairs claim first: a pair with no file in common has
+    /// nothing to wait for, and must not cost another check a fixer of its
+    /// files. The other pairs claim afterwards, where no wait forbids it,
+    /// because a step can name files later that it does not select now.
+    fn fixers_not_awaited(
+        &self,
+        share_files: impl Fn(&str, &str) -> bool,
+    ) -> HashMap<&str, Vec<&str>> {
         /// Whether `from` waits for `to`, directly or through other steps.
         fn waits_for<'a>(waits: &HashMap<&'a str, Vec<&'a str>>, from: &'a str, to: &str) -> bool {
             let mut seen = HashSet::new();
@@ -476,8 +502,14 @@ impl StepGroup {
             })
             .collect();
         let mut not_awaited: HashMap<&str, Vec<&str>> = HashMap::new();
-        for check in self.steps.values().filter(|step| !step.fixes()) {
-            for fixer in self.steps.values().filter(|step| step.fixes()) {
+        let checks = || self.steps.values().filter(|step| !step.fixes());
+        let fixers = || self.steps.values().filter(|step| step.fixes());
+        let pairs = || checks().flat_map(|check| fixers().map(move |fixer| (check, fixer)));
+        for sharing in [true, false] {
+            for (check, fixer) in pairs() {
+                if share_files(&check.name, &fixer.name) != sharing {
+                    continue;
+                }
                 if waits_for(&waits, &fixer.name, &check.name) {
                     not_awaited
                         .entry(check.name.as_str())
@@ -670,7 +702,7 @@ mod tests {
         ]);
         // `lint-after-fmt` waits for every fixer, the ones behind `lint` too.
         assert_eq!(
-            group.fixers_not_awaited(),
+            group.fixers_not_awaited(|_, _| true),
             HashMap::from([("lint", vec!["after-lint", "after-both"])])
         );
     }
@@ -687,10 +719,31 @@ mod tests {
             ("after-first", true, &["first"]),
         ]);
         assert_eq!(
-            group.fixers_not_awaited(),
+            group.fixers_not_awaited(|_, _| true),
             HashMap::from([
                 ("first", vec!["after-first"]),
                 ("second", vec!["after-second", "after-first"]),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_check_waits_first_for_the_fixers_of_its_files() {
+        // `first` and `after-second` share no file, so `first` has nothing to
+        // wait for there. `second` shares one with `after-first` and waits
+        // for it; `first` then cannot wait for `after-second`.
+        let group = group_of(&[
+            ("first", false, &[]),
+            ("second", false, &[]),
+            ("after-second", true, &["second"]),
+            ("after-first", true, &["first"]),
+        ]);
+        let share_files = |check: &str, fixer: &str| (check, fixer) == ("second", "after-first");
+        assert_eq!(
+            group.fixers_not_awaited(share_files),
+            HashMap::from([
+                ("first", vec!["after-second", "after-first"]),
+                ("second", vec!["after-second"]),
             ])
         );
     }
