@@ -349,3 +349,32 @@ EOF
     run jq -r '.status' <<<"$output"
     assert_output "failed"
 }
+
+@test "baseline: a passing step's summary still shows new findings" {
+    # Exits 0 whatever it finds, like a linter reporting warnings.
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["todo"] {
+                glob = "*.txt"
+                check = "sh lint.sh {{files}} || true"
+                diagnostic_format = "gcc"
+                output_summary = "combined"
+            }
+        }
+    }
+}
+EOF
+    git add . && git commit -qm warn
+    hk check --all --update-baseline
+    printf 'TODO c\n' >> c.txt
+
+    run hk check --all
+    assert_success
+    run cat .git/hk/output/todo.log
+    assert_output --partial "c.txt:2:1: error: TODO left in code [todo]"
+    assert_output --partial "3 findings in the baseline (hk-baseline.json) not shown"
+    refute_output --partial "a.txt:2:1"
+}

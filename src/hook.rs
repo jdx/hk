@@ -2007,7 +2007,9 @@ impl Hook {
                     }
                     let note = crate::baseline::summary_note(baseline, baselined.len());
                     if !failed_steps.contains(step_name) {
-                        *output = format!("{note}\n");
+                        // New findings the tool did not fail on (warnings)
+                        // still show.
+                        *output = format!("{}{note}\n", crate::diagnostics::render_text(&new));
                     } else if !new.is_empty() && !unknown.contains(step_name) {
                         *output = format!("{}{note}\n", crate::diagnostics::render_text(&new));
                     } else {

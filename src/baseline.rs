@@ -234,8 +234,8 @@ struct StepState {
     checked: BTreeSet<String>,
     /// Files this run reported findings in, as their keys name them.
     reported: HashSet<String>,
-    /// Whether this run reported a finding with no file.
-    reported_pathless: bool,
+    /// The keys of findings with no file that this run reported.
+    reported_pathless: HashSet<Key>,
     /// A check of this step failed without findings hk could read, or was
     /// stopped, so its findings are not all known.
     unknown: bool,
@@ -246,11 +246,11 @@ struct StepState {
 impl StepState {
     /// Whether this run says what the findings of `key` are now: its file was
     /// checked, or reported on. A finding with no file is in scope when every
-    /// file was selected, or when this run reported one.
+    /// file was selected, or when this run reported that same finding.
     fn in_scope(&self, key: &Key, all_files: bool) -> bool {
         match &key.path {
             Some(path) => self.checked.contains(path) || self.reported.contains(path),
-            None => all_files || self.reported_pathless,
+            None => all_files || self.reported_pathless.contains(key),
         }
     }
 }
@@ -308,12 +308,16 @@ impl Run {
                     Some(held) => *held,
                     None => {
                         let key = Key::of(diagnostic);
-                        match key.as_ref().map(|key| &key.path) {
+                        match &key {
                             None => state.outside += 1,
-                            Some(Some(path)) => {
+                            Some(Key {
+                                path: Some(path), ..
+                            }) => {
                                 state.reported.insert(path.clone());
                             }
-                            Some(None) => state.reported_pathless = true,
+                            Some(key) => {
+                                state.reported_pathless.insert(key.clone());
+                            }
                         }
                         let held = update
                             || key
@@ -421,7 +425,7 @@ impl Run {
             .entries
             .iter()
             .filter_map(|(key, count)| {
-                if file_is_gone(key) {
+                if is_gone(&steps, key) {
                     return Some((key.clone(), *count));
                 }
                 let state = steps.get(&key.step).filter(|state| !state.unknown)?;
@@ -446,8 +450,8 @@ impl Run {
             return None;
         }
         let mut out = self.baseline.clone();
-        out.entries.retain(|key, _| !file_is_gone(key));
         let steps = self.steps.lock().unwrap();
+        out.entries.retain(|key, _| !is_gone(&steps, key));
         for (step, state) in steps.iter().filter(|(_, state)| !state.unknown) {
             let in_scope = |key: &Key| key.step == *step && state.in_scope(key, self.all_files);
             match self.mode {
@@ -482,10 +486,14 @@ pub fn summary_note(run: &Run, count: usize) -> String {
     }
 }
 
-fn file_is_gone(key: &Key) -> bool {
-    key.path
-        .as_deref()
-        .is_some_and(|path| Path::new(path).symlink_metadata().is_err())
+/// Whether the file of `key` no longer exists. A file this run reported
+/// findings in still counts, as a tool may read it from somewhere other
+/// than the work tree (the index, say).
+fn is_gone(steps: &IndexMap<String, StepState>, key: &Key) -> bool {
+    key.path.as_deref().is_some_and(|path| {
+        Path::new(path).symlink_metadata().is_err()
+            && !steps.values().any(|state| state.reported.contains(path))
+    })
 }
 
 #[cfg(test)]
@@ -805,6 +813,27 @@ mod tests {
             .map(|key| key.message.as_str())
             .collect::<Vec<_>>();
         assert_eq!(messages, vec!["new", "kept"]);
+    }
+
+    #[test]
+    fn a_partial_run_keeps_other_pathless_entries() {
+        let mut one = finding("x", 1, "r", "one");
+        one.path = None;
+        let mut two = finding("x", 1, "r", "two");
+        two.path = None;
+        let run = run(&[one.clone(), two.clone()], Mode::Update);
+        run.judge("lint", &[one]);
+        let updated = run.updated().unwrap();
+        assert_eq!(updated.total(), 2);
+        assert!(updated.entries.keys().any(|key| key.message == "two"));
+    }
+
+    #[test]
+    fn a_missing_file_the_run_reported_on_is_not_gone() {
+        let run = run(&[finding("no/such/file.rs", 1, "r", "m")], Mode::Prune);
+        run.judge("lint", &[finding("no/such/file.rs", 4, "r", "m")]);
+        assert!(run.stale().is_empty());
+        assert_eq!(run.updated().unwrap().total(), 1);
     }
 
     #[test]
