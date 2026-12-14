@@ -172,6 +172,9 @@ fn check_protected(temp: &Path, protected: &[PathBuf]) -> std::result::Result<()
 /// The sandbox one command runs in. Dropping it removes its temp directory.
 pub(crate) struct CommandSandbox {
     tmp: Option<tempfile::TempDir>,
+    /// The temp directory, opened when it was created, for cleanup.
+    #[cfg(unix)]
+    tmp_fd: Option<std::os::fd::OwnedFd>,
     writable: Vec<PathBuf>,
     network: bool,
 }
@@ -212,6 +215,16 @@ impl CommandSandbox {
             builder.permissions(std::fs::Permissions::from_mode(0o700));
         }
         let tmp = builder.tempdir()?;
+        // Opened before the command runs, so cleanup reaches this directory
+        // even if a command that may write to its parent (a
+        // `sandbox_writable` entry covering `TMPDIR`) renames it or leaves a
+        // symlink in its place.
+        #[cfg(unix)]
+        let tmp_fd = {
+            use std::os::unix::ffi::OsStrExt;
+            let path = std::ffi::CString::new(tmp.path().as_os_str().as_bytes())?;
+            open_dir_at(libc::AT_FDCWD, &path).ok_or_else(std::io::Error::last_os_error)?
+        };
         let refuse = |entry: &str, path: &Path| -> Result<()> {
             let contained = roots
                 .iter()
@@ -248,6 +261,8 @@ impl CommandSandbox {
         }
         Ok(Self {
             tmp: Some(tmp),
+            #[cfg(unix)]
+            tmp_fd: Some(tmp_fd),
             writable: paths,
             network,
         })
@@ -362,7 +377,9 @@ impl Drop for CommandSandbox {
         // A command may have left a directory without write or search
         // permission; restore them and try again.
         #[cfg(unix)]
-        make_removable(&path);
+        if let Some(fd) = self.tmp_fd.take() {
+            make_removable(&fd);
+        }
         if let Err(err) = std::fs::remove_dir_all(&path)
             && path.exists()
         {
@@ -374,26 +391,21 @@ impl Drop for CommandSandbox {
     }
 }
 
-/// Gives the owner full access to `dir`, hk's temp directory for one command,
-/// and each directory below it.
+/// Gives the owner full access to `dir`, hk's temp directory for one command
+/// opened when it was created, and each directory below it.
 ///
-/// A process the command left running can still change what is below `dir`,
-/// so nothing below it is reached by path: each directory is opened relative
-/// to its parent's descriptor with `O_NOFOLLOW | O_DIRECTORY` and changed
-/// through its own descriptor, so a directory swapped for a symlink is
-/// skipped, never followed. `dir` itself is reached by path; the command
-/// cannot replace it, since it cannot write to its parent.
+/// A process the command left running can still change what is in `dir`, and
+/// may be able to rename `dir` itself, so nothing is reached by path: `dir` is
+/// the descriptor hk opened before the command ran, and each directory below
+/// it is opened relative to its parent's descriptor with
+/// `O_NOFOLLOW | O_DIRECTORY` and changed through its own descriptor. A
+/// directory swapped for a symlink is skipped, never followed.
 #[cfg(unix)]
-fn make_removable(dir: &Path) {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
-        return;
-    };
-    if let Some(fd) = open_dir_at(libc::AT_FDCWD, &path) {
-        make_children_removable(&fd, 0);
-    }
+fn make_removable(dir: &std::os::fd::OwnedFd) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `dir` is an open directory descriptor.
+    unsafe { libc::fchmod(dir.as_raw_fd(), 0o700) };
+    make_children_removable(dir, 0);
 }
 
 /// Opens the directory `name` relative to `parent` without following a
@@ -592,6 +604,32 @@ mod tests {
         assert!(!tmp.exists());
         let mode = std::fs::metadata(&outside).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_follows_the_temp_directory_it_opened_not_its_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, moved, outside) = (
+            dir.path().join("tmp"),
+            dir.path().join("moved"),
+            dir.path().join("outside"),
+        );
+        std::fs::create_dir(&tmp).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::ffi::CString::new(tmp.to_str().unwrap()).unwrap();
+        let fd = open_dir_at(libc::AT_FDCWD, &path).unwrap();
+        // A command that can write to the temp directory's parent renames it,
+        // leaves a symlink to somewhere else under its name, and locks it.
+        std::fs::rename(&tmp, &moved).unwrap();
+        std::os::unix::fs::symlink(&outside, &tmp).unwrap();
+        std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(0o000)).unwrap();
+        make_removable(&fd);
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&outside), 0o755);
+        assert_eq!(mode(&moved), 0o700);
     }
 
     #[test]
