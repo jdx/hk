@@ -183,7 +183,10 @@ impl CommandSandbox {
     /// A writable path that does not exist is created as a directory. A path
     /// that is one of the `protected` directories (the work tree) or one of
     /// their parents is refused: it would make the whole work tree writable.
-    /// So is a `TMPDIR` inside one, where the command's temp directory would be.
+    /// So is a parent of the git directory; naming the git directory itself,
+    /// or a path inside it, is an explicit choice and is allowed. A `TMPDIR`
+    /// inside any of them, where the command's temp directory would be, is
+    /// refused.
     pub(crate) fn new(
         cwd: &Path,
         protected: &[&Path],
@@ -191,14 +194,15 @@ impl CommandSandbox {
         network: bool,
     ) -> Result<Self> {
         let cwd = cwd.canonicalize()?;
-        let mut protected = protected
+        let roots = protected
             .iter()
             .map(|path| path.canonicalize())
             .collect::<std::io::Result<Vec<_>>>()?;
-        protected.extend(git_dirs());
+        let git = git_dirs();
         let temp_root = std::env::temp_dir();
         let temp_root = temp_root.canonicalize().unwrap_or(temp_root);
-        check_protected(&temp_root, &protected).map_err(|err| eyre::eyre!(err))?;
+        let all: Vec<PathBuf> = roots.iter().chain(&git).cloned().collect();
+        check_protected(&temp_root, &all).map_err(|err| eyre::eyre!(err))?;
         let tmp = tempfile::Builder::new().prefix("hk-sandbox-").tempdir()?;
         let mut paths = Vec::with_capacity(writable.len());
         for entry in writable {
@@ -207,7 +211,14 @@ impl CommandSandbox {
                 std::fs::create_dir_all(&path)?;
             }
             let path = path.canonicalize()?;
-            if let Some(root) = protected.iter().find(|root| root.starts_with(&path)) {
+            let contained = roots
+                .iter()
+                .find(|root| root.starts_with(&path))
+                .or_else(|| {
+                    git.iter()
+                        .find(|dir| dir.starts_with(&path) && **dir != path)
+                });
+            if let Some(root) = contained {
                 eyre::bail!(
                     "sandbox_writable entry {entry:?} ({}) contains the work tree or git \
                      directory {}; list the directories inside it the command writes to",

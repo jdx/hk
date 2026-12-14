@@ -185,6 +185,15 @@ EOF
     assert_output --partial "contains the work tree or git directory $(cd "$BATS_TEST_TMPDIR/meta/repo.git" && pwd -P)"
 }
 
+@test "sandbox_writable can name the git directory itself" {
+    # Refused as a parent of the git directory, allowed when named exactly.
+    write_config '["hooker"] { check = new CommandSpec { command = "touch .git/written-by-check"; effect = "read" }; sandbox_writable = List(".git") }'
+
+    run hk check --all --sandbox
+    assert_success
+    assert_file_exists .git/written-by-check
+}
+
 @test "a git directory under /dev/shm is refused" {
     [ "$(uname -s)" = Linux ] || skip "only Linux always allows /dev/shm"
     [ -d /dev/shm ] && [ -w /dev/shm ] || skip "/dev/shm is not writable"
