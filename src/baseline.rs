@@ -629,12 +629,15 @@ fn is_gone(steps: &IndexMap<String, StepState>, key: &Key) -> bool {
         return false;
     }
     key.path.as_deref().is_some_and(|path| {
-        // Only a file confirmed missing is gone; one hk cannot look at
+        // Only a file confirmed missing is gone (on Unix, a path through
+        // what is now a file is "not a directory"); one hk cannot look at
         // (a directory it may not search, say) keeps its entries.
-        Path::new(path)
-            .symlink_metadata()
-            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
-            && !steps.values().any(|state| state.reported.contains(path))
+        Path::new(path).symlink_metadata().is_err_and(|err| {
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            )
+        }) && !steps.values().any(|state| state.reported.contains(path))
     })
 }
 
@@ -1140,6 +1143,14 @@ mod tests {
             ..key
         };
         assert!(is_gone(&IndexMap::new(), &missing));
+        // A path through a file (its directory was replaced by one).
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        let through_file = Key {
+            path: Some(file.join("a.rs").to_string_lossy().into_owned()),
+            ..missing
+        };
+        assert!(is_gone(&IndexMap::new(), &through_file));
     }
 
     #[test]

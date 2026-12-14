@@ -61,7 +61,10 @@ teardown() {
     # and wait for the background runs before their files are removed.
     if [ -n "${hold:-}" ]; then
         touch "$hold.go"
-        wait
+        # Only the test's own jobs: a bare `wait` would also wait for the
+        # watcher bats runs when BATS_TEST_TIMEOUT is set.
+        wait "$first" 2>/dev/null || true
+        if [ -n "${second:-}" ]; then wait "$second" 2>/dev/null || true; fi
     fi
     _common_teardown
 }
