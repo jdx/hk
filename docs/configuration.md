@@ -651,7 +651,7 @@ The same rule sends the fetch to a mirror, an internal host, or a path on disk. 
 git config --global url."https://x-access-token:${HK_CONFIG_TOKEN}@github.com/acme/".insteadOf "https://github.com/acme/"
 ```
 
-When hk is not attached to a terminal (on CI, under an agent, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0`, so a missing credential fails rather than waiting for a password. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to see what Git itself reports.
+When hk is not attached to a terminal (on CI, under an agent, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0` and, unless you configured your own SSH command (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`), runs SSH with `BatchMode=yes`, so a missing credential, a key that needs a passphrase the agent lacks, or an unknown host key fails rather than waiting for an answer. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to see what Git itself reports.
 
 #### Caching and offline use {#share-git-cache}
 

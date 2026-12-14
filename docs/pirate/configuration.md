@@ -1,7 +1,7 @@
 ---
 outline: deep
 description: Chart yer ship. Configure hooks, steps (the hands), file selection (the cargo), profiles (the watches), local overrides, and runtime settings.
-sourceHash: f3651bb85063
+sourceHash: b49152a6341c
 ---
 
 # Configuration, the ship's charts
@@ -654,7 +654,7 @@ The same rule sends the fetch to a mirror, an internal host, or a path on disk. 
 git config --global url."https://x-access-token:${HK_CONFIG_TOKEN}@github.com/acme/".insteadOf "https://github.com/acme/"
 ```
 
-When hk isn't attached to a terminal (under the harbour-master, under a clockwork hand, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0`, so a missing credential fails rather than waiting on a password nobody will type. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to hear what Git itself reports.
+When hk isn't attached to a terminal (under the harbour-master, under a clockwork hand, or in the MCP server), it sets `GIT_TERMINAL_PROMPT=0` and, unless ye've rigged yer own SSH command (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`), runs SSH with `BatchMode=yes`, so a missing credential, a key wantin' a passphrase the agent don't hold, or a strange host key fails rather than waitin' on an answer nobody will give. A failed fetch names the repository and ref and says what to check; run `git ls-remote https://<host>/<repository path>` to hear what Git itself reports.
 
 #### Keeping them in the locker: caching and offline use {#share-git-cache}
 

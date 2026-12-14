@@ -287,6 +287,14 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
     });
     std::fs::write(out.join("source.json"), meta.to_string())
         .map_err(|e| format!("failed to write to {}: {e}", out.display()))?;
+    // Modules fetched with the user's credentials stay theirs, as the
+    // private staging directory kept them.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to restrict {}: {e}", out.display()))?;
+    }
 
     let renamed = std::fs::rename(&out, dest);
     // Git makes its objects read-only, which Windows will not delete as is.
@@ -322,7 +330,33 @@ fn init_and_fetch(
             module.display_repo()
         )
     })?;
+    if !console::user_attended_stderr() {
+        use_batch_ssh(git_dir);
+    }
     fetch_rev(git_dir, url, module)
+}
+
+/// Unattended, SSH would still ask on `/dev/tty` for a key passphrase or an
+/// unknown host key and wait for an answer nobody gives. Unless the user
+/// chose their own SSH command, run OpenSSH in batch mode in the scratch
+/// repository, which fails instead and still uses keys and the agent.
+/// Detaching git from the terminal would do the same, but would also take
+/// it out of hk's process group, which a cancelled run is stopped by.
+fn use_batch_ssh(git_dir: &Path) {
+    if std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some() {
+        return;
+    }
+    let configured = git_strs(git_dir, &["config", "--get", "core.sshCommand"])
+        .is_ok_and(|cmd| !cmd.trim().is_empty());
+    if configured {
+        return;
+    }
+    if let Err(err) = git_strs(
+        git_dir,
+        &["config", "core.sshCommand", "ssh -o BatchMode=yes"],
+    ) {
+        debug!("could not set batch-mode SSH for the fetch: {err}");
+    }
 }
 
 /// Whether git refused a fetch because the remote uses the other object
@@ -604,24 +638,11 @@ fn git_command(git_dir: &Path) -> Command {
     }
     // hk recognizes some failures by git's messages, which are translated.
     cmd.env("LC_ALL", "C");
-    // With nobody at a terminal (CI, an agent, the MCP server), a password,
-    // passphrase or host key prompt would hang the run; fail instead.
-    // Credential helpers and an SSH agent still apply. git's own prompts
-    // honor GIT_TERMINAL_PROMPT; SSH opens /dev/tty itself, so git runs in
-    // a new session without a controlling terminal.
+    // With nobody at a terminal (CI, an agent, the MCP server), a password
+    // prompt would hang the run; fail instead. Credential helpers and an SSH
+    // agent still apply. SSH's own prompts are handled in `init_and_fetch`.
     if !console::user_attended_stderr() {
         cmd.env("GIT_TERMINAL_PROMPT", "0");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: setsid is async-signal-safe and touches no memory.
-            unsafe {
-                cmd.pre_exec(|| {
-                    libc::setsid();
-                    Ok(())
-                });
-            }
-        }
     }
     let no_hooks = git_dir.join("no-hooks");
     cmd.arg("-c")

@@ -341,3 +341,36 @@ PKL
         refute_output --partial "SECRET-TOKEN"
     fi
 }
+
+@test "an unattended SSH fetch runs in batch mode unless the user chose an SSH command" {
+    # A stand-in for ssh that records its arguments and fails.
+    mkdir -p "$TEST_TEMP_DIR/bin"
+    printf '#!/bin/sh\necho "$*" >>"%s/ssh-args"\nexit 255\n' "$TEST_TEMP_DIR" >"$TEST_TEMP_DIR/bin/ssh"
+    chmod +x "$TEST_TEMP_DIR/bin/ssh"
+    export PATH="$TEST_TEMP_DIR/bin:$PATH"
+    git config --global url."ssh://git@ssh.example.com/".insteadOf "https://ssh.example.com/"
+    echo 'amends "hk:/git/ssh.example.com/acme/cfg@v1/hk.pkl"' >hk.pkl
+
+    run hk validate
+    assert_failure
+    run cat "$TEST_TEMP_DIR/ssh-args"
+    assert_output --partial "BatchMode=yes"
+
+    rm "$TEST_TEMP_DIR/ssh-args"
+    git config --global core.sshCommand "$TEST_TEMP_DIR/bin/ssh -o User=mine"
+    run hk validate
+    assert_failure
+    run cat "$TEST_TEMP_DIR/ssh-args"
+    assert_output --partial "User=mine"
+    refute_output --partial "BatchMode"
+}
+
+@test "the cached copy is private to its owner" {
+    _use_shared v1
+    run hk validate
+    assert_success
+    for entry in "$HK_CACHE_DIR"/git/*/; do
+        run ls -ld "$entry"
+        assert_output --regexp '^drwx------'
+    done
+}
