@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: c514316fbf1d
+sourceHash: c00385637190
 ---
 
 # Security model: the ship's defences
@@ -100,7 +100,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so the cha
 
 ### Where a sandboxed hand can still write {#sandbox-writable}
 
-- Its own temp directory. hk makes a fresh one for each command, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward.
+- Its own temp directory. hk makes a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any hand starts.
 - The hand's `sandbox_writable` paths, such as a lookout's cache directory:
 
   ```pkl

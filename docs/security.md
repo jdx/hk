@@ -99,7 +99,7 @@ The effect is declared by the same `hk.pkl` that defines the command, so a confi
 
 ### What a sandboxed command can write {#sandbox-writable}
 
-- Its own temp directory. hk creates a fresh one for each command, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward.
+- Its own temp directory. hk creates a fresh one for each command inside `TMPDIR`, points `TMPDIR`, `TMP`, and `TEMP` at it, and deletes it afterward. If `TMPDIR` is missing, not writable, or inside the work tree, hk refuses to run before any step starts.
 - The step's `sandbox_writable` paths, such as a checker's cache directory:
 
   ```pkl

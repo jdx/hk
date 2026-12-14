@@ -336,14 +336,19 @@ PKL
     assert_output --partial "ran-ok"
 }
 
-@test "the preflight probe creates no missing TMPDIR" {
-    [ "$(uname -s)" = Linux ] || skip "the probe is Linux-only"
-    write_config '["writer"] { check = new CommandSpec { command = "true"; effect = "write" } }'
+@test "a missing TMPDIR is refused before any step and not created" {
+    write_config '["writer"] { check = new CommandSpec { command = "touch ran.txt"; effect = "write" } }'
 
-    TMPDIR="$PWD/missing-tmp" run hk check --all --sandbox
-    assert_success
-    # Not assert_file_not_exists, which only looks for regular files.
-    assert [ ! -e missing-tmp ]
+    # Each read command's temp directory goes under TMPDIR, so hk checks it
+    # up front rather than after stashing, and creates nothing.
+    for tmp in "$PWD/missing-tmp" "$BATS_TEST_TMPDIR/missing-tmp"; do
+        TMPDIR="$tmp" run hk check --all --sandbox
+        assert_failure
+        assert_output --partial "(TMPDIR) is unusable"
+        # Not assert_file_not_exists, which only looks for regular files.
+        assert [ ! -e "$tmp" ]
+        assert_file_not_exists ran.txt
+    done
 }
 
 @test "the preflight probe skips a directory it cannot write to" {

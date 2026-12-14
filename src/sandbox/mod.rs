@@ -62,7 +62,7 @@ pub(crate) fn support() -> std::result::Result<String, String> {
 /// Fail before any step starts when the sandbox was requested and this
 /// system cannot enforce it.
 pub(crate) fn preflight() -> Result<()> {
-    match support() {
+    match support().and_then(|mechanism| check_temp_root().map(|()| mechanism)) {
         Ok(mechanism) => {
             debug!("sandbox: enforcing read effects with {mechanism}");
             Ok(())
@@ -73,6 +73,39 @@ pub(crate) fn preflight() -> Result<()> {
              and unset hk.sandbox (git config --unset hk.sandbox, with --global or --system where it is set)."
         )),
     }
+}
+
+/// Each sandboxed command gets a temp directory under `TMPDIR`, so check now
+/// that one can be made there, outside the work tree, rather than fail at the
+/// first read command after stashing. Nothing is created if it is missing.
+fn check_temp_root() -> std::result::Result<(), String> {
+    let temp = std::env::temp_dir();
+    let temp = temp.canonicalize().map_err(|err| {
+        format!(
+            "the temp directory {} (TMPDIR) is unusable: {err}",
+            temp.display()
+        )
+    })?;
+    if let Ok(cwd) = std::env::current_dir().and_then(|cwd| cwd.canonicalize())
+        && temp.starts_with(&cwd)
+    {
+        return Err(format!(
+            "the temp directory {} is inside the work tree {}, so a sandboxed command \
+             could write to the work tree through it; set TMPDIR to a directory outside it",
+            temp.display(),
+            cwd.display()
+        ));
+    }
+    tempfile::Builder::new()
+        .prefix("hk-sandbox-")
+        .tempdir_in(&temp)
+        .map(drop)
+        .map_err(|err| {
+            format!(
+                "cannot create a temp directory in {} (TMPDIR): {err}",
+                temp.display()
+            )
+        })
 }
 
 /// The sandbox one command runs in. Dropping it removes its temp directory.
