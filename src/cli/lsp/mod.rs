@@ -121,6 +121,13 @@ fn serve(
         runtime,
         resolve_code_actions,
     };
+    server.inner.log(
+        3,
+        &format!(
+            "{} is experimental: its behavior may change in a minor release",
+            crate::experimental::LSP.what
+        ),
+    );
     if watch_files {
         // Re-check open files when any Pkl file changes, since `hk.pkl` can
         // import others.

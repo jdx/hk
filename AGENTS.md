@@ -209,6 +209,14 @@ To add a new builtin with tests:
 
 `check_diff` must print a unified diff that `git apply` accepts, with `---`/`+++` headers naming each file, and exit non-zero when there are changes. Output that only looks like a diff (numbered, side-by-side, or colored views) belongs in `check`. For a formatter without such a diff, build one with `hk util format-diff` (stdin to stdout) or `hk util sarif-diff` (SARIF fixes) rather than dropping `check_diff`; see the stylua and pinact builtins.
 
+## Experimental Features
+
+Every experimental feature has a date to revisit it by: the day someone decides whether it becomes stable, is removed, or stays experimental.
+
+- A new experimental feature needs one before it merges, in `src/experimental.rs`: `what` it is, its `command` if it is one, and a `revisit` date (`YYYY-MM-DD`), 6 months out unless jdx asks for something else.
+- A command whose help calls it experimental must be listed there; `every_experimental_command_is_listed` fails until it is.
+- Once the date has passed, `no_experimental_feature_is_past_its_revisit_date` fails. Make the feature stable or remove it; do not move the date later without jdx's agreement.
+
 ## PR titles and descriptions are release-note inputs
 
 PR titles and descriptions are source material for release notes, including those
