@@ -489,9 +489,11 @@ sources.pkl = ["recheck_after_fix"]
 docs = """
 In fix runs, run a check again when a later step's fix changes files it already passed on.
 
-Steps run in parallel, so a check can pass on a file before a fixer rewrites it. When enabled, hk compares the contents of those files before and after each fixer writes them, and once every step has finished it runs each check whose files changed again on the same files, keeping the order of the first run. The run fails if the fixed files no longer pass.
+A step that only checks waits for the fixers of its files in the same group, but a check can still pass on a file before a fixer rewrites it when the fixer `depends` on the check or is in a later group. When enabled, hk compares the contents of those files before and after each fixer writes them, and once every step has finished it runs each check whose files changed again on the same files, keeping the order of the first run. The run fails if the fixed files no longer pass.
 
-Off by default: tracking the files costs time in every fix run. Ordering a check after the fixers it shares files with, with `depends`, avoids the stale pass without it.
+Two cases are not covered: a `fix` command that changes a file its step's `glob` does not select, and a check with `stomp = true` that reads a file while a fixer is writing it.
+
+Off by default: tracking the files costs time in every fix run.
 """
 
 [stash_backup_count]

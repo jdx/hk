@@ -2,12 +2,20 @@
 //! files afterwards.
 //!
 //! Steps run in parallel. File locks keep a fixer from writing a file while a
-//! check reads it, but they don't order the two: a check can pass on a file
-//! that a fixer rewrites a moment later, and nothing would check the new
-//! contents. So a check-only job that passes in a fix run is recorded here.
-//! A job that takes write locks on one of its files watches that file, and if
-//! the contents change before the locks are released, the check is stale. The
-//! hook runs stale checks again once every step has finished.
+//! check reads it, and a check-only job waits for the fixers of its files that
+//! its group announced (see [`crate::file_rw_locks`]). That leaves fixers the
+//! check does not wait for: one that `depends` on it, and one in a later
+//! group. Such a fixer can rewrite a file the check passed on, and nothing
+//! would check the new contents. So a check-only job that passes in a fix run
+//! is recorded here. A job that takes write locks on one of its files watches
+//! that file, and if the contents change before the locks are released, the
+//! check is stale. The hook runs stale checks again once every step has
+//! finished.
+//!
+//! The watch sees only the files a writer locks, as they were recorded when
+//! it locked them. A command that changes a file it holds no lock on is not
+//! caught, nor is a stomp check, which takes no locks, that passes while a
+//! writer already holds the file.
 
 use crate::step_job::StepJob;
 use indexmap::IndexSet;
