@@ -213,21 +213,45 @@ impl Baseline {
     }
 
     /// Write the file whole or not at all: the text goes to a temporary
-    /// file next to `path`, which then replaces it.
+    /// file next to the baseline, which then replaces it. A symlink is
+    /// written through, and an existing file keeps its permissions.
     pub fn write(&self, path: &Path) -> Result<()> {
         use std::io::Write;
         let write = || -> std::io::Result<()> {
-            let dir = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let target = match path.symlink_metadata() {
+                Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)?,
+                _ => path.to_path_buf(),
+            };
+            let dir = match target.parent().filter(|p| !p.as_os_str().is_empty()) {
                 Some(parent) => {
                     std::fs::create_dir_all(parent)?;
                     parent
                 }
                 None => Path::new("."),
             };
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            let existing = std::fs::metadata(&target)
+                .ok()
+                .map(|meta| meta.permissions());
+            let mut builder = tempfile::Builder::new();
+            // tempfile creates files owner-only; a new baseline gets the
+            // umask's mode instead, as `std::fs::write` would give it.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(0o666));
+            }
+            let mut file = builder.tempfile_in(dir)?;
+            if let Some(permissions) = existing {
+                file.as_file().set_permissions(permissions)?;
+            }
             file.write_all(self.render().as_bytes())?;
             file.as_file().sync_all()?;
-            file.persist(path).map_err(|err| err.error)?;
+            // On Windows a scanner can hold the old file open for a moment;
+            // the replace is retried then. A failed rename drops the
+            // temporary file.
+            let temp = file.into_temp_path();
+            crate::cache::rename_over(&temp, &target)?;
+            let _ = temp.keep();
             Ok(())
         };
         write().map_err(|err| eyre::eyre!("failed to write baseline {}: {err}", path.display()))
@@ -893,6 +917,29 @@ mod tests {
         baseline.write(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), baseline.render());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_keeps_permissions_and_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.json");
+        let link = dir.path().join("b.json");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let baseline = baseline_of(&[finding(FILE_A, 1, "r", "m")]);
+        baseline.write(&link).unwrap();
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), baseline.render());
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+
+        let fresh = dir.path().join("new.json");
+        baseline.write(&fresh).unwrap();
+        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
+        assert_ne!(mode & 0o077, 0, "a new file is not owner-only: {mode:o}");
     }
 
     #[test]
