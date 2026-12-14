@@ -297,9 +297,34 @@ pub fn render_text(diagnostics: &[Diagnostic]) -> String {
 pub fn rebase_paths(format: DiagnosticFormat, diagnostics: &mut [Diagnostic], dir: &str) {
     let backslash_separates = cfg!(windows) || format != DiagnosticFormat::Sarif;
     let dir = dir.replace('\\', "/");
-    if Path::new(&dir).is_absolute() || dir.starts_with('/') {
-        return;
-    }
+    let dir = if Path::new(&dir).is_absolute() || dir.starts_with('/') {
+        match uri::repo_relative(Path::new(&dir)) {
+            // An absolute directory inside the repository: rebase onto its
+            // path from the root, so `../shared/a.py` printed in it still
+            // names a file in the repository.
+            Some(relative) => relative.to_string_lossy().replace('\\', "/"),
+            // Outside it, the paths are made absolute, so they stay outside.
+            None => {
+                let dir = dir.trim_end_matches('/');
+                for path in diagnostics.iter_mut().flat_map(|diagnostic| {
+                    let fix = diagnostic.fix.as_mut().and_then(|fix| fix.path.as_mut());
+                    diagnostic.path.as_mut().into_iter().chain(fix)
+                }) {
+                    if !path.is_empty() && !is_absolute_like(path, backslash_separates) {
+                        let relative = if backslash_separates {
+                            path.replace('\\', "/")
+                        } else {
+                            path.clone()
+                        };
+                        *path = format!("{dir}/{relative}");
+                    }
+                }
+                return;
+            }
+        }
+    } else {
+        dir
+    };
     let dir = normalize(&dir);
     if dir.is_empty() {
         return;
@@ -2002,6 +2027,26 @@ mod tests {
     }
 
     #[test]
+    fn rebase_resolves_an_absolute_dir_against_the_repository() {
+        let cwd = std::env::current_dir().unwrap();
+        let inside = cwd.join("svc").join("api");
+        let inside = inside.to_string_lossy();
+        assert_eq!(rebased(&inside, "main.go"), "svc/api/main.go");
+        assert_eq!(rebased(&inside, "../shared/a.go"), "svc/shared/a.go");
+        assert_eq!(rebased(&cwd.to_string_lossy(), "a.go"), "a.go");
+        let outside = std::env::temp_dir().join("hk-rebase-outside");
+        let rebased_outside = rebased(&outside.to_string_lossy(), "a.go");
+        assert!(
+            Path::new(&rebased_outside).is_absolute(),
+            "{rebased_outside}"
+        );
+        assert!(
+            rebased_outside.ends_with("hk-rebase-outside/a.go"),
+            "{rebased_outside}"
+        );
+    }
+
+    #[test]
     fn rebase_prefixes_relative_paths_with_the_dir() {
         assert_eq!(rebased("svc/api", "main.go"), "svc/api/main.go");
         assert_eq!(rebased("svc/api", "./pkg/a.go"), "svc/api/pkg/a.go");
@@ -2031,10 +2076,9 @@ mod tests {
     }
 
     #[test]
-    fn rebase_is_a_no_op_for_the_repo_root_and_absolute_dirs() {
+    fn rebase_is_a_no_op_for_the_repo_root() {
         assert_eq!(rebased(".", "a.go"), "a.go");
         assert_eq!(rebased("", "./a.go"), "./a.go");
-        assert_eq!(rebased("/abs/dir", "a.go"), "a.go");
     }
 
     #[test]
