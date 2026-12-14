@@ -19,7 +19,21 @@ phpstan = new Config.Step {
     effect = "read"
   }
   tests {
-    local const testMaker = new helpers.TestMaker { filename = "test.php" }
+    // PHPStan caches its compiled container under the system temp dir by default, and the
+    // tests run in parallel: one test can try to load a container file the other is still
+    // writing ("Unable to include ... Container_*.php"). Give each test its own tmpDir, and
+    // keep level 0, which is what PHPStan uses when there is no config file.
+    local const testMaker = new helpers.TestMaker {
+      filename = "test.php"
+      extra_files {
+        ["phpstan.neon"] = """
+          parameters:
+            level: 0
+            tmpDir: .phpstan-tmp
+
+          """
+      }
+    }
     ["check bad file"] =
       testMaker.checkFail(
         """

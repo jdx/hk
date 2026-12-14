@@ -202,18 +202,24 @@ EOF
     # Short but unique sleep duration; teardown kills anything matching it.
     local new_session marker="600.${RANDOM}${RANDOM}"
     STOP_HOOK_SLEEP_MARKER="$marker"
+    # The grandchild touches `started` once it is in its own session, so a deadline that
+    # fired before the step got that far reads as such, not as a grandchild that escaped.
     if command -v setsid >/dev/null; then
-        new_session="setsid sleep $marker"
+        new_session="setsid sh -c 'touch started; exec sleep $marker'"
     elif command -v perl >/dev/null; then
         # macOS has no setsid binary, but its system perl has POSIX::setsid
-        new_session="perl -MPOSIX -e 'POSIX::setsid() or die; exec q(sleep), q($marker)'"
+        new_session="perl -MPOSIX -e 'POSIX::setsid() or die; open(F, q(>started)) or die; close F; exec q(sleep), q($marker)'"
     else
         skip "neither setsid nor perl available"
     fi
     write_stop_hook_config "$new_session & wait"
-    run bash -c "echo '{}' | hk agent stop-hook --timeout 3 2>/dev/null"
+    # The deadline has to leave room for hk to start the step on a loaded CI runner (bats
+    # runs 16 jobs at once): a deadline that fires while the step is still being spawned
+    # tests a different race than the one this test is about.
+    run bash -c "echo '{}' | hk agent stop-hook --timeout 10 2>/dev/null"
     assert_success
-    assert_output --partial "did not finish within 3 seconds"
+    assert_output --partial "did not finish within 10 seconds"
+    [ -e started ] || fail "the step's grandchild had not started its own session by the deadline"
     local i
     for i in $(seq 1 300); do
         pgrep -f "sleep ${marker//./\\.}\$" >/dev/null || break
