@@ -18,7 +18,7 @@ Checks never fix: the server passes `--check`, so a `check` hook with `fix = tru
 
 ### Which steps run
 
-The server runs the steps of the `check` hook. For each file it finds the project the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that project's root, which is the directory above `.config` for a `.config/hk.pkl`. hk stashes nothing for these runs, whatever the hook's `stash` setting, so steps read the saved file and other unstaged changes stay where they are. A file outside any hk project gets no diagnostics and no edits, and a file that no step selects gets none either.
+The server runs the steps of the `check` hook. For each file it finds the project the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that project's root, which is the directory above `.config` for a `.config/hk.pkl`. hk stashes nothing for these runs, whatever the hook's `stash` setting, so steps read the saved file and other unstaged changes stay where they are. A failing step does not stop the others either, whatever `fail_fast` says, so every step's findings reach the editor. A file outside any hk project gets no diagnostics and no edits, and a file that no step selects gets none either.
 
 Steps in the `slow` profile sit out unless that profile is enabled, so a slow type check does not hold up every save. Start the server with `--slow` (or `--profile slow`) to enable it, or set `HK_PROFILE` or the `profiles` setting, which each check reads too. Other `--profile` flags are passed on to each check too.
 

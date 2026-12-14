@@ -21,9 +21,12 @@ EOF
 #!/bin/sh
 for f in "$@"; do
     if grep -q hello "$f"; then
-        sed 's/hello/HELLO/g' "$f" > "$f.fmt"
-        diff -u --label "a/$f" --label "b/$f" "$f" "$f.fmt"
-        rm -f "$f.fmt"
+        # A temporary file of its own: a check and a formatting request can
+        # run this on the same file at once.
+        formatted="$(mktemp)"
+        sed 's/hello/HELLO/g' "$f" > "$formatted"
+        diff -u --label "a/$f" --label "b/$f" "$f" "$formatted"
+        rm -f "$formatted"
         exit 1
     fi
 done

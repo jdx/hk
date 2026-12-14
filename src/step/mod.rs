@@ -149,6 +149,7 @@ fn hunk_lengths(line: &str) -> Option<(usize, usize)> {
 /// rewritten; hunk bodies are kept byte for byte, including carriage returns.
 /// If some header pairs use git's `a/` and `b/` and others don't, the prefixes
 /// are removed, so one strip level applies to the whole patch.
+#[cfg(test)]
 pub(crate) fn normalize_diff_paths(diff: &str) -> String {
     normalize_diff_paths_in(diff, std::path::Path::new("."))
 }

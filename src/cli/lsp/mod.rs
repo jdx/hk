@@ -719,9 +719,13 @@ impl Inner {
         let mut attempts = 0;
         let (outcome, checked, still_saved) = loop {
             attempts += 1;
-            let bytes = std::fs::read(path).unwrap_or_default();
-            let checked = String::from_utf8_lossy(&bytes).into_owned();
-            let still_saved = move || std::fs::read(path).unwrap_or_default() == bytes;
+            // An unreadable file gives no positions to map findings to, so
+            // nothing is published for it.
+            let bytes = std::fs::read(path).ok();
+            let readable = bytes.is_some();
+            let checked =
+                String::from_utf8_lossy(bytes.as_deref().unwrap_or_default()).into_owned();
+            let still_saved = move || bytes.is_some() && std::fs::read(path).ok() == bytes;
             let outcome = run::run_hk(
                 &project.root,
                 project.config.as_deref(),
@@ -743,7 +747,7 @@ impl Inner {
                 },
             )
             .await;
-            let changed = matches!(outcome, Outcome::Completed(_)) && !still_saved();
+            let changed = readable && matches!(outcome, Outcome::Completed(_)) && !still_saved();
             if !changed || attempts == MAX_CHECK_ATTEMPTS || cancel.is_cancelled() {
                 break (outcome, checked, still_saved);
             }
@@ -759,8 +763,8 @@ impl Inner {
                         .retain(|message| !message.starts_with(&prefix));
                 });
                 if !still_saved() {
-                    // Still changing after every attempt: publish nothing
-                    // rather than findings for other contents.
+                    // Still changing after every attempt, or unreadable:
+                    // publish nothing rather than findings for other contents.
                     self.finish_check(uri, generation, None);
                     return;
                 }

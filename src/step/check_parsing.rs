@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use xx::file::display_path;
 
 use super::types::Step;
-use super::{header_pairs, header_path, normalize_diff_paths, strips_git_prefixes};
+use super::{header_pairs, header_path, strips_git_prefixes};
 
 pub(crate) struct DiffFiles {
     pub files: Vec<PathBuf>,
@@ -126,10 +126,11 @@ impl Step {
         stdout: &str,
         dir: Option<&str>,
     ) -> DiffFiles {
-        let stdout = normalize_diff_paths(stdout);
-        // Match the paths that patch application will use, including absolute headers
-        // made relative to the command's working directory.
+        // Match the paths that patch application will use: side directories
+        // looked for and absolute headers made relative in the command's
+        // working directory.
         let base = PathBuf::from(dir.unwrap_or("."));
+        let stdout = super::normalize_diff_paths_in(stdout, &base);
         let base = base.canonicalize().unwrap_or(base);
         let stdout = super::diff::relativize_diff_paths(&stdout, &base);
 
@@ -436,6 +437,27 @@ mod tests {
         );
         assert_eq!(files, vec![job_file]);
         assert!(extras.is_empty());
+    }
+
+    #[test]
+    fn side_directories_are_looked_for_in_the_steps_dir() {
+        // terraform prints `old/x.tf` and `new/x.tf` for `x.tf` in its dir,
+        // unless `old` is a real directory there, as when the patch is
+        // applied in that dir.
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("x.tf"), "x\n").unwrap();
+        let file = pkg.join("x.tf");
+        let diff = "--- old/x.tf\n+++ new/x.tf\n@@ -1 +1 @@\n-x\n+y\n";
+        let step = Step::default();
+        let files =
+            step.filter_files_from_check_diff(std::slice::from_ref(&file), diff, pkg.to_str());
+        assert_eq!(files.files, vec![file.clone()]);
+        std::fs::create_dir(pkg.join("old")).unwrap();
+        let files =
+            step.filter_files_from_check_diff(std::slice::from_ref(&file), diff, pkg.to_str());
+        assert!(files.files.is_empty());
     }
 
     #[test]

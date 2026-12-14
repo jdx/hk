@@ -1,5 +1,5 @@
 ---
-sourceHash: 161bfad837d4
+sourceHash: a8bebc9b309e
 ---
 
 # Hosts at the chart table: editors
@@ -22,7 +22,7 @@ A check never mends the canvas: the server passes `--check`, so a `check` hook w
 
 ### Which hands haul {#which-steps-run}
 
-The server musters the hands of the `check` hook. For each file it finds the ship the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that ship's root, which is the deck above `.config` for a `.config/hk.pkl`. hk stows nothing in the stash for these runs, whatever the hook's `stash` setting, so hands read the saved file and other unstaged changes stay where they lie. A file outside any hk ship gets no diagnostics and no edits, and so does a file that no hand selects.
+The server musters the hands of the `check` hook. For each file it finds the ship the way hk does from the current directory: it looks for `hk.local.pkl`, `.config/hk.local.pkl`, `hk.pkl`, or `.config/hk.pkl` in the file's directory and its parents, and runs hk from that ship's root, which is the deck above `.config` for a `.config/hk.pkl`. hk stows nothing in the stash for these runs, whatever the hook's `stash` setting, so hands read the saved file and other unstaged changes stay where they lie. A hand that fails doesn't send the rest below decks either, whatever `fail_fast` says, so every hand's findings reach the editor. A file outside any hk ship gets no diagnostics and no edits, and so does a file that no hand selects.
 
 Hands in the `slow` profile sit this one out unless that profile is enabled, so a slow type check doesn't hold up every save. Start the server with `--slow` (or `--profile slow`) to call them up, or set `HK_PROFILE` or the `profiles` setting, which each check reads too. Other `--profile` flags are passed on to each check too.
 

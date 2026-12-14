@@ -37,7 +37,9 @@ pub(super) enum Outcome {
 
 /// The `hk` arguments that check `file` (absolute) with the check hook,
 /// running only check commands, never fixes. Nothing is stashed, so steps
-/// read the saved file and other files' unstaged changes stay in place.
+/// read the saved file and other files' unstaged changes stay in place, and
+/// a failing step does not stop the others, whose findings and patches the
+/// editor needs too.
 pub(super) fn check_args(
     profiles: &[OsString],
     file: &Path,
@@ -52,6 +54,7 @@ pub(super) fn check_args(
             "--no-stage",
             "--stash",
             "none",
+            "--no-fail-fast",
             "--format",
             "jsonl",
         ]
@@ -223,6 +226,7 @@ mod tests {
                 "--no-stage",
                 "--stash",
                 "none",
+                "--no-fail-fast",
                 "--format",
                 "jsonl",
                 "--",
