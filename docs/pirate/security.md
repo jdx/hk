@@ -1,6 +1,6 @@
 ---
 description: What hk sets running when ye call on it, what the chart-maker's language can read and fetch, how a whole-fleet hook reaches every ship, what --safe does and does not promise, and what the experimental --sandbox enforces on each platform.
-sourceHash: 33d1ad51b7bf
+sourceHash: 3c96377635d6
 ---
 
 # Security model: the ship's defences
@@ -137,7 +137,7 @@ hk refused to run any step. To run them unsandboxed, drop --sandbox, unset HK_SA
 
 Enforced on every supported kernel:
 
-- **Files.** The command cannot create, write, truncate, rename, link, or delete files, or create directories, symlinks, FIFOs, or device nodes, outside its writable paths.
+- **Files.** The command cannot create, write, truncate, rename, link, or delete files, or create directories, symlinks, FIFOs, or device nodes, outside its writable paths. hk resolves each writable path afore the command sets sail; if part o' one has since been swapped for a symlink (by a process left runnin' by a command that could write there), the command fails rather than bein' let write where the symlink points.
 - **Network and other processes.** Without `sandbox_network`, the command cannot create sockets other than netlink and `socketpair`: no TCP, UDP, ICMP, vsock, or UNIX domain sockets. That includes DNS lookups and connections to `localhost`, and it stops the command from asking a process outside the sandbox to write for it (the systemd user manager over D-Bus, a tmux server, or the Docker daemon). On Linux 6.7 and newer, Landlock also refuses TCP connect and bind.
 - **Terminal.** It cannot type into the terminal hk runs in (`TIOCSTI`).
 - **Processes.** It cannot trace or write into the memory of processes outside the sandbox. `io_uring` is unavailable to it, and a 32-bit x86 program is killed.

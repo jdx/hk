@@ -462,6 +462,33 @@ PKL
     assert_output --partial "(TMPDIR) is unusable"
 }
 
+@test "the launcher refuses a writable path swapped for a symlink after hk checked it" {
+    [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
+    # hk passes canonical writable paths to the launcher. A process left
+    # behind by another sandboxed command that can write to `cache` could
+    # replace `cache/sub` with a symlink to the work tree between hk's check
+    # and the launcher opening the path.
+    cache="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/cache"
+    mkdir -p "$cache"
+    ln -s "$PWD" "$cache/sub"
+
+    run hk __sandbox-exec --write "$cache/sub" -- touch "$PWD/escaped.txt"
+    assert_failure 126
+    assert_output --partial "resolves through a symlink"
+    assert_file_not_exists escaped.txt
+
+    # A symlink higher up the path is refused too.
+    ln -s "$cache" "$BATS_TEST_TMPDIR/cache-link"
+    mkdir "$cache/real"
+    run hk __sandbox-exec --write "$BATS_TEST_TMPDIR/cache-link/real" -- true
+    assert_failure 126
+    assert_output --partial "resolves through a symlink"
+
+    run hk __sandbox-exec --write "$cache/real" -- touch "$cache/real/ok.txt"
+    assert_success
+    assert_file_exists "$cache/real/ok.txt"
+}
+
 @test "an unsupported kernel fails closed before any step runs" {
     [ "$(uname -s)" = Linux ] || skip "Landlock is Linux-only"
     write_config \

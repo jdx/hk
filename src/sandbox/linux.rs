@@ -177,6 +177,11 @@ fn probe() -> Result<(), String> {
     let writable = dir.path().join("writable");
     std::fs::create_dir(&writable)
         .map_err(|err| format!("cannot create a temp directory for the sandbox probe: {err}"))?;
+    // The launcher refuses a writable path that resolves through a symlink,
+    // as a canonical one never does.
+    let writable = writable
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", writable.display()))?;
     let hk = std::env::current_exe()
         .map_err(|err| format!("cannot find hk's executable for the sandbox probe: {err}"))?;
     let output = std::process::Command::new(hk)
@@ -285,6 +290,24 @@ fn c_path(path: &Path) -> Result<CString, String> {
         .map_err(|_| format!("{}: path contains a NUL byte", path.display()))
 }
 
+/// The kernel's `struct open_how` for `openat2` (libc's is non-exhaustive).
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+
+/// How `allow_path` resolves its path.
+#[derive(Clone, Copy, PartialEq)]
+enum Resolve {
+    /// A system path such as `/dev/shm`, which may be a symlink.
+    Follow,
+    /// A canonical path hk checked before launching: one that resolves
+    /// through a symlink was swapped since, so it is refused.
+    Checked,
+}
+
 /// Grant `rights` beneath `path`. A missing path is an error unless
 /// `optional`, and rights that only apply to directories are dropped for a
 /// file.
@@ -294,10 +317,55 @@ fn allow_path(
     rights: u64,
     handled: u64,
     optional: bool,
+    resolve: Resolve,
 ) -> Result<(), String> {
     let c = c_path(path)?;
-    // SAFETY: `c` is a valid NUL-terminated path.
-    let fd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+    let fd = match resolve {
+        // SAFETY: `c` is a valid NUL-terminated path.
+        Resolve::Follow => unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) },
+        Resolve::Checked => {
+            // hk checked this canonical path, but a process left behind by
+            // another sandboxed command that can write to one of its parents
+            // could since have replaced a component with a symlink to the
+            // work tree. A canonical path has no symlinks, so refuse any.
+            if !path.is_absolute() {
+                return Err(format!("{}: the path is not absolute", path.display()));
+            }
+            let how = OpenHow {
+                flags: (libc::O_PATH | libc::O_CLOEXEC) as u64,
+                mode: 0,
+                resolve: libc::RESOLVE_NO_SYMLINKS,
+            };
+            // SAFETY: `c` is a valid NUL-terminated path and `how` outlives
+            // the call with the size passed.
+            let ret = unsafe {
+                libc::syscall(
+                    libc::SYS_openat2,
+                    libc::AT_FDCWD,
+                    c.as_ptr(),
+                    &how as *const OpenHow,
+                    std::mem::size_of::<OpenHow>(),
+                )
+            };
+            if ret < 0 {
+                let err = std::io::Error::last_os_error();
+                return Err(match err.raw_os_error() {
+                    Some(libc::ELOOP) => format!(
+                        "{}: the path now resolves through a symlink, so it changed after hk \
+                         checked it",
+                        path.display()
+                    ),
+                    Some(libc::ENOSYS) => format!(
+                        "{}: openat2 is not available (it needs Linux 5.6, and a container's \
+                         seccomp profile may refuse it): {err}",
+                        path.display()
+                    ),
+                    _ => format!("{}: {err}", path.display()),
+                });
+            }
+            ret as i32
+        }
+    };
     if fd < 0 {
         let err = std::io::Error::last_os_error();
         if optional && err.kind() == std::io::ErrorKind::NotFound {
@@ -383,7 +451,14 @@ pub(crate) fn enforce(writable: &[OsString], network: bool) -> Result<(), String
     let ruleset = unsafe { OwnedFd::from_raw_fd(ruleset as i32) };
 
     for path in writable {
-        allow_path(&ruleset, Path::new(path), handled, handled, false)?;
+        allow_path(
+            &ruleset,
+            Path::new(path),
+            handled,
+            handled,
+            false,
+            Resolve::Checked,
+        )?;
     }
     // Writing to these devices does not touch any file. `/dev/pts` holds the
     // terminals a step may write to; nothing can be created there.
@@ -402,10 +477,18 @@ pub(crate) fn enforce(writable: &[OsString], network: bool) -> Result<(), String
             FILE_WRITE_RIGHTS,
             handled,
             true,
+            Resolve::Follow,
         )?;
     }
     // POSIX shared memory and semaphores (Python's multiprocessing) live here.
-    allow_path(&ruleset, Path::new(SHM), handled, handled, true)?;
+    allow_path(
+        &ruleset,
+        Path::new(SHM),
+        handled,
+        handled,
+        true,
+        Resolve::Follow,
+    )?;
 
     // SAFETY: PR_SET_NO_NEW_PRIVS takes integer arguments only.
     if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } < 0 {
