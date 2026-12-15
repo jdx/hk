@@ -191,8 +191,15 @@ cmd check help="Run the check hook" {
 Run the check hook
 
 Runs each step's check command, which by convention only reports problems. If the `check` hook sets `fix = true` in `hk.pkl`, or `--fix` is passed, hk runs fix commands instead and can modify and stage files.
+
+When the findings baseline (`hk-baseline.json` by default) exists, a step with a `diagnostic_format` fails only on findings that are not in it.
 """#
     use hook-options
+    flag --no-baseline help="Ignore the findings baseline for this run, so every finding counts" {
+        conflicts --update-baseline --prune-baseline
+    }
+    flag --prune-baseline help="Remove baseline entries that this run no longer finds, in the steps and files it checked. New findings still fail" conflicts=--update-baseline
+    flag --update-baseline help="Record this run's findings in the baseline, creating it if needed. Entries for steps and files the run did not check are kept"
     flag --check-diff-only help="Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply." hide=#true
     flag "-h --help" help="Print help" action=help builtin=#true
     arg "[FILES]..." help="Run on specific files" {

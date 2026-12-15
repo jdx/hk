@@ -406,6 +406,67 @@ Error: --sarif report not written to hk.sarif: it would be missing findings: ste
 
 A `check` that exits non-zero and prints its document has reported findings (for SARIF, a log in which every run has a `results` array; a run without one carries no results), and one that exits 0 with no output has none; both go into the report as before. hk makes this check only for the `check` command of a `sarif` or `eslint-json` hand. For the other formats, which are read line by line, a failure with nothing parsed may be a finding hk didn't recognize.
 
+### The findings ye've agreed to live with: baselines {#baselines}
+
+Call up a strict lookout on a ship that's been sailing for years and it can sing out hundreds of findings that nobody will fix this week. A baseline records the findings yer ship has today, in a file ye commit, so that `hk check` fails only on findings that are not in it. It works for every hand that sets [`diagnostic_format`](#diagnostics), since it matches the findings hk parses.
+
+```console
+$ hk check --all --update-baseline
+hk hk-baseline.json: 3 findings recorded
+$ git add hk-baseline.json
+$ hk check --all
+✔ ruff
+hk 3 findings matched the baseline in hk-baseline.json and were not reported
+```
+
+A later run with one new finding fails, a squall all the same, and its summary shows only that finding:
+
+```console
+$ hk check --all
+✗ ruff
+
+ruff stderr:
+util.py:2:8: error: `re` imported but unused [F401]
+3 findings in the baseline (hk-baseline.json) not shown
+```
+
+The file is `hk-baseline.json` in the root of the ship; set `baseline` in `hk.pkl`, the standing order [`HK_BASELINE`](/environment_variables#hk-baseline) or `hk.baseline` in Git config to move it. Without the file nothing changes: every finding counts, as it does when no baseline was ever written. 'Tis sorted, has one finding per line and holds no line numbers, timestamps or absolute paths, so it diffs and merges like source:
+
+```json
+{
+  "version": 1,
+  "findings": [
+    {"step":"ruff","path":"app.py","rule":"F401","message":"`os` imported but unused"},
+    {"step":"ruff","path":"util.py","rule":"F401","message":"`json` imported but unused","count":2}
+  ]
+}
+```
+
+A finding matches an entry with the same step, file (relative to the root of the ship), rule and first line of its message. Its line and column don't count, so code that moves keeps matching, but a message that quotes a line number changes when the code moves. `count` is how many such findings the file holds; a run that finds one more than that fails on it. A finding in a file outside the ship can't be recorded and always counts.
+
+hk matches only a hand that sets `diagnostic_format` and has a `check` command, in a run of check commands: `hk check` and any hook that runs checks, such as a `pre-push` hook without `fix = true`. A hand's `check` that exits non-zero passes when every finding hk parsed from it is in the baseline, and only then. It still fails when hk parsed no finding (a crash, a configuration error, output the parser does not recognize), when parsing left [`parse_warnings`](#diagnostics), when the command was killed by a signal or could not run (exit 126 or 127), and, for `sarif` and `eslint-json`, when it did not print a whole report. Matching is per command: each job of a `batch` hand or workspace hand is matched on its own output, and they share the counts, so two jobs can't both use one entry. A tool that prints some findings and then fails for another reason while exiting with the same status it uses for findings will pass when those findings are all in the baseline; hk can't tell those apart.
+
+Hands the baseline does not cover fail as before:
+
+- hands without `diagnostic_format`;
+- hands with `check_failed_files` that run `check_diff` or `check_list_files` first, because that command decides the result (`--update-baseline` warns about them);
+- fix runs, mending the canvas (`hk fix`, `--fix`, or a hook with `fix = true`): a sailmaker that exits non-zero on findings it can't mend still fails. `--update-baseline` and `--prune-baseline` refuse to run there.
+
+A hand's summary lists only its new findings, including those a passing hand sang out without failing, and how many baselined ones it left out. `--format json` and `jsonl` results list new findings in `diagnostics` and the rest in `baselined_diagnostics`, so the view from the quarterdeck (the MCP dashboard) shows only new ones. `--sarif` keeps every finding and marks each with SARIF's `baselineState`, `new` or `unchanged`, since code scanning tracks alerts itself. `--github-annotations` (annotations and job summary) and `--gitlab-code-quality` report only new findings. The live progress output of a running hand is the tool's own output and still shows everything it prints.
+
+Fixed findings shouldn't leave room for new ones, so a check that finds fewer than the file holds warns, once the run has no failures:
+
+```console
+$ hk check --all
+hk WARN  2 findings in hk-baseline.json no longer occur; run `hk check --prune-baseline` on the same files to remove them
+```
+
+- `hk check --update-baseline` records this run's findings, adding new ones and dropping fixed ones, and passes on them.
+- `hk check --prune-baseline` only drops entries the run no longer finds; new findings still fail and are not added.
+- `hk check --no-baseline` ignores the file for one run.
+
+Both writing flags change only what the run checked: entries for a file are replaced or cut down only when one of the hand's commands ran on that file or reported on it, so a run over three files, or with `--step`, a profile or `--skip-step` leaving hands out, keeps every other entry. An entry with no file changes only with `--all`, the whole of the cargo, and no `--glob`, `--exclude` or `HK_EXCLUDE` (exclusions in config files hold for every passage, so they don't count), or when the run reported that same finding. Entries for files that no longer exist are dropped, unless the run still reported findings in them. A hand that fails without findings hk could read, passes with output hk could not fully read, or is stopped by fail-fast, keeps all of its entries, so pass `--no-fail-fast` when updating. These runs also ignore the [result cache](#cache), so every check reports its findings, and two of them in the same worktree take turns rather than overwrite each other's changes (runs in different linked worktrees that share one baseline file do not wait for each other). A renamed or removed hand's entries are not removed; delete them yerself, matey.
+
 ### Refit a standing hand: customize a builtin {#customize-a-builtin}
 
 ```pkl

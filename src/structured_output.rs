@@ -92,6 +92,10 @@ struct RunResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
     steps: Vec<StepResult>,
+    /// Whether a findings baseline was in use, so reports mark each finding
+    /// as new or baselined.
+    #[serde(skip)]
+    baseline: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +107,9 @@ struct StepResult {
     duration_ms: u128,
     effects: Vec<ExecutedEffect>,
     diagnostics: Vec<Diagnostic>,
+    /// Findings the baseline holds, left out of `diagnostics`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    baselined_diagnostics: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parse_warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -233,7 +240,21 @@ pub fn finished_step_diagnostics(ctx: &HookContext, step: &Step) -> Vec<Diagnost
         return vec![];
     }
     let (_, output) = step_output(ctx, &step.name, step);
-    parse_step_diagnostics(ctx, &step.name, step, output.as_deref()).diagnostics
+    let parsed = parse_step_diagnostics(ctx, &step.name, step, output.as_deref());
+    partition_baselined(ctx, &step.name, step, parsed.diagnostics).0
+}
+
+/// A step's findings split into new ones and those the baseline holds.
+fn partition_baselined(
+    ctx: &HookContext,
+    name: &str,
+    step: &Step,
+    diagnostics: Vec<Diagnostic>,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    match &ctx.baseline {
+        Some(baseline) if step.baseline_applies() => baseline.partition(name, diagnostics),
+        _ => (diagnostics, Vec::new()),
+    }
 }
 
 /// A step's retained output and what it holds: its summary output, with the
@@ -411,12 +432,22 @@ fn write_reports(
     let mut incomplete = None;
     if let Some(path) = reports.sarif {
         if missing.is_empty() {
-            let diagnostics = result
-                .steps
-                .iter()
-                .flat_map(|step| step.diagnostics.iter().cloned())
-                .collect::<Vec<_>>();
-            diagnostics::write_sarif(path, &diagnostics)?;
+            // With a baseline, baselined findings are kept and marked
+            // `unchanged`; code scanning tracks its alerts itself.
+            let mut diagnostics = Vec::new();
+            let mut states = Vec::new();
+            for step in &result.steps {
+                diagnostics.extend(step.diagnostics.iter().cloned());
+                diagnostics.extend(step.baselined_diagnostics.iter().cloned());
+                if result.baseline {
+                    states.extend(std::iter::repeat_n("new", step.diagnostics.len()));
+                    states.extend(std::iter::repeat_n(
+                        "unchanged",
+                        step.baselined_diagnostics.len(),
+                    ));
+                }
+            }
+            diagnostics::write_sarif_with_states(path, &diagnostics, &states)?;
         } else {
             incomplete = Some(incomplete_sarif(path, missing));
         }
@@ -529,6 +560,8 @@ pub fn emit_run(
                 });
             }
             let parsed = parse_step_diagnostics(ctx, name, step, output.as_deref());
+            let (diagnostics, baselined_diagnostics) =
+                partition_baselined(ctx, name, step, parsed.diagnostics);
             steps.push(StepResult {
                 name: name.clone(),
                 status,
@@ -543,7 +576,8 @@ pub fn emit_run(
                         effect: *effect,
                     })
                     .collect(),
-                diagnostics: parsed.diagnostics,
+                diagnostics,
+                baselined_diagnostics,
                 parse_warnings: parsed.warnings,
                 output_kind,
                 output: output.map(cap_output),
@@ -568,6 +602,7 @@ pub fn emit_run(
         failure,
         reason: None,
         steps,
+        baseline: ctx.baseline.is_some(),
     };
     if format != OutputFormat::Human {
         emit_result(format, &result)?;
@@ -588,6 +623,7 @@ pub fn emit_noop_run(
 ) -> Result<()> {
     let result = RunResult {
         schema_version: 1,
+        baseline: false,
         kind: "run_result",
         hook: hook.to_string(),
         status: "passed",
@@ -604,6 +640,7 @@ pub fn emit_noop_run(
                 duration_ms: 0,
                 effects: vec![],
                 diagnostics: vec![],
+                baselined_diagnostics: vec![],
                 parse_warnings: vec![],
                 output_kind: None,
                 output: None,
@@ -628,6 +665,7 @@ pub fn emit_error_run(
 ) -> Result<()> {
     let result = RunResult {
         schema_version: 1,
+        baseline: false,
         kind: "run_result",
         hook: hook.to_string(),
         status: "failed",
@@ -902,6 +940,7 @@ mod tests {
             duration_ms: 10,
             effects: vec![],
             diagnostics: vec![],
+            baselined_diagnostics: vec![],
             parse_warnings: vec![],
             output_kind: None,
             output: None,
@@ -921,6 +960,7 @@ mod tests {
         let cancelled = step("clippy", "cancelled");
         let run = RunResult {
             schema_version: 1,
+            baseline: false,
             kind: "run_result",
             hook: "check".to_string(),
             status: "failed",
@@ -951,6 +991,7 @@ mod tests {
         let path = dir.path().join("junit.xml");
         let run = RunResult {
             schema_version: 1,
+            baseline: false,
             kind: "run_result",
             hook: "check".to_string(),
             status: "failed",
@@ -973,6 +1014,7 @@ mod tests {
         let path = dir.path().join("junit.xml");
         let run = RunResult {
             schema_version: 1,
+            baseline: false,
             kind: "run_result",
             hook: "fix".to_string(),
             status: "failed",
@@ -1000,6 +1042,7 @@ mod tests {
         allowed.output = Some("transient error".to_string());
         let run = RunResult {
             schema_version: 1,
+            baseline: false,
             kind: "run_result",
             hook: "check".to_string(),
             status: "passed",

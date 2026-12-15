@@ -401,6 +401,8 @@ pub struct HookContext {
     /// The ranges of a `pre-push` that updates more than one ref, which a
     /// step needing one ref range cannot scan with a single command.
     pub ref_ranges: Vec<(String, String)>,
+    /// The findings baseline of a check run, when one is in use.
+    pub baseline: Option<Arc<crate::baseline::Run>>,
 }
 
 impl HookContext {
@@ -467,6 +469,7 @@ impl HookContext {
             passed_checks: Default::default(),
             recheck_after_fix: settings.recheck_after_fix,
             ref_ranges: Vec::new(),
+            baseline: None,
         }
     }
 
@@ -1486,10 +1489,8 @@ impl Hook {
                 return Err(err);
             }
         };
-        // A hook timeout cancels the run like Ctrl-C does, so running steps stop and the
-        // stash is restored, then the hook fails with the timeout rather than "cancelled".
-        // The limit counts from the start of the run, so slow setup uses it up too.
-        let timed_out = Arc::new(AtomicBool::new(false));
+        // Loaded after `Git::new` moves to the work tree root, so a relative
+        // baseline path names the same file from any directory.
         let timeout = self
             .timeout
             .as_deref()
@@ -1499,6 +1500,43 @@ impl Hook {
         let timeout_message = timeout.map(|limit| format!("{self}: timed out after {limit:?}"));
         // parse_timeout rejects limits too large for an `Instant`
         let deadline = timeout.and_then(|limit| run_started.checked_add(limit));
+        // An update or prune holds a lock in the git directory from reading
+        // the baseline to writing it.
+        let baseline_lock = if matches!(
+            opts.baseline_mode,
+            crate::baseline::Mode::Update | crate::baseline::Mode::Prune
+        ) && run_type == RunType::Check
+        {
+            let repo = repo.lock().await;
+            repo.stash_lock_path().map(|path| {
+                Some((
+                    path.with_file_name("hk-baseline.lock"),
+                    repo.stash_lock_shared_mode(),
+                ))
+            })
+        } else {
+            Ok(None)
+        };
+        let baseline =
+            match baseline_lock.and_then(|lock| load_baseline(&opts, run_type, lock, deadline)) {
+                Ok(baseline) => baseline,
+                Err(err) => {
+                    crate::structured_output::emit_error_run(
+                        output_format,
+                        &self.name,
+                        started_at,
+                        run_started.elapsed().as_millis(),
+                        err.to_string(),
+                        reports,
+                    )
+                    .wrap_err_with(|| format!("hook setup also failed: {err}"))?;
+                    return Err(err);
+                }
+            };
+        // A hook timeout cancels the run like Ctrl-C does, so running steps stop and the
+        // stash is restored, then the hook fails with the timeout rather than "cancelled".
+        // The limit counts from the start of the run, so slow setup uses it up too.
+        let timed_out = Arc::new(AtomicBool::new(false));
         // Changes an earlier, killed run left in the stash, before this run stashes more
         {
             let mut repo = repo.lock().await;
@@ -1690,6 +1728,7 @@ impl Hook {
             git_status.unstaged_files.clone(),
         );
         hook_ctx.ref_ranges = ref_ranges;
+        hook_ctx.baseline = baseline;
         let hook_ctx = Arc::new(hook_ctx);
 
         crate::shutdown::watch(hook_ctx.failed.clone());
@@ -1979,6 +2018,51 @@ impl Hook {
             // A JSON diagnostic format prints as an unreadable document, so show the
             // parsed findings instead when any parsed.
             let diagnostic_segments = hook_ctx.diagnostic_segments_by_step.lock().unwrap();
+            // With a baseline, a step's summary shows only its new findings.
+            if let Some(baseline) = &hook_ctx.baseline {
+                let unknown = baseline.unknown_steps();
+                for (step_name, (_, output)) in outputs.iter_mut() {
+                    let Some(step) = hook_ctx
+                        .groups
+                        .iter()
+                        .find_map(|group| group.steps.get(step_name))
+                        .filter(|step| step.baseline_applies())
+                    else {
+                        continue;
+                    };
+                    let (Some(format), Some(segments)) =
+                        (step.diagnostic_format, diagnostic_segments.get(step_name))
+                    else {
+                        continue;
+                    };
+                    let tool = step.diagnostic_tool.as_deref().unwrap_or(step_name);
+                    let parsed = crate::diagnostics::parse_segments(
+                        format,
+                        step_name,
+                        tool,
+                        segments
+                            .iter()
+                            .map(|segment| (segment.dir.as_deref(), segment.parsed_text(format))),
+                        step.diagnostic_severity.clone(),
+                    );
+                    let (new, baselined) = baseline.partition(step_name, parsed.diagnostics);
+                    if baselined.is_empty() {
+                        continue;
+                    }
+                    let note = crate::baseline::summary_note(baseline, baselined.len());
+                    if !failed_steps.contains(step_name) {
+                        // New findings the tool did not fail on (warnings)
+                        // still show.
+                        *output = format!("{}{note}\n", crate::diagnostics::render_text(&new));
+                    } else if !new.is_empty() && !unknown.contains(step_name) {
+                        *output = format!("{}{note}\n", crate::diagnostics::render_text(&new));
+                    } else {
+                        // It failed for a reason other than its findings;
+                        // show everything it printed.
+                        output.push_str(&format!("\n{note}\n"));
+                    }
+                }
+            }
             for (step_name, (_, output)) in outputs.iter_mut() {
                 if !failed_steps.contains(step_name) {
                     continue;
@@ -2212,6 +2296,28 @@ impl Hook {
                 error!("{}", s);
             }
         }
+        // Before the result is built, so a baseline that could not be
+        // written fails the run there too.
+        if let Some(baseline) = &hook_ctx.baseline
+            && let Err(err) = finish_baseline(&hook_ctx.groups, baseline, &failed_steps, |name| {
+                hook_ctx
+                    .groups
+                    .iter()
+                    .find_map(|group| group.steps.get(name))
+                    .is_some_and(|step| {
+                        step.failure_is_allowed(&hook_ctx.expr_ctx())
+                            .unwrap_or(false)
+                    })
+            })
+        {
+            match &result {
+                Ok(()) => result = Err(err),
+                Err(_) => error!("{err}"),
+            }
+        }
+        // Finishing the baseline can evaluate `allow_failure`, which may run
+        // a command past the deadline.
+        settle_timeout(&mut result);
         let mut error_logged = false;
         if let Err(err) = &result {
             // ScriptFailed errors are displayed via output_by_step above, skip logging here
@@ -2620,6 +2726,199 @@ fn all_files_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
     }
     Ok(files)
 }
+
+/// Report what the baseline did in a finished run, and write it after an
+/// update or prune.
+fn finish_baseline(
+    groups: &[StepGroup],
+    baseline: &crate::baseline::Run,
+    failed_steps: &HashSet<String>,
+    failure_is_allowed: impl Fn(&str) -> bool,
+) -> Result<()> {
+    use crate::baseline::Mode;
+    let path = baseline.path.display();
+    let recording = matches!(baseline.mode, Mode::Update | Mode::Prune);
+    if recording {
+        for step in groups
+            .iter()
+            .flat_map(|group| group.steps.values())
+            .filter(|step| step.diagnostic_format.is_some() && !step.baseline_applies())
+        {
+            warn!(
+                "{step}: not covered by the baseline: with check_failed_files, its check_diff or check_list_files decides the result"
+            );
+        }
+        for step in baseline.unknown_steps() {
+            warn!(
+                "{step}: its findings are not all known (a check failed without findings hk could read, printed output hk could not fully read, or was stopped); its baseline entries were kept"
+            );
+        }
+    }
+    let matched: usize = baseline.baselined_counts().iter().map(|(_, n)| n).sum();
+    match baseline.updated() {
+        Some(updated) => {
+            let outside = baseline.outside_count();
+            if baseline.mode == Mode::Update && outside > 0 {
+                warn!(
+                    "{outside} finding{} outside the repository can't be recorded in {path}",
+                    if outside == 1 { " is" } else { "s are" }
+                );
+            }
+            let before = baseline.recorded().total();
+            updated.write(&baseline.path)?;
+            let after = updated.total();
+            if baseline.mode == Mode::Update {
+                info!("{path}: {after} finding{} recorded", plural(after));
+                // A check passed only because its findings would be recorded,
+                // but they were not: the run must not pass on them.
+                // A step allowed to fail does not fail the run here either.
+                let (allowed, unrecorded): (Vec<_>, Vec<_>) = baseline
+                    .unrecorded_steps()
+                    .into_iter()
+                    .partition(|step| failure_is_allowed(step));
+                for step in allowed {
+                    warn!(
+                        "{step}: a check failed on findings this update did not record, as the step's findings are not all known"
+                    );
+                }
+                if !unrecorded.is_empty() {
+                    eyre::bail!(
+                        "{}: a check failed on findings this update did not record, as the step's findings are not all known; fix what kept them from being read and update again",
+                        unrecorded.join(", ")
+                    );
+                }
+            } else {
+                let removed = before.saturating_sub(after);
+                info!(
+                    "{path}: {removed} finding{} that no longer occur{} removed, {after} left",
+                    plural(removed),
+                    if removed == 1 { "s" } else { "" }
+                );
+            }
+        }
+        None => {
+            if matched > 0 {
+                info!(
+                    "{matched} finding{} matched the baseline in {path} and {} not reported",
+                    plural(matched),
+                    if matched == 1 { "was" } else { "were" }
+                );
+            }
+            // Only worth acting on once the run's own failures are fixed.
+            let stale: usize = baseline.stale().iter().map(|(_, n)| n).sum();
+            if stale > 0 && failed_steps.is_empty() {
+                warn!(
+                    "{stale} finding{} in {path} no longer occur{}; run `hk check --prune-baseline` on the same files to remove {}",
+                    plural(stale),
+                    if stale == 1 { "s" } else { "" },
+                    if stale == 1 { "it" } else { "them" }
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The findings baseline for a run of `opts`, or `None` when the run does
+/// not use one: it fixes, `--no-baseline` was passed, or there is no file.
+fn load_baseline(
+    opts: &HookOptions,
+    run_type: RunType,
+    lock: Option<(PathBuf, Option<u32>)>,
+    deadline: Option<Instant>,
+) -> Result<Option<Arc<crate::baseline::Run>>> {
+    use crate::baseline::{Baseline, Mode, Run};
+    let mode = opts.baseline_mode;
+    if mode == Mode::Off {
+        return Ok(None);
+    }
+    // A baseline holds what `check` commands report; a fix run runs fixers.
+    if run_type != RunType::Check {
+        if matches!(mode, Mode::Update | Mode::Prune) {
+            eyre::bail!(
+                "--update-baseline and --prune-baseline need a run of check commands, but this run fixes; pass --check"
+            );
+        }
+        return Ok(None);
+    }
+    let path = Settings::get().baseline.clone();
+    if path.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    let lock = match lock {
+        Some((lock_path, shared_mode)) => Some(lock_baseline(&lock_path, shared_mode, deadline)?),
+        None => None,
+    };
+    let baseline = match Baseline::load(&path)? {
+        Some(baseline) => baseline,
+        None if mode == Mode::Update => Baseline::default(),
+        None => {
+            if mode == Mode::Prune {
+                warn!("no baseline at {}; nothing to prune", path.display());
+            }
+            return Ok(None);
+        }
+    };
+    // Every file is selected only by `--all` with nothing narrowing it for
+    // this run; only then can a run judge findings that name no file.
+    // Exclusions in config files define the project's files and hold for
+    // every run, so they do not narrow it; `--exclude` and `HK_EXCLUDE` do.
+    let all_files = opts.all
+        && opts.glob.is_none()
+        && opts.exclude.is_none()
+        && std::env::var_os("HK_EXCLUDE").is_none_or(|value| value.is_empty())
+        && opts.from_ref.is_none()
+        && opts.ref_ranges.is_empty()
+        && !opts.unstaged;
+    Ok(Some(Arc::new(
+        Run::new(path, mode, baseline, all_files).holding(lock),
+    )))
+}
+
+/// Lock `path` for a baseline update or prune, waiting for another one to
+/// finish until the hook's deadline, or [`BASELINE_LOCK_WAIT`] without one.
+fn lock_baseline(
+    path: &Path,
+    shared_mode: Option<u32>,
+    deadline: Option<Instant>,
+) -> Result<std::fs::File> {
+    let file = crate::stash_lock::open_lock_file(path, shared_mode)
+        .wrap_err_with(|| format!("failed to open baseline lock {}", path.display()))?;
+    let give_up = deadline.unwrap_or_else(|| Instant::now() + BASELINE_LOCK_WAIT);
+    let mut waiting = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(err)) => {
+                return Err(err).wrap_err_with(|| format!("failed to lock {}", path.display()));
+            }
+        }
+        if Instant::now() >= give_up {
+            eyre::bail!(
+                "gave up waiting for another baseline update or prune to finish; it holds {}",
+                path.display()
+            );
+        }
+        if !waiting {
+            waiting = true;
+            info!(
+                "waiting for another baseline update or prune to finish (it holds {})",
+                path.display()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// How long an update or prune waits for another to finish when the hook
+/// has no `timeout`. A step that itself runs an update would otherwise wait
+/// on its own run forever.
+const BASELINE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn build_skip_steps(settings: &Settings, opts: &HookOptions) -> IndexMap<String, SkipReason> {
     let mut m: IndexMap<String, SkipReason> = IndexMap::new();
