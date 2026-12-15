@@ -172,6 +172,12 @@ fn check_protected(temp: &Path, protected: &[PathBuf]) -> std::result::Result<()
 /// The sandbox one command runs in. Dropping it removes its temp directory.
 pub(crate) struct CommandSandbox {
     tmp: Option<tempfile::TempDir>,
+    /// The temp directory's path: the canonical temp root and the name
+    /// `mkdir` created, fixed when it was created. It is never resolved
+    /// again: a command that can write to the temp root may since have
+    /// replaced it with a symlink, and the sandbox must name the directory hk
+    /// created, not wherever a symlink now leads.
+    tmp_path: PathBuf,
     /// The temp directory, opened when it was created, for cleanup.
     #[cfg(unix)]
     tmp_fd: Option<std::os::fd::OwnedFd>,
@@ -198,14 +204,29 @@ impl CommandSandbox {
         writable: &[String],
         network: bool,
     ) -> Result<Self> {
+        Self::new_in(&std::env::temp_dir(), cwd, protected, writable, network)
+    }
+
+    /// `new` with the temp directory under `temp_root` rather than `TMPDIR`.
+    fn new_in(
+        temp_root: &Path,
+        cwd: &Path,
+        protected: &[&Path],
+        writable: &[String],
+        network: bool,
+    ) -> Result<Self> {
         let cwd = cwd.canonicalize()?;
         let roots = protected
             .iter()
             .map(|path| path.canonicalize())
             .collect::<std::io::Result<Vec<_>>>()?;
         let git = git_dirs();
-        let temp_root = std::env::temp_dir();
-        let temp_root = temp_root.canonicalize().unwrap_or(temp_root);
+        let temp_root = temp_root.canonicalize().map_err(|err| {
+            eyre::eyre!(
+                "the temp directory {} (TMPDIR) is unusable: {err}",
+                temp_root.display()
+            )
+        })?;
         let all: Vec<PathBuf> = roots.iter().chain(&git).cloned().collect();
         check_protected(&temp_root, &all).map_err(|err| eyre::eyre!(err))?;
         let mut builder = tempfile::Builder::new();
@@ -216,7 +237,7 @@ impl CommandSandbox {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(std::fs::Permissions::from_mode(0o700));
         }
-        let tmp = builder.tempdir()?;
+        let tmp = builder.tempdir_in(&temp_root)?;
         // Opened before the command runs, so cleanup reaches this directory
         // even if a command that may write to its parent (a
         // `sandbox_writable` entry covering `TMPDIR`) renames it or leaves a
@@ -227,6 +248,15 @@ impl CommandSandbox {
             let path = std::ffi::CString::new(tmp.path().as_os_str().as_bytes())?;
             open_dir_at(libc::AT_FDCWD, &path).ok_or_else(std::io::Error::last_os_error)?
         };
+        // The temp root could have been swapped for a symlink since it was
+        // resolved, putting the new directory somewhere else.
+        let tmp_path = temp_root.join(tmp.path().file_name().expect("a temp directory has a name"));
+        if tmp.path().canonicalize()? != tmp_path {
+            eyre::bail!(
+                "the temp directory {} moved while hk created a directory in it",
+                temp_root.display()
+            );
+        }
         let refuse = |entry: &str, path: &Path| -> Result<()> {
             let contained = roots
                 .iter()
@@ -263,6 +293,7 @@ impl CommandSandbox {
         }
         Ok(Self {
             tmp: Some(tmp),
+            tmp_path,
             #[cfg(unix)]
             tmp_fd: Some(tmp_fd),
             writable: paths,
@@ -270,16 +301,10 @@ impl CommandSandbox {
         })
     }
 
-    /// The temp directory the command gets as `TMPDIR`.
+    /// The temp directory the command gets as `TMPDIR`. It is resolved
+    /// (`/private/var/...` on macOS), as Seatbelt matches resolved paths.
     fn tmp(&self) -> PathBuf {
-        // macOS's Seatbelt matches resolved paths (`/private/var/...`).
-        let tmp = self
-            .tmp
-            .as_ref()
-            .expect("the temp directory lives until drop");
-        tmp.path()
-            .canonicalize()
-            .unwrap_or_else(|_| tmp.path().to_path_buf())
+        self.tmp_path.clone()
     }
 
     /// The program and arguments that run `program` with `args` inside this
@@ -638,6 +663,34 @@ mod tests {
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&outside), 0o755);
         assert_eq!(mode(&moved), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temp_directory_swapped_for_a_symlink_never_names_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, temp_root) = (dir.path().join("repo"), dir.path().join("tmp"));
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::create_dir(&temp_root).unwrap();
+        let sandbox = CommandSandbox::new_in(&temp_root, &repo, &[&repo], &[], false).unwrap();
+        let tmp = sandbox.tmp();
+        // A process that can write to the temp root (one left by a command
+        // whose `sandbox_writable` covers it, or any command when it is
+        // /dev/shm) swaps the directory for a symlink to the work tree.
+        std::fs::rename(&tmp, dir.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&repo, &tmp).unwrap();
+        let repo = repo.canonicalize().unwrap();
+        let names_repo = |arg: &OsString| arg.to_string_lossy().contains(repo.to_str().unwrap());
+        let (_, args) = sandbox.wrap("true".into(), vec![]).unwrap();
+        assert!(!args.iter().any(names_repo), "{args:?}");
+        let env = sandbox.env();
+        assert!(!env.iter().any(|(_, value)| names_repo(value)), "{env:?}");
+        assert!(
+            env.iter()
+                .any(|(key, value)| *key == "TMPDIR" && Path::new(value) == tmp)
+        );
+        drop(sandbox);
+        assert!(repo.is_dir());
     }
 
     #[test]
