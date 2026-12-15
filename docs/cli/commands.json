@@ -739,6 +739,16 @@
             "global": false
           },
           {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "short": [],
+            "long": ["sandbox"],
+            "hide": false,
+            "global": false
+          },
+          {
             "name": "sarif",
             "usage": "--sarif <PATH>",
             "help": "Write normalized diagnostics as SARIF",
@@ -1550,6 +1560,16 @@
             "help_first_line": "Reject commands with unknown or destructive effects before execution",
             "short": [],
             "long": ["safe"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "short": [],
+            "long": ["sandbox"],
             "hide": false,
             "global": false
           },
@@ -2525,6 +2545,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -3057,6 +3087,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -3558,6 +3598,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -4076,6 +4126,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -4590,6 +4650,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -5091,6 +5161,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -5618,6 +5698,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -6137,6 +6227,16 @@
                 "help_first_line": "Reject commands with unknown or destructive effects before execution",
                 "short": [],
                 "long": ["safe"],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
                 "hide": false,
                 "global": false
               },
@@ -6673,6 +6773,16 @@
                 "global": false
               },
               {
+                "name": "sandbox",
+                "usage": "--sandbox",
+                "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+                "short": [],
+                "long": ["sandbox"],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "sarif",
                 "usage": "--sarif <PATH>",
                 "help": "Write normalized diagnostics as SARIF",
@@ -7178,6 +7288,16 @@
             "help_first_line": "Reject commands with unknown or destructive effects before execution",
             "short": [],
             "long": ["safe"],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "sandbox",
+            "usage": "--sandbox",
+            "help": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "help_first_line": "Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set. See https://hk.jdx.dev/security#sandbox for what each platform enforces",
+            "short": [],
+            "long": ["sandbox"],
             "hide": false,
             "global": false
           },

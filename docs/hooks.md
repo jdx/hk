@@ -12,7 +12,7 @@ For installation, see [getting started](/getting_started#install-hooks).
 
 A step’s `check` command should report problems without editing files. Its `fix` command may edit them. A hook with `fix = true` uses the fix workflow; steps with only a check command can still validate files.
 
-hk uses read locks for checks and write locks for fixes. These locks coordinate steps that select the same files. hk does not sandbox commands or detect every undeclared write, so a check that edits files can interfere with other steps.
+hk uses read locks for checks and write locks for fixes. These locks coordinate steps that select the same files. hk does not sandbox commands or detect every undeclared write by default, so a check that edits files can interfere with other steps. With the experimental [`--sandbox`](/security#sandbox), the operating system refuses a check declared `effect = "read"` any write outside its temp directory, its `sandbox_writable` paths, and (on Linux) `/dev/shm`, so the files it checks stay unchanged unless they are under a `sandbox_writable` path. The check fails if its tool reports the refused write; one that ignores it still passes.
 
 Use [structured output and command effects](/agents) when integrating checks with coding agents or automation.
 

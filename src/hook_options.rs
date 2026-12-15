@@ -79,6 +79,11 @@ pub(crate) struct HookOptions {
     /// Reject commands with unknown or destructive effects before execution
     #[usage(long)]
     pub safe: bool,
+    /// Experimental: run commands declared `read` in an OS sandbox that refuses writes outside their temp
+    /// directory, `sandbox_writable`, and (on Linux) /dev/shm, and network access unless `sandbox_network` is set.
+    /// See https://hk.jdx.dev/security#sandbox for what each platform enforces
+    #[usage(long)]
+    pub sandbox: bool,
     /// Write normalized diagnostics as SARIF
     #[usage(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
     pub sarif: Option<PathBuf>,

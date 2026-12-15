@@ -33,8 +33,31 @@ async fn execute_cmd(
     stdin: &Option<String>,
 ) -> Result<(String, String, i32)> {
     let (stdout, stderr, code, _) =
-        execute_cmd_combined(step, tctx, base_dir, test, command, stdin).await?;
+        execute_cmd_combined(step, tctx, base_dir, test, command, stdin, None).await?;
     Ok((stdout, stderr, code))
+}
+
+/// With HK_SANDBOX, a command declared `read` runs in the sandbox, as it would in a hook.
+fn test_sandbox(
+    step: &Step,
+    command: &crate::step::Command,
+    base_dir: &Path,
+) -> Result<Option<crate::sandbox::CommandSandbox>> {
+    if !crate::settings::Settings::get().sandbox
+        || command.effect() != Some(crate::step::CommandEffect::Read)
+    {
+        return Ok(None);
+    }
+    // Relative allowances resolve against the test's directory, which with
+    // `tmpdir` is a fixture outside the repository; both are protected.
+    let root = git_util::find_work_tree_root();
+    crate::sandbox::CommandSandbox::new(
+        base_dir,
+        &[base_dir, &root],
+        &step.sandbox_writable,
+        step.sandbox_network,
+    )
+    .map(Some)
 }
 
 /// Like `execute_cmd`, and also returns stdout and stderr interleaved as hk's own check runs
@@ -46,6 +69,7 @@ async fn execute_cmd_combined(
     test: &StepTest,
     command: &RenderedCommand,
     stdin: &Option<String>,
+    sandbox: Option<&crate::sandbox::CommandSandbox>,
 ) -> Result<(String, String, i32, String)> {
     let rendered_step_env = step
         .env
@@ -67,6 +91,11 @@ async fn execute_cmd_combined(
             })
     };
     let mut runner = match command {
+        _ if sandbox.is_some() => {
+            let (program, args) = step.unix_launch(command);
+            let (program, args) = sandbox.unwrap().wrap(program, args)?;
+            CmdLineRunner::new_direct(program).args(args)
+        }
         RenderedCommand::Argv(argv) => {
             argv_runner(argv, base_dir, env_value("PATH"), env_value("PATHEXT"))?
         }
@@ -97,6 +126,11 @@ async fn execute_cmd_combined(
             format!("HK_{}", key.to_ascii_uppercase()),
             tctx.string(key).unwrap_or_default(),
         );
+    }
+    if let Some(sandbox) = sandbox {
+        for (key, value) in sandbox.env() {
+            runner = runner.env(key, value);
+        }
     }
     for (k, v) in rendered_step_env {
         runner = runner.env(k, v);
@@ -585,7 +619,17 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
         );
         (String::new(), message.clone(), 1, message)
     } else {
-        execute_cmd_combined(step, &tctx, &base_dir, test, &run, &step.stdin).await?
+        let sandbox = test_sandbox(step, run_cmd, &base_dir)?;
+        execute_cmd_combined(
+            step,
+            &tctx,
+            &base_dir,
+            test,
+            &run,
+            &step.stdin,
+            sandbox.as_ref(),
+        )
+        .await?
     };
 
     // A diff test applies the patch as fix mode would, but a patch that
@@ -597,9 +641,18 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
             if step.check_after_diff
                 && let Some(check) = step.check.as_ref().filter(|c| !c.is_empty())
             {
+                let sandbox = test_sandbox(step, check, &base_dir)?;
                 let check = check.render(&tctx, step.prefix.as_ref())?;
-                let (c_stdout, c_stderr, c_code) =
-                    execute_cmd(step, &tctx, &base_dir, test, &check, &step.stdin).await?;
+                let (c_stdout, c_stderr, c_code, _) = execute_cmd_combined(
+                    step,
+                    &tctx,
+                    &base_dir,
+                    test,
+                    &check,
+                    &step.stdin,
+                    sandbox.as_ref(),
+                )
+                .await?;
                 stdout = format!("{stdout}\n[check]\n{c_stdout}");
                 stderr = format!("{stderr}\n[check]\n{c_stderr}");
                 code = c_code;

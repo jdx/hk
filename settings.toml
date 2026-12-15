@@ -375,6 +375,20 @@ Git hooks run hk through the script `hk install` writes, so they cannot take
 for example in CI or an agent harness. `--verbose` and `--silent` override it.
 """
 
+[sandbox]
+type = "bool"
+default = false
+sources.cli = ["--sandbox"]
+sources.env = ["HK_SANDBOX"]
+sources.git = ["hk.sandbox"]
+docs = """
+Experimental. Run every command declared `effect = "read"` in an OS sandbox that refuses writes outside the command's own temp directory and the step's `sandbox_writable` paths, and refuses network access unless the step sets `sandbox_network`.
+
+Linux uses Landlock and seccomp (Linux 6.2 or newer); macOS uses Seatbelt through `/usr/bin/sandbox-exec`. On any other platform, or a kernel without Landlock, hk refuses to run before any step starts. Commands declared `write` or `destructive`, and commands with no declared effect, are not sandboxed; add `--safe` to refuse commands with no declared effect.
+
+See [the security model](/security#sandbox) for exactly what is enforced on each platform.
+"""
+
 [silent]
 type = "bool"
 default = false

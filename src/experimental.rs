@@ -26,9 +26,17 @@ pub const LSP: Experimental = Experimental {
     revisit: "2027-06-14",
 };
 
+/// `--sandbox`, OS enforcement of commands declared `read`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SANDBOX: Experimental = Experimental {
+    what: "--sandbox",
+    command: None,
+    revisit: "2027-06-14",
+};
+
 /// Every experimental feature.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const ALL: &[Experimental] = &[LSP];
+pub const ALL: &[Experimental] = &[LSP, SANDBOX];
 
 #[cfg(test)]
 mod tests {

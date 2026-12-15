@@ -184,6 +184,14 @@ pub struct Step {
     #[serde(default)]
     pub clean_git_env: bool,
 
+    /// Extra paths a `read` command may write to under `--sandbox`
+    #[serde(default)]
+    pub sandbox_writable: Vec<String>,
+
+    /// Whether a `read` command may use the network under `--sandbox`
+    #[serde(default)]
+    pub sandbox_network: bool,
+
     /// Environment variables that must be set for this step to run
     #[serde(default)]
     pub required: Vec<String>,

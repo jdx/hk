@@ -39,6 +39,7 @@ mod passed_checks;
 mod pkl_git;
 mod pkl_modules;
 mod plan;
+mod sandbox;
 mod settings;
 mod shutdown;
 mod stage_queue;
@@ -71,6 +72,8 @@ use tokio::signal::unix::SignalKind;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> Result<()> {
+    // Before anything else: the launcher must still have a single thread.
+    sandbox::maybe_exec_launcher();
     error_report::install();
     if is_bare_builtins_invocation(std::env::args_os().skip(1)) {
         return write_builtins(io::stdout().lock());

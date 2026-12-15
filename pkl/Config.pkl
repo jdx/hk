@@ -1067,6 +1067,33 @@ open class Step {
   /// ```
   clean_git_env: Boolean = false
 
+  /// Experimental. Paths a command declared `effect = "read"` may still write to when hk runs
+  /// with `--sandbox` (or `HK_SANDBOX=1`). Has no effect otherwise.
+  ///
+  /// Under the sandbox a read command can write only to its own temp directory (`TMPDIR`) and
+  /// the paths listed here. Use it for a checker's cache directory. A relative path is relative
+  /// to the repository root, and `~/` is the home directory. A path that does not exist is
+  /// created as a directory before the command runs. A path that is the repository root or one
+  /// of its parents is refused.
+  ///
+  /// Listing `.git` lets the command change the repository itself, including its hooks and
+  /// config, which run later outside the sandbox.
+  ///
+  /// ```pkl
+  /// ["ruff_format"] = (Builtins.ruff_format) {
+  ///     sandbox_writable = List(".ruff_cache")
+  /// }
+  /// ```
+  sandbox_writable: List<String> = List()
+
+  /// Experimental. Whether a command declared `effect = "read"` may use the network when hk
+  /// runs with `--sandbox`. Defaults to `false`. Has no effect otherwise.
+  ///
+  /// This also allows UNIX domain sockets, which some tools use to talk to their own plugins
+  /// (`tflint`). It lets the command reach other processes, such as services on `localhost`,
+  /// that may act outside the sandbox on its behalf.
+  sandbox_network: Boolean = false
+
   /// If set, sends the template-expanded string to the command's stdin (mutually exclusive with `interactive`).
   /// Supports variable `file_list` (`list[str]`) and Tera builtins: https://keats.github.io/tera/docs/#built-ins.
   ///

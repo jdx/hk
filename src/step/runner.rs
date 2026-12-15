@@ -19,14 +19,15 @@ use clx::progress::ProgressStatus;
 use ensembler::CmdLineRunner;
 use eyre::WrapErr;
 use itertools::Itertools;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::command::argv_runner;
 use super::expr_env::eval_condition;
 use super::shell::{ShellType, split_shell};
 use super::types::{
-    CheckFirstCmd, Command, CommandPrefix, DiagnosticFormat, Pattern, RenderedCommand, RunType,
-    Step,
+    CheckFirstCmd, Command, CommandEffect, CommandPrefix, DiagnosticFormat, Pattern,
+    RenderedCommand, RunType, Step,
 };
 use crate::error::Error;
 
@@ -534,6 +535,21 @@ impl Step {
         } else {
             None
         };
+        // Under --sandbox, a command declared `read` runs in the OS sandbox.
+        let sandbox = if ctx.hook_ctx.sandbox && run_cmd.effect() == Some(CommandEffect::Read) {
+            let root = std::env::current_dir()?;
+            Some(
+                crate::sandbox::CommandSandbox::new(
+                    &root,
+                    &[&root],
+                    &self.sandbox_writable,
+                    self.sandbox_network,
+                )
+                .wrap_err_with(|| format!("{self}: cannot set up the sandbox"))?,
+            )
+        } else {
+            None
+        };
         // On Windows, `cmd.exe` has its own quoting rules that collide with
         // Rust's MSVCRT-style argv escaping. `ShellType::Cmd::quote` produces
         // cmd-appropriate quoting for rendered `{{files}}` / `{{workspace_files}}`
@@ -541,6 +557,11 @@ impl Step {
         // `raw_arg` — otherwise Rust re-escapes the already-quoted payload and
         // cmd.exe delivers tools arguments with literal `"` characters embedded.
         let mut cmd = match &rendered_command {
+            _ if sandbox.is_some() => {
+                let (program, args) = self.unix_launch(&rendered_command);
+                let (program, args) = sandbox.as_ref().unwrap().wrap(program, args)?;
+                CmdLineRunner::new_direct(program).args(args)
+            }
             RenderedCommand::Argv(argv) => {
                 argv_runner(argv, &command_dir, child_env("PATH"), child_env("PATHEXT"))?
             }
@@ -621,6 +642,12 @@ impl Step {
                 for (key, value) in mise_env.iter() {
                     cmd = cmd.env(key, value);
                 }
+            }
+        }
+        // Before the step's own `env`, which may point `TMPDIR` elsewhere.
+        if let Some(sandbox) = &sandbox {
+            for (key, value) in sandbox.env() {
+                cmd = cmd.env(key, value);
             }
         }
         let reserve_cmd_percent = cfg!(windows)
@@ -762,13 +789,27 @@ impl Step {
                         );
                     }
                     self.collect_failure_hint(ctx, &e.3.combined_output);
+                    if sandbox.is_some() && crate::sandbox::looks_denied(&e.3.combined_output) {
+                        ctx.hook_ctx.mark_sandbox_denial(&self.name);
+                    }
                     // The shell exits 127 with a "not found" message when the
                     // tool is missing. Record it before a check-first command
                     // returns, so that run ends with the install hint too.
-                    let tool_missing = e.3.status.code() == Some(COMMAND_NOT_FOUND_EXIT_CODE)
-                        && e.3.combined_output.contains("not found");
+                    let tool_missing = (e.3.status.code() == Some(COMMAND_NOT_FOUND_EXIT_CODE)
+                        && e.3.combined_output.contains("not found"))
+                        || (sandbox.is_some()
+                            && crate::sandbox::program_not_found(
+                                e.3.status.code(),
+                                &e.3.combined_output,
+                            ));
                     if tool_missing {
-                        ctx.hook_ctx.mark_missing_tool(&self.name, None);
+                        // A sandboxed argv command is started by the sandbox
+                        // launcher, which reports its program as not found.
+                        let program = match (&rendered_command, &sandbox) {
+                            (RenderedCommand::Argv(argv), Some(_)) => Some(argv[0].as_str()),
+                            _ => None,
+                        };
+                        ctx.hook_ctx.mark_missing_tool(&self.name, program);
                     }
                     if job.check_first && matches!(job.run_type, RunType::Check) {
                         Err(Error::CheckListFailed {
@@ -838,6 +879,30 @@ impl Step {
 }
 
 impl Step {
+    /// The program and arguments that run `rendered` on Unix, before any
+    /// wrapping: the argv itself, or the step's shell (default
+    /// `sh -o errexit -c`) with the script.
+    pub(crate) fn unix_launch(&self, rendered: &RenderedCommand) -> (OsString, Vec<OsString>) {
+        match rendered {
+            RenderedCommand::Argv(argv) => (
+                argv[0].clone().into(),
+                argv[1..].iter().map(OsString::from).collect(),
+            ),
+            RenderedCommand::Shell(run) => {
+                // An empty `shell` is treated as unset rather than indexed.
+                let shell = self
+                    .shell
+                    .as_ref()
+                    .map(|shell| split_shell(&shell.to_string()))
+                    .filter(|shell| !shell.is_empty())
+                    .unwrap_or_else(|| ["sh", "-o", "errexit", "-c"].map(String::from).to_vec());
+                let mut args: Vec<OsString> = shell[1..].iter().map(OsString::from).collect();
+                args.push(run.into());
+                (shell[0].clone().into(), args)
+            }
+        }
+    }
+
     /// Whether the findings baseline covers this step: it parses diagnostics
     /// from its `check` command, and that command decides its result in a
     /// check run. A step that runs `check_diff` or `check_list_files` first to
@@ -1256,6 +1321,23 @@ mod tests {
             ..Default::default()
         };
         assert!(step.init("fmt").is_err());
+    }
+
+    #[test]
+    fn unix_launch_uses_the_default_shell_for_an_empty_one() {
+        let step = Step {
+            name: "test_step".to_string(),
+            shell: Some(Script {
+                linux: None,
+                macos: None,
+                windows: None,
+                other: Some(String::new()),
+            }),
+            ..Default::default()
+        };
+        let (program, args) = step.unix_launch(&RenderedCommand::Shell("true".to_string()));
+        assert_eq!(program, "sh");
+        assert_eq!(args, ["-o", "errexit", "-c", "true"].map(OsString::from));
     }
 
     #[test]
