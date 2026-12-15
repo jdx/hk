@@ -1,7 +1,7 @@
 ---
 title: "hk check"
 description: "Inspect the cargo of the whole ship, or look one step over before it runs."
-sourceHash: 8f7601e6d30e
+sourceHash: c08f2b5df118
 pirateUntranslated: 3
 ---
 
@@ -15,6 +15,8 @@ pirateUntranslated: 3
 Run the check hook: all hands inspect the cargo.
 
 Each step runs its check command, which by convention only reports problems: a lookout's trade is to call out what's wrong, not to mend it. If the `check` hook sets `fix = true` in `hk.pkl`, or ye pass `--fix`, hk runs the fix commands instead, and those can modify files and stage them.
+
+When the findings baseline (`hk-baseline.json` by default) exists, a step with a `diagnostic_format` fails only on findings that are not in it: what the lookouts sang out before and ye wrote down raises no squall, only what's new.
 
 ## Cargo it takes {#arguments}
 
@@ -57,6 +59,9 @@ Each step runs its check command, which by convention only reports problems: a l
 - **`--stats`** — Display statistics about the files matching each step
 - **`--to-ref <TO_REF>`** — The end reference for the comparison with --from-ref
 - **`--unstaged`** — Run on unstaged and untracked files only (excludes staged files), without stashing. Useful for linting files a clockwork hand (a coding agent) just changed.
+- **`--no-baseline`** — Ignore the findings baseline for this run, so every finding counts, old and new alike
+- **`--prune-baseline`** — Remove baseline entries that this run no longer finds, in the steps and files it checked: what's been mended comes off the list. New findings still fail
+- **`--update-baseline`** — Record this run's findings in the baseline, creating it if needed: write down what the lookouts sing out today. Entries for steps and files the run did not check are kept
 - **`-h --help`** — Print help, for when ye've lost yer bearings
 
 <!-- hk documentation examples -->

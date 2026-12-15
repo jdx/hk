@@ -880,6 +880,38 @@
             ]
           },
           {
+            "name": "no-baseline",
+            "usage": "--no-baseline",
+            "help": "Ignore the findings baseline for this run, so every finding counts",
+            "help_first_line": "Ignore the findings baseline for this run, so every finding counts",
+            "short": [],
+            "long": ["no-baseline"],
+            "hide": false,
+            "global": false,
+            "conflicts": ["--update-baseline", "--prune-baseline"]
+          },
+          {
+            "name": "prune-baseline",
+            "usage": "--prune-baseline",
+            "help": "Remove baseline entries that this run no longer finds, in the steps and files it checked. New findings still fail",
+            "help_first_line": "Remove baseline entries that this run no longer finds, in the steps and files it checked. New findings still fail",
+            "short": [],
+            "long": ["prune-baseline"],
+            "hide": false,
+            "global": false,
+            "conflicts": ["--update-baseline"]
+          },
+          {
+            "name": "update-baseline",
+            "usage": "--update-baseline",
+            "help": "Record this run's findings in the baseline, creating it if needed. Entries for steps and files the run did not check are kept",
+            "help_first_line": "Record this run's findings in the baseline, creating it if needed. Entries for steps and files the run did not check are kept",
+            "short": [],
+            "long": ["update-baseline"],
+            "hide": false,
+            "global": false
+          },
+          {
             "name": "check-diff-only",
             "usage": "--check-diff-only",
             "help": "Run only each step's `check_diff` command and skip steps without one. Used by `hk lsp` to read the patches a formatter would apply.",
@@ -907,7 +939,7 @@
         "hide": false,
         "args_override_self": true,
         "help": "Run the check hook",
-        "help_long": "Run the check hook\n\nRuns each step's check command, which by convention only reports problems. If the `check` hook sets `fix = true` in `hk.pkl`, or `--fix` is passed, hk runs fix commands instead and can modify and stage files.",
+        "help_long": "Run the check hook\n\nRuns each step's check command, which by convention only reports problems. If the `check` hook sets `fix = true` in `hk.pkl`, or `--fix` is passed, hk runs fix commands instead and can modify and stage files.\n\nWhen the findings baseline (`hk-baseline.json` by default) exists, a step with a `diagnostic_format` fails only on findings that are not in it.",
         "name": "check",
         "aliases": ["c"],
         "hidden_aliases": [],
@@ -9098,7 +9130,7 @@
     "sources": {},
     "files": []
   },
-  "version": "2.16.0",
+  "version": "2.17.0",
   "usage": "",
   "complete": {
     "directory": {

@@ -5,9 +5,9 @@
 # workload, not the subject, so they are pinned too — a faster ruff would make
 # every tool look faster and shrink the gaps the page reports.
 [tools]
-"github:jdx/tak" = "v0.0.18"
+"github:jdx/tak" = "v0.0.19"
 jq               = "1.8.2"
-lefthook         = "2.3.1"
+lefthook         = "2.3.2"
 node             = "26.15.0"
 "npm:eslint"     = "10.16.0"
 "npm:prettier"   = "3.10.2"

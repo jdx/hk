@@ -482,6 +482,7 @@ mod tests {
             duration_ms: 1200,
             effects: vec![],
             diagnostics,
+            baselined_diagnostics: vec![],
             parse_warnings: vec![],
             output_kind: None,
             output: Some("boom | <b>\n".into()),
@@ -493,6 +494,7 @@ mod tests {
     fn run(steps: Vec<StepResult>, failure: Option<&str>) -> RunResult {
         RunResult {
             schema_version: 1,
+            baseline: false,
             kind: "run_result",
             hook: "check".into(),
             status: if failure.is_some() {

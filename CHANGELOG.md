@@ -1,5 +1,67 @@
 # Changelog
 
+## [2.17.0](https://github.com/jdx/hk/compare/v2.16.0..v2.17.0) - 2026-12-15
+
+### 🚀 Features
+
+- **(builtins)** add check_portable_filenames to flag non-portable filenames by [@jdx](https://github.com/jdx) in [#2041](https://github.com/jdx/hk/pull/2041)
+- **(builtins)** add uv_lock and uv_export builtins by [@jdx](https://github.com/jdx) in [#2042](https://github.com/jdx/hk/pull/2042)
+- **(lsp)** add an experimental language server for editor diagnostics and formatting by [@jdx](https://github.com/jdx) in [#2071](https://github.com/jdx/hk/pull/2071)
+
+### 🐛 Bug Fixes
+
+- **(agent)** stop a step's grandchild that calls setsid as the stop-hook deadline fires by [@jdx](https://github.com/jdx) in [#2065](https://github.com/jdx/hk/pull/2065)
+- **(builtins)** fail ryl steps on problems ryl cannot fix by [@jdx](https://github.com/jdx) in [#2052](https://github.com/jdx/hk/pull/2052)
+- **(init)** generate hk.pkl with top-level steps as the docs show by [@jdx](https://github.com/jdx) in [#2047](https://github.com/jdx/hk/pull/2047)
+- **(stash)** honor hk.stashUntracked from git config by [@jdx](https://github.com/jdx) in [#2048](https://github.com/jdx/hk/pull/2048)
+- **(stash)** honor git config hk.stash in hooks by [@jdx](https://github.com/jdx) in [#2055](https://github.com/jdx/hk/pull/2055)
+- **(step)** apply check_diff patches for several files without a final newline by [@jdx](https://github.com/jdx) in [#2044](https://github.com/jdx/hk/pull/2044)
+- **(step)** run check-only steps after the fixers of their files in fix runs by [@jdx](https://github.com/jdx) in [#2077](https://github.com/jdx/hk/pull/2077)
+
+### 📚 Documentation
+
+- refresh competitor benchmark for v2.16.0 by [@jdx](https://github.com/jdx) in [#2036](https://github.com/jdx/hk/pull/2036)
+- refresh competitor benchmark for v2.16.0 by [@jdx](https://github.com/jdx) in [#2057](https://github.com/jdx/hk/pull/2057)
+
+### ⚡ Performance
+
+- **(step)** apply check_diff patches without pausing other steps by [@jdx](https://github.com/jdx) in [#2043](https://github.com/jdx/hk/pull/2043)
+
+### 🧪 Testing
+
+- **(builtins)** exempt fastq 1.20.4 from aube's trust check in npm tool stubs by [@jdx](https://github.com/jdx) in [#2067](https://github.com/jdx/hk/pull/2067)
+
+### 🛡️ Security
+
+- **(builtins)** format YAML batches in one yq run with yq 4.54.3 by [@jdx](https://github.com/jdx) in [#2045](https://github.com/jdx/hk/pull/2045)
+- **(config)** amend and import Pkl modules from a git repository at a pinned ref by [@jdx](https://github.com/jdx) in [#2069](https://github.com/jdx/hk/pull/2069)
+- **(deps)** update mise tools by [@renovate[bot]](https://github.com/renovate[bot]) in [#2059](https://github.com/jdx/hk/pull/2059)
+- **(deps)** update mise tools by [@renovate[bot]](https://github.com/renovate[bot]) in [#2062](https://github.com/jdx/hk/pull/2062)
+- **(deps)** relock benchmark tools to match mise.toml by [@jdx](https://github.com/jdx) in [#2068](https://github.com/jdx/hk/pull/2068)
+
+### 🔍 Other Changes
+
+- **(benchmark)** lead refresh pull requests with what changed by [@jdx](https://github.com/jdx) in [#2040](https://github.com/jdx/hk/pull/2040)
+- **(benchmark)** run prek and lefthook fixers that share no file at the same time by [@jdx](https://github.com/jdx) in [#2049](https://github.com/jdx/hk/pull/2049)
+- **(ci)** update mbx action to v1.10.0 so empty cache volumes restore from the GitHub cache by [@jdx](https://github.com/jdx) in [#2046](https://github.com/jdx/hk/pull/2046)
+- run bats jobs with rush instead of GNU parallel by [@jdx](https://github.com/jdx) in [#2054](https://github.com/jdx/hk/pull/2054)
+
+### 📦️ Dependency Updates
+
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2031](https://github.com/jdx/hk/pull/2031)
+- update jdx/packslip action to v1.11.6 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2033](https://github.com/jdx/hk/pull/2033)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2035](https://github.com/jdx/hk/pull/2035)
+- update dependency communique to latest by [@renovate[bot]](https://github.com/renovate[bot]) in [#2034](https://github.com/jdx/hk/pull/2034)
+- update rust crate usage-rs to v7.6.0 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2037](https://github.com/jdx/hk/pull/2037)
+- update rust crate xx to v2.7.1 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2056](https://github.com/jdx/hk/pull/2056)
+- update jdx/workflows action to v1.3.2 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2058](https://github.com/jdx/hk/pull/2058)
+- update rust crate serde-saphyr to v3 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2060](https://github.com/jdx/hk/pull/2060)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2061](https://github.com/jdx/hk/pull/2061)
+- bump mbx to 2.1.0 by [@jdx](https://github.com/jdx) in [#2063](https://github.com/jdx/hk/pull/2063)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2064](https://github.com/jdx/hk/pull/2064)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2066](https://github.com/jdx/hk/pull/2066)
+- update dependency lefthook to v2.3.2 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2074](https://github.com/jdx/hk/pull/2074)
+
 ## [2.16.0](https://github.com/jdx/hk/compare/v2.15.0..v2.16.0) - 2026-12-07
 
 ### 🚀 Features

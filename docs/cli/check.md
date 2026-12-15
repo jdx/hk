@@ -14,6 +14,8 @@ Run the check hook
 
 Runs each step's check command, which by convention only reports problems. If the `check` hook sets `fix = true` in `hk.pkl`, or `--fix` is passed, hk runs fix commands instead and can modify and stage files.
 
+When the findings baseline (`hk-baseline.json` by default) exists, a step with a `diagnostic_format` fails only on findings that are not in it.
+
 ## Arguments
 
 - **`[FILES]…`** — Run on specific files
@@ -55,6 +57,9 @@ Runs each step's check command, which by convention only reports problems. If th
 - **`--stats`** — Display statistics about files matching each step
 - **`--to-ref <TO_REF>`** — End reference for comparison with --from-ref
 - **`--unstaged`** — Run on unstaged and untracked files only (excludes staged files), without stashing. Useful for linting files an agent just changed.
+- **`--no-baseline`** — Ignore the findings baseline for this run, so every finding counts
+- **`--prune-baseline`** — Remove baseline entries that this run no longer finds, in the steps and files it checked. New findings still fail
+- **`--update-baseline`** — Record this run's findings in the baseline, creating it if needed. Entries for steps and files the run did not check are kept
 - **`-h --help`** — Print help
 
 <!-- hk documentation examples -->

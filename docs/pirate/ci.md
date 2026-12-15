@@ -86,6 +86,8 @@ HK_TIMING_JSON=hk-timing.json hk check --all
 
 Use `hk check --all --format jsonl` for structured execution events, `--sarif hk.sarif` for normalized diagnostics (only hands that set `diagnostic_format` produce them; see [diagnostics](/configuration#diagnostics)), or `--junit-xml hk.junit.xml` to report each step as a JUnit test case for CI test-result viewers. See [clockwork hands (coding agents)](/agents) for command effects and exact file lists.
 
+To call up a strict lookout without first fixing every finding it already sings out, run `hk check --all --update-baseline` and set sail with the [baseline](/configuration#baselines) it writes. The harbour-master then fails only on findings that are not in it, and warns when the file holds findings that no longer occur.
+
 See [troubleshooting](/logging) for the ship's log levels and traces, and for inspecting the configuration.
 
 ## Hire the hk GitHub Action {#use-the-hk-github-action}

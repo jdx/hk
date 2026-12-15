@@ -12,6 +12,18 @@ Select all tracked and eligible untracked files, then apply step filters and exc
 With stashing enabled, untracked files are not included. Use `hk check --all --plan` to inspect the selection.
 """
 
+[baseline]
+type = "path"
+default = "hk-baseline.json"
+sources.env = ["HK_BASELINE"]
+sources.git = ["hk.baseline"]
+sources.pkl = ["baseline"]
+docs = """
+Path to the findings baseline, relative to the repository root. When the file exists, a check run fails only on findings that are not in it; see [Baselines](/configuration#baselines).
+
+A missing file means no baseline: every finding counts, as it does without one. `hk check --update-baseline` creates or updates the file, `hk check --prune-baseline` removes entries that no longer occur, and `hk check --no-baseline` ignores it for one run.
+"""
+
 [cache_dir]
 type = "path"
 sources.env = ["HK_CACHE_DIR"]
