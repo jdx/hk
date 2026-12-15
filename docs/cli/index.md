@@ -24,7 +24,7 @@ Start with [getting started](/getting_started) for an end-to-end setup. Command-
 
 **Usage:** `hk [FLAGS] <SUBCOMMAND>`
 
-**Version:** 2.16.0
+**Version:** 2.17.0
 
 ## Global Flags
 
