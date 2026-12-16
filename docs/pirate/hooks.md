@@ -1,6 +1,6 @@
 ---
 description: Rig yer Git hooks, learn how hk picks the staged cargo, and command the fixes, the stowing of the hold, and the order the hands work in.
-sourceHash: 194f0ed38309
+sourceHash: 01b9178d7b6b
 ---
 
 # Git hooks and stowing the hold
@@ -71,7 +71,7 @@ hooks {
 }
 ```
 
-A push that loads a credential in one voyage and strikes it out in the next now fails, and so does `hk check --from-ref origin/main`. These hands set `requires_ref_range = true`, so a run with no range, such as `hk check` or a `pre-commit` hook, fails the hand with `gitleaks: needs a ref range (pre-push, --from-ref, or --pr)` instead of passing without inspecting a thing. Use `requires_ref_range` on yer own hand when its command needs `{{from_ref}}` and `{{to_ref}}`. In this mode the lookouts read voyages rather than cargo, so they ignore `types` and run even when the range changes no files. The default `scan` of each builtin is unchanged. This mode is tested with kingfisher 2.18.1.
+A push that loads a credential in one voyage and strikes it out in the next now fails, and so does `hk check --from-ref origin/main`. These hands set `requires_ref_range = true`, so a run with no range, such as `hk check` or a `pre-commit` hook, fails the hand with `gitleaks: needs a ref range (pre-push, --from-ref, or --pr)` instead of passing without inspecting a thing. Use `requires_ref_range` on yer own hand when its command needs `{{from_ref}}` and `{{to_ref}}`. In this mode the lookouts read voyages rather than cargo, so they ignore `types` and run even when the range changes no files. The default `scan` of each builtin is unchanged. This mode is tested with kingfisher 2.18.1. That lookout, kingfisher, reports success even when it can't read a repository or resolve a ref, so the builtin sends it out through `hk util kingfisher-commits`, which resolves the range with git and fails the hand when kingfisher sings out that it could not read the commits. Reftable repositories are inspected. SHA-256 repositories fail, because kingfisher 2.18.1 cannot read them. If the start of the range names no commit, all history of the end of the range is inspected, matey.
 
 ## Stowing the hold for a partial voyage {#stashing-and-partial-commits}
 

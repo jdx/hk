@@ -15,14 +15,19 @@ class KingfisherStep extends Config.Step {
     command = new Config.Command {
       argv =
         if (scan == "commits")
+          // kingfisher exits 0 when it cannot resolve a ref or read the repository, as with
+          // the reftable or SHA-256 formats. The wrapper resolves the range with git, adds
+          // `--since-commit` and `--branch`, and fails if kingfisher could not read it.
           List(
+            "hk",
+            "util",
+            "kingfisher-commits",
+            "--from-ref={{from_ref}}",
+            "--to-ref={{to_ref}}",
+            "--",
             "kingfisher",
             "scan",
             ".",
-            "--since-commit",
-            "{{from_ref}}",
-            "--branch",
-            "{{to_ref}}",
             "--no-update-check",
             "--no-validate",
             "--quiet",
@@ -34,10 +39,44 @@ class KingfisherStep extends Config.Step {
   }
   tests =
     if (scan == "commits")
-      helpers.commitScanTests(
-        "token = \"xoxb-229090314224-691247287811-FAKE5lrl" + "R3O9eYVKf4eKpras\"",
-        200,
-      )
+      (
+        helpers.commitScanTests(
+          "token = \"xoxb-229090314224-691247287811-FAKE5lrl" + "R3O9eYVKf4eKpras\"",
+          200,
+        )
+      ) {
+        local const init =
+          "git init --quiet -b main && git config user.email t@example.com && git config user.name t && git config commit.gpgsign false"
+        local const secret =
+          "token = \"xoxb-229090314224-691247287811-FAKE5lrl" + "R3O9eYVKf4eKpras\""
+        local const commitSecret =
+          init
+            + " && printf '%s\\n' '"
+            + secret
+            + "' > s.txt && git add -A && git commit --quiet -m add"
+        ["commits: unresolvable from_ref scans all history"] = new Config.StepTest {
+          tmpdir = true
+          before = commitSecret
+          from_ref = "no-such-ref"
+          expect { code = 200 }
+        }
+        ["commits: unresolvable to_ref fails"] = new Config.StepTest {
+          tmpdir = true
+          before = commitSecret
+          from_ref = "HEAD"
+          to_ref = "no-such-ref"
+          expect {
+            code = 1
+            stderr = "names no commit"
+          }
+        }
+        ["commits: deleted remote branch passes"] = new Config.StepTest {
+          tmpdir = true
+          before = commitSecret
+          from_ref = "HEAD"
+          to_ref = "0000000000000000000000000000000000000000"
+        }
+      }
     else
       new Mapping<String, Config.StepTest> {
         local const testMaker = new helpers.TestMaker { filename = "foo.txt" }

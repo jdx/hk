@@ -1,7 +1,7 @@
 ---
 title: "CLI reference: the bosun's calls"
 description: "Every call the bosun can pipe: the commands, options, and examples of the hk CLI."
-sourceHash: fb86168d0a6c
+sourceHash: f893a583de77
 pirateUntranslated: 2
 ---
 
@@ -106,6 +106,7 @@ New aboard, sailor? Get under way with [getting started](/getting_started), a se
 - [`hk util fix-smart-quotes [--check] [-d --diff] <FILES>…`](/cli/util/fix-smart-quotes.md)
 - [`hk util forbid-submodules [PATHS]…`](/cli/util/forbid-submodules.md)
 - [`hk util format-diff [--no-stdin] <FILES>… <-- COMMAND>…`](/cli/util/format-diff.md)
+- [`hk util kingfisher-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…`](/cli/util/kingfisher-commits.md)
 - [`hk util mixed-line-ending [-d --diff] [-f --fix] <FILES>…`](/cli/util/mixed-line-ending.md)
 - [`hk util no-commit-to-branch [--branch <BRANCH>]`](/cli/util/no-commit-to-branch.md)
 - [`hk util python-check-ast <FILES>…`](/cli/util/python-check-ast.md)

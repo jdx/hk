@@ -14,6 +14,7 @@ mod fix_smart_quotes;
 mod forbid_submodules;
 mod format_diff;
 mod git_exec_bit;
+mod kingfisher_commits;
 mod mixed_line_ending;
 mod no_commit_to_branch;
 mod python_check_ast;
@@ -38,6 +39,7 @@ pub use end_of_file_fixer::EndOfFileFixer;
 pub use fix_smart_quotes::FixSmartQuotes;
 pub use forbid_submodules::ForbidSubmodules;
 pub use format_diff::FormatDiff;
+pub use kingfisher_commits::KingfisherCommits;
 pub use mixed_line_ending::MixedLineEnding;
 pub use no_commit_to_branch::NoCommitToBranch;
 pub use python_check_ast::PythonCheckAst;
@@ -95,6 +97,8 @@ enum UtilCommands {
     ForbidSubmodules(ForbidSubmodules),
     /// Print a patch of what a formatter would change, for a `check_diff` command
     FormatDiff(FormatDiff),
+    /// Run kingfisher on the commits in a ref range, for its `scan = "commits"` mode
+    KingfisherCommits(KingfisherCommits),
     /// Detect and fix mixed line endings
     MixedLineEnding(MixedLineEnding),
     /// Prevent commits to specific branches
@@ -128,6 +132,7 @@ impl Util {
             UtilCommands::FixSmartQuotes(cmd) => cmd.run().await,
             UtilCommands::ForbidSubmodules(cmd) => cmd.run().await,
             UtilCommands::FormatDiff(cmd) => cmd.run().await,
+            UtilCommands::KingfisherCommits(cmd) => cmd.run().await,
             UtilCommands::MixedLineEnding(cmd) => cmd.run().await,
             UtilCommands::NoCommitToBranch(cmd) => cmd.run().await,
             UtilCommands::PythonCheckAst(cmd) => cmd.run().await,

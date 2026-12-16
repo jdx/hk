@@ -66,6 +66,17 @@ fn truncate_progress_message(s: &str, max_chars: usize) -> String {
 /// Exit status POSIX shells use when the command to run is not found.
 const COMMAND_NOT_FOUND_EXIT_CODE: i32 = 127;
 
+/// The tool an `hk util` wrapper runs: the program after its `--`.
+fn wrapped_program(argv: &[String]) -> Option<&str> {
+    match argv {
+        [hk, util, rest @ ..] if hk == "hk" && util == "util" => {
+            let end = rest.iter().position(|arg| arg == "--")?;
+            rest.get(end + 1).map(String::as_str)
+        }
+        _ => None,
+    }
+}
+
 /// Whether `err` is a command that exited non-zero after printing a whole
 /// report in `format`: findings, not a failure to produce them.
 fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
@@ -805,8 +816,9 @@ impl Step {
                     if tool_missing {
                         // A sandboxed argv command is started by the sandbox
                         // launcher, which reports its program as not found.
-                        let program = match (&rendered_command, &sandbox) {
-                            (RenderedCommand::Argv(argv), Some(_)) => Some(argv[0].as_str()),
+                        let program = match &rendered_command {
+                            RenderedCommand::Argv(argv) => wrapped_program(argv)
+                                .or_else(|| sandbox.is_some().then(|| argv[0].as_str())),
                             _ => None,
                         };
                         ctx.hook_ctx.mark_missing_tool(&self.name, program);
@@ -1237,6 +1249,23 @@ mod tests {
     use super::*;
     use crate::step::Script;
     use crate::step::types::ArgvCommand;
+
+    #[test]
+    fn wrapped_program_is_the_tool_behind_hk_util() {
+        let argv = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let wrapped = argv(&[
+            "hk",
+            "util",
+            "kingfisher-commits",
+            "--",
+            "kingfisher",
+            "scan",
+        ]);
+        assert_eq!(wrapped_program(&wrapped), Some("kingfisher"));
+        let unwrapped = argv(&["hk", "util", "check-symlinks", "a"]);
+        assert_eq!(wrapped_program(&unwrapped), None);
+        assert_eq!(wrapped_program(&argv(&["ruff", "--", "a.py"])), None);
+    }
 
     #[test]
     fn truncate_progress_message_passes_short_input() {
