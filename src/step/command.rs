@@ -38,7 +38,7 @@ pub(crate) fn argv_std_command(argv: &[String], cwd: &Path) -> Result<std::proce
     // its extension, this time including the entries skipped above.
     #[cfg(windows)]
     if is_bare_batch_name(&argv[0]) {
-        eyre::bail!("{}: command not found in PATH", argv[0]);
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
     }
 
     let _ = cwd;
