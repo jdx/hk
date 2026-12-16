@@ -92,10 +92,10 @@ fn find_case_conflicts(files: &[PathBuf]) -> Vec<Vec<PathBuf>> {
         }
     }
 
-    let mut case_map: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let mut case_map: BTreeMap<Vec<u8>, Vec<PathBuf>> = BTreeMap::new();
     for path in paths {
-        let lowercase = path.to_string_lossy().to_lowercase();
-        case_map.entry(lowercase).or_default().push(path);
+        let key = case_insensitive_key(&path);
+        case_map.entry(key).or_default().push(path);
     }
 
     case_map
@@ -113,6 +113,17 @@ fn find_case_conflicts(files: &[PathBuf]) -> Vec<Vec<PathBuf>> {
                     == 1
         })
         .collect()
+}
+
+/// Lowercases the UTF-8 parts of a path and keeps any other bytes as they are, so
+/// names that differ only in bytes that aren't UTF-8 never compare as equal.
+fn case_insensitive_key(path: &std::path::Path) -> Vec<u8> {
+    let mut key = Vec::new();
+    for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
+        key.extend_from_slice(chunk.valid().to_lowercase().as_bytes());
+        key.extend_from_slice(chunk.invalid());
+    }
+    key
 }
 
 #[cfg(test)]
@@ -229,5 +240,20 @@ mod tests {
         ];
         let conflicts = find_case_conflicts(&files);
         assert_eq!(conflicts.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_distinct_non_utf8_names_do_not_conflict() {
+        let files = parse_ls_files_z(b"file-\xfe.txt\0file-\xff.txt\0");
+        assert_eq!(files.len(), 2);
+        assert!(find_case_conflicts(&files).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_non_utf8_names_differing_in_case_conflict() {
+        let files = parse_ls_files_z(b"File-\xfe.txt\0file-\xfe.txt\0");
+        assert_eq!(find_case_conflicts(&files).len(), 1);
     }
 }
