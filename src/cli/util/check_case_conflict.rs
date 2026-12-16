@@ -43,22 +43,37 @@ impl CheckCaseConflict {
 }
 
 fn get_repo_files() -> Result<Vec<PathBuf>> {
-    // Try to get files from git
-    let output = Command::new("git").args(["ls-files"]).output();
+    // `-z` gives raw, NUL-separated paths. Without it, git quotes and escapes any
+    // path with non-ASCII or special characters (`"caf\303\251.txt"`), which then
+    // never matches the path being checked.
+    let output = Command::new("git").args(["ls-files", "-z"]).output();
 
     match output {
-        Ok(output) if output.status.success() => {
-            let files = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .map(PathBuf::from)
-                .collect();
-            Ok(files)
-        }
+        Ok(output) if output.status.success() => Ok(parse_ls_files_z(&output.stdout)),
         _ => {
             // If not in a git repo or git command fails, just return empty
             Ok(vec![])
         }
     }
+}
+
+fn parse_ls_files_z(stdout: &[u8]) -> Vec<PathBuf> {
+    stdout
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .map(path_from_bytes)
+        .collect()
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn find_case_conflicts(files: &[PathBuf]) -> Vec<Vec<PathBuf>> {
@@ -191,5 +206,28 @@ mod tests {
             conflicts,
             vec![vec![PathBuf::from("a/Foo"), PathBuf::from("a/foo")]]
         );
+    }
+
+    #[test]
+    fn test_parse_ls_files_z_keeps_paths_unquoted() {
+        let stdout = "Caf\u{e9}.txt\0dir/with space.md\0tab\there\0".as_bytes();
+        assert_eq!(
+            parse_ls_files_z(stdout),
+            vec![
+                PathBuf::from("Caf\u{e9}.txt"),
+                PathBuf::from("dir/with space.md"),
+                PathBuf::from("tab\there"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_non_ascii_conflict() {
+        let files = vec![
+            PathBuf::from("Caf\u{c9}.txt"),
+            PathBuf::from("caf\u{e9}.txt"),
+        ];
+        let conflicts = find_case_conflicts(&files);
+        assert_eq!(conflicts.len(), 1);
     }
 }

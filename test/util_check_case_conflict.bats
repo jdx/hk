@@ -109,6 +109,24 @@ teardown() {
     assert_output --partial "readme.md"
 }
 
+@test "util check-case-conflict - detects conflict with committed non-ASCII file" {
+    if [[ "$(uname)" == "Darwin" ]]; then
+        skip "macOS has case-insensitive filesystem by default"
+    fi
+
+    # git ls-files quotes non-ASCII names unless run with -z
+    echo "original" > "CAFÉ.md"
+    git add "CAFÉ.md"
+    git commit -m "Add CAFÉ"
+
+    echo "new" > "café.md"
+
+    run hk util check-case-conflict "café.md"
+    assert_failure
+    assert_output --partial "CAFÉ.md"
+    assert_output --partial "café.md"
+}
+
 @test "util check-case-conflict - builtin integration" {
     if [[ "$(uname)" == "Darwin" ]]; then
         skip "macOS has case-insensitive filesystem by default"
