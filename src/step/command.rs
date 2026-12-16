@@ -27,8 +27,10 @@ pub(crate) fn argv_std_command(argv: &[String], cwd: &Path) -> Result<std::proce
 
         reject_batch_newlines(&program, &argv[1..])?;
         let mut command = std::process::Command::new(comspec());
+        // `/q` turns echo off: a batch file without `@echo off` would
+        // otherwise print its own commands into the output a wrapper reads.
         command
-            .args(["/d", "/s", "/c"])
+            .args(["/d", "/q", "/s", "/c"])
             .raw_arg(batch_command_line(&program, &argv[1..]));
         return Ok(command);
     }

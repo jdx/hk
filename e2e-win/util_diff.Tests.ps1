@@ -41,6 +41,20 @@ python "%~dp0\..\upper.py" %*
         $argv | Should -Be @('--stdin-filepath', 'a & b.txt')
     }
 
+    # cmd.exe echoes a batch file's commands to stdout unless told not to, and
+    # only the shims npm writes turn that off themselves.
+    It 'format-diff keeps the commands of a shim without echo off out of the output' {
+        Set-Content -Path "node_modules/upper.py" -Value 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().upper())' -Encoding ascii
+        Set-Content -Path "$($script:binDir.FullName)/hk-loud.bat" -Value 'python "%~dp0\..\upper.py"' -Encoding ascii
+        Set-Content -Path "a.txt" -Value "hello" -Encoding ascii
+
+        $output = (& hk util format-diff a.txt '--' hk-loud 2>&1) -join "`n"
+
+        $LASTEXITCODE | Should -Be 1 -Because $output
+        $output | Should -Match ([regex]::Escape('+HELLO'))
+        $output | Should -Not -Match ([regex]::Escape('upper.py'))
+    }
+
     It 'format-diff passes on the exit code of a cmd shim that fails' {
         $shim = @'
 @ECHO off
@@ -60,7 +74,6 @@ exit /b 3
         $log = '{"runs":[{"results":[{"message":{"text":"shout"},"fixes":[{"artifactChanges":[{"artifactLocation":{"uri":"a.txt"},"replacements":[{"deletedRegion":{"startLine":1},"insertedContent":{"text":"HELLO"}}]}]}]}]}]}'
         Set-Content -Path "node_modules/sarif.json" -Value $log -Encoding ascii
         $shim = @'
-@ECHO off
 type "%~dp0\..\sarif.json"
 exit /b 1
 '@
