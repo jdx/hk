@@ -1,5 +1,6 @@
 use super::commit_scan::{CommitRange, run_scanner};
 use crate::Result;
+use std::process::Stdio;
 
 /// What gitleaks logs when the `git log` it runs writes to stderr, as it does
 /// when it fails. It exits 0 all the same.
@@ -43,6 +44,6 @@ impl GitleaksCommits {
             Some(from) => format!("--log-opts={from}..{to}"),
             None => format!("--log-opts={to}"),
         });
-        run_scanner(&command, GIT_ERROR)
+        run_scanner(&command, Stdio::null(), Some(GIT_ERROR))
     }
 }

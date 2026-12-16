@@ -36,6 +36,22 @@ echo scanned %* 1>&2
         $output | Should -Match ([regex]::Escape('--log-opts='))
     }
 
+    It 'pipes the staged patch to a scanner installed as a cmd shim' {
+        $shim = @'
+@echo off
+findstr /b "+" 1>&2
+'@
+        Set-Content -Path "$($script:binDir)/hk-scan.cmd" -Value $shim -Encoding ascii
+        $env:PATH = "$($script:binDir);$env:PATH"
+        Set-Content -Path staged.txt -Value 'staged line' -Encoding ascii
+        git add staged.txt
+
+        $output = (& hk util betterleaks-staged '--' hk-scan 2>&1) -join "`n"
+
+        $LASTEXITCODE | Should -Be 0 -Because $output
+        $output | Should -Match ([regex]::Escape('+staged line'))
+    }
+
     # `.` is the working directory, so the checkout could name itself the scanner.
     It 'does not run <file> from the checkout for <command>' -ForEach @(
         @{ command = 'hk-planted'; file = 'hk-planted.cmd' }

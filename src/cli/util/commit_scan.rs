@@ -1,6 +1,7 @@
-//! What the wrappers for a secret scanner's `scan = "commits"` mode share. Some
-//! scanners exit 0 when they could not read the commits they were given, so the
-//! wrappers resolve the range themselves and watch for the scanner's error.
+//! What the wrappers for a secret scanner's `scan = "commits"` mode share. They
+//! resolve the range with git, so that a ref that names no commit is handled
+//! alike for every scanner. Some scanners also exit 0 when they could not read
+//! the commits they were given, so the wrappers watch for their error.
 
 use crate::Result;
 use crate::git::{is_zero_sha, resolve_commit};
@@ -40,16 +41,12 @@ impl CommitRange {
 
 /// Run a scanner, passing its output through. Exits with its exit code if that
 /// is not 0, or 127 if it is not installed, and fails if its stderr contains
-/// `read_error`.
-pub fn run_scanner(argv: &[String], read_error: &str) -> Result<()> {
+/// `read_error`, which is for scanners that exit 0 when they could not read.
+pub fn run_scanner(argv: &[String], stdin: Stdio, read_error: Option<&str>) -> Result<()> {
     let program = argv.first().expect("command is required");
     let cwd = std::env::current_dir()?;
-    let spawned = argv_std_command(argv, &cwd).and_then(|mut command| {
-        Ok(command
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()?)
-    });
+    let spawned = argv_std_command(argv, &cwd)
+        .and_then(|mut command| Ok(command.stdin(stdin).stderr(Stdio::piped()).spawn()?));
     let mut child = match spawned {
         Ok(child) => child,
         // Fail as a shell would, so hk suggests how to install the tool.
@@ -68,9 +65,10 @@ pub fn run_scanner(argv: &[String], read_error: &str) -> Result<()> {
     let mut unread = false;
     let mut line = Vec::new();
     while stderr.read_until(b'\n', &mut line)? > 0 {
-        unread |= line
-            .windows(read_error.len())
-            .any(|window| window == read_error.as_bytes());
+        unread |= read_error.is_some_and(|error| {
+            line.windows(error.len())
+                .any(|window| window == error.as_bytes())
+        });
         let _ = io::stderr().write_all(&line);
         line.clear();
     }

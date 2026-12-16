@@ -68,6 +68,8 @@
 - [test](https://hk.jdx.dev/cli/test.html): Run step-defined tests
 - [uninstall](https://hk.jdx.dev/cli/uninstall.html): Remove hk hooks
 - [util](https://hk.jdx.dev/cli/util.html): Utility commands for file operations
+- [util betterleaks-commits](https://hk.jdx.dev/cli/util/betterleaks-commits.html): Run betterleaks 2 on the commits in a ref range, for its scan = "commits" mode
+- [util betterleaks-staged](https://hk.jdx.dev/cli/util/betterleaks-staged.html): Run betterleaks 2 on the staged changes, for its scan = "staged" mode
 - [util check-added-large-files](https://hk.jdx.dev/cli/util/check-added-large-files.html): Check for large files being added to the repository
 - [util check-byte-order-marker](https://hk.jdx.dev/cli/util/check-byte-order-marker.html): Check for UTF-8 byte order marker (BOM)
 - [util check-case-conflict](https://hk.jdx.dev/cli/util/check-case-conflict.html): Check for case-insensitive filename conflicts

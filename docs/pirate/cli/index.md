@@ -1,7 +1,7 @@
 ---
 title: "CLI reference: the bosun's calls"
 description: "Every call the bosun can pipe: the commands, options, and examples of the hk CLI."
-sourceHash: 2f2ef68b980f
+sourceHash: b452d0c2f52e
 pirateUntranslated: 2
 ---
 
@@ -90,6 +90,8 @@ New aboard, sailor? Get under way with [getting started](/getting_started), a se
 - [`hk test [FLAGS]`](/cli/test.md)
 - [`hk uninstall [--global]`](/cli/uninstall.md)
 - [`hk util <SUBCOMMAND>`](/cli/util.md)
+- [`hk util betterleaks-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…`](/cli/util/betterleaks-commits.md)
+- [`hk util betterleaks-staged <-- COMMAND>…`](/cli/util/betterleaks-staged.md)
 - [`hk util check-added-large-files [--maxkb <MAXKB>] <FILES>…`](/cli/util/check-added-large-files.md)
 - [`hk util check-byte-order-marker [-d --diff] <FILES>…`](/cli/util/check-byte-order-marker.md)
 - [`hk util check-case-conflict <FILES>…`](/cli/util/check-case-conflict.md)
