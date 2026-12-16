@@ -71,7 +71,7 @@ fn resolve_program(
     search_cwd: bool,
 ) -> Option<std::path::PathBuf> {
     use std::ffi::OsStr;
-    use std::path::{MAIN_SEPARATOR, PathBuf};
+    use std::path::{Component, MAIN_SEPARATOR, PathBuf};
 
     let program_path = Path::new(program);
     let has_dir =
@@ -90,9 +90,11 @@ fn resolve_program(
                         .or_else(|| std::env::var_os("PATH"))
                         .unwrap_or_default(),
                 )
-                // An empty entry, as a trailing separator leaves, means the
-                // working directory.
-                .filter(|dir| search_cwd || !dir.as_os_str().is_empty()),
+                // `.` and an empty entry, as a trailing separator leaves, name
+                // the working directory too.
+                .filter(|dir| {
+                    search_cwd || !dir.components().all(|part| part == Component::CurDir)
+                }),
             )
             .map(|dir| {
                 if dir.is_absolute() {
@@ -311,8 +313,8 @@ mod tests {
     fn a_bare_name_can_be_kept_out_of_the_working_directory() {
         let checkout = tempfile::tempdir().unwrap();
         std::fs::write(checkout.path().join("tool.cmd"), "@echo off\r\n").unwrap();
-        // The empty entry would otherwise stand for the working directory.
-        let path = std::env::join_paths(["", "no-such-dir"]).unwrap();
+        // Each of these entries would otherwise stand for the working directory.
+        let path = std::env::join_paths(["", ".", "./", "no-such-dir"]).unwrap();
         let find = |program: &str, search_cwd| {
             resolve_batch_file(
                 program,
