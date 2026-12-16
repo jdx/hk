@@ -34,11 +34,24 @@ pub(crate) fn argv_std_command(argv: &[String], cwd: &Path) -> Result<std::proce
             .raw_arg(batch_command_line(&program, &argv[1..]));
         return Ok(command);
     }
+    // Not on `PATH`. `std::process` would search it again for a name that has
+    // its extension, this time including the entries skipped above.
+    #[cfg(windows)]
+    if is_bare_batch_name(&argv[0]) {
+        eyre::bail!("{}: command not found in PATH", argv[0]);
+    }
 
     let _ = cwd;
     let mut command = std::process::Command::new(&argv[0]);
     command.args(&argv[1..]);
     Ok(command)
+}
+
+/// Whether `program` is a batch file named without a directory.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_bare_batch_name(program: &str) -> bool {
+    let program = Path::new(program);
+    is_batch_file(program) && program.components().count() == 1
 }
 
 /// The `cmd.exe` that runs batch files.
@@ -308,6 +321,21 @@ fn escape_cmd_meta(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_batch_file_without_a_directory_is_a_bare_batch_name() {
+        for program in ["gitleaks.cmd", "gitleaks.BAT"] {
+            assert!(is_bare_batch_name(program), "{program}");
+        }
+        for program in [
+            "gitleaks",
+            "gitleaks.exe",
+            "./gitleaks.cmd",
+            "bin/gitleaks.cmd",
+        ] {
+            assert!(!is_bare_batch_name(program), "{program}");
+        }
+    }
 
     #[test]
     fn a_bare_name_can_be_kept_out_of_the_working_directory() {
