@@ -51,7 +51,7 @@ mod shell;
 mod types;
 
 // Re-export public API
-pub(crate) use command::argv_runner;
+pub(crate) use command::{argv_runner, argv_std_command};
 pub(crate) use diff::{looks_like_patch, patch_file_in_memory};
 pub(crate) use execution::drain_aborted_jobs;
 pub(crate) use execution::recheck_stale_checks;

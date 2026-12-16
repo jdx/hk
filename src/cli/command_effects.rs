@@ -126,6 +126,10 @@ pub const UNCLASSIFIED: &[(&str, &str)] = &[
         "runs the formatter it is given on each file, which can do anything",
     ),
     (
+        "util gitleaks-commits",
+        "runs the command it is given, which can do anything",
+    ),
+    (
         "util kingfisher-commits",
         "runs the command it is given, which can do anything",
     ),

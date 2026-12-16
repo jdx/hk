@@ -1,11 +1,9 @@
+use super::commit_scan::{CommitRange, run_scanner};
 use crate::Result;
-use crate::git::{is_zero_sha, resolve_commit};
-use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
 
 /// What kingfisher logs when it cannot read the repository or a ref. It exits 0
 /// all the same.
-const ENUMERATION_ERROR: &[u8] = b"Error enumerating input";
+const ENUMERATION_ERROR: &str = "Error enumerating input";
 
 /// Run kingfisher on the commits in a ref range, for its `scan = "commits"` mode
 ///
@@ -37,60 +35,15 @@ pub struct KingfisherCommits {
 
 impl KingfisherCommits {
     pub async fn run(&self) -> Result<()> {
-        // Only a full id means a deleted branch: `0` can be a branch name.
-        if matches!(self.to_ref.len(), 40 | 64) && is_zero_sha(&self.to_ref) {
+        let Some(CommitRange { from, to }) = CommitRange::resolve(&self.from_ref, &self.to_ref)?
+        else {
             return Ok(());
-        }
-        let Some(to) = resolve_commit(&self.to_ref)? else {
-            eyre::bail!("--to-ref '{}' names no commit", self.to_ref);
         };
-        let (program, args) = self.command.split_first().expect("command is required");
-        let mut command = Command::new(program);
-        command.args(args);
-        match resolve_commit(&self.from_ref)? {
-            Some(from) => {
-                command.arg("--since-commit").arg(from);
-            }
-            // As when hk selects files: a first push has no base to start from.
-            None => eprintln!(
-                "--from-ref '{}' names no commit, scanning all history of '{}'",
-                self.from_ref, self.to_ref
-            ),
+        let mut command = self.command.clone();
+        if let Some(from) = from {
+            command.extend(["--since-commit".to_string(), from]);
         }
-        let spawned = command
-            .arg("--branch")
-            .arg(to)
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child = match spawned {
-            Ok(child) => child,
-            // Fail as a shell would, so hk suggests how to install the tool.
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                eprintln!("{program}: command not found; is it installed and on PATH?");
-                std::process::exit(127);
-            }
-            Err(err) => return Err(eyre::eyre!("{program}: {err}")),
-        };
-
-        let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
-        let mut unread = false;
-        let mut line = Vec::new();
-        while stderr.read_until(b'\n', &mut line)? > 0 {
-            unread |= line
-                .windows(ENUMERATION_ERROR.len())
-                .any(|window| window == ENUMERATION_ERROR);
-            let _ = io::stderr().write_all(&line);
-            line.clear();
-        }
-
-        let status = child.wait()?;
-        if !status.success() {
-            std::process::exit(status.code().unwrap_or(1));
-        }
-        if unread {
-            eyre::bail!("{program} could not read the commits, so they were not scanned");
-        }
-        Ok(())
+        command.extend(["--branch".to_string(), to]);
+        run_scanner(&command, ENUMERATION_ERROR)
     }
 }

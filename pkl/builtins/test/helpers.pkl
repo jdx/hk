@@ -155,3 +155,37 @@ function commitScanTests(secret: String, failCode: Int): Mapping<String, Config.
         }
       }
     }
+
+/// `commitScanTests`, plus the cases for a mode that runs its scanner through an `hk util` wrapper,
+/// which resolves the ref range with git before the scanner sees it.
+function wrappedCommitScanTests(secret: String, failCode: Int): Mapping<String, Config.StepTest> =
+  let (
+    commitSecret =
+      "git init --quiet -b main && git config user.email t@example.com && git config user.name t && git config commit.gpgsign false && printf '%s\\n' '"
+        + secret
+        + "' > s.txt && git add -A && git commit --quiet -m add"
+  )
+    (commitScanTests(secret, failCode)) {
+      ["commits: unresolvable from_ref scans all history"] = new Config.StepTest {
+        tmpdir = true
+        before = commitSecret
+        from_ref = "no-such-ref"
+        expect { code = failCode }
+      }
+      ["commits: unresolvable to_ref fails"] = new Config.StepTest {
+        tmpdir = true
+        before = commitSecret
+        from_ref = "HEAD"
+        to_ref = "no-such-ref"
+        expect {
+          code = 1
+          stderr = "names no commit"
+        }
+      }
+      ["commits: deleted remote branch passes"] = new Config.StepTest {
+        tmpdir = true
+        before = commitSecret
+        from_ref = "HEAD"
+        to_ref = "0000000000000000000000000000000000000000"
+      }
+    }
