@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 description: Meet the standing crew who come with the ship. Browse reusable linter and formatter definitions, refit them to yer needs, and learn which tools ye must bring aboard yerself.
-sourceHash: 13f3da078ab1
+sourceHash: 9ee9b01e0939
 ---
 
 # The standing crew: built-in linters
@@ -80,6 +80,29 @@ It runs `xcodebuild -scheme MyApp build` when a source or Xcode project file is 
 ```
 
 `xcodebuild` ships with Xcode, so this hand needs macOS aboard.
+
+### betterleaks {#betterleaks}
+
+`Builtins.betterleaks` sends betterleaks 2 on watch. betterleaks 1 takes a different command line, so set `version` if ye still sail with it:
+
+```pkl
+["betterleaks"] = (Builtins.betterleaks) {
+  version = "1"
+}
+```
+
+betterleaks does not load `.betterleaks.toml` on its own, so name yer config with `config`. `extra_args` adds flags to the scan:
+
+```pkl
+["betterleaks"] = (Builtins.betterleaks) {
+  config = ".betterleaks.toml"
+  extra_args = List("--ignore-file=.betterleaksignore")
+}
+```
+
+betterleaks 2 also stopped loading `.betterleaksignore` and `.gitleaksignore` on its own, and their entries have a new format; see its [migration guide](https://github.com/betterleaks/betterleaks/blob/v2.0.2/docs/v2_migration.md#ignore-files). A hand with `config` or `extra_args` set has no built-in `hk test` cases.
+
+The default `scan = "files"` inspects the selected cargo. `scan = "staged"` inspects the lines loaded into the Git index, and `scan = "commits"` [inspects every pushed voyage](/hooks#scanning-every-pushed-commit-for-secrets).
 
 ## Utilities hk carries aboard {#utilities-included-with-hk}
 

@@ -7662,6 +7662,126 @@
         "full_cmd": ["util"],
         "usage": "util <SUBCOMMAND>",
         "subcommands": {
+          "betterleaks-commits": {
+            "full_cmd": ["util", "betterleaks-commits"],
+            "usage": "util betterleaks-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "COMMAND",
+                "usage": "<-- COMMAND>…",
+                "help": "The `betterleaks git` command, without `--revision`",
+                "help_first_line": "The `betterleaks git` command, without `--revision`",
+                "required": true,
+                "double_dash": "Required",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "from-ref",
+                "usage": "--from-ref <REF>",
+                "help": "Start of the range; its commits and their ancestors are not scanned",
+                "help_first_line": "Start of the range; its commits and their ancestors are not scanned",
+                "short": [],
+                "long": ["from-ref"],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "to-ref",
+                "usage": "--to-ref <REF>",
+                "help": "End of the range",
+                "help_first_line": "End of the range",
+                "short": [],
+                "long": ["to-ref"],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Run betterleaks 2 on the commits in a ref range, for its `scan = \"commits\"` mode",
+            "help_long": "Run betterleaks 2 on the commits in a ref range, for its `scan = \"commits\"` mode\n\nResolves both refs to commit ids with git, then runs COMMAND with `--revision` added. If `--from-ref` names no commit, all of the history of `--to-ref` is scanned. An all-zero `--to-ref`, a deleted remote branch, has nothing to scan.\n\nA COMMAND that fails keeps its exit code, and one that is not installed exits 127. Otherwise the exit code is 1 if `--to-ref` names no commit.\n\nExample: `hk util betterleaks-commits --from-ref main --to-ref HEAD -- betterleaks git`",
+            "name": "betterleaks-commits",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
+          "betterleaks-staged": {
+            "full_cmd": ["util", "betterleaks-staged"],
+            "usage": "util betterleaks-staged <-- COMMAND>…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "COMMAND",
+                "usage": "<-- COMMAND>…",
+                "help": "The `betterleaks stdin --git-diff` command",
+                "help_first_line": "The `betterleaks stdin --git-diff` command",
+                "required": true,
+                "double_dash": "Required",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Run betterleaks 2 on the staged changes, for its `scan = \"staged\"` mode",
+            "help_long": "Run betterleaks 2 on the staged changes, for its `scan = \"staged\"` mode\n\nbetterleaks 2 does not run git, so this pipes `git diff --cached` of the working directory into COMMAND.\n\nA COMMAND that fails keeps its exit code, and one that is not installed exits 127. Otherwise the exit code is 1 if `git diff` fails.\n\nExample: `hk util betterleaks-staged -- betterleaks stdin --git-diff`",
+            "name": "betterleaks-staged",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "check-added-large-files": {
             "full_cmd": ["util", "check-added-large-files"],
             "usage": "util check-added-large-files [--maxkb <MAXKB>] <FILES>…",

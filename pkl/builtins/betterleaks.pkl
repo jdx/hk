@@ -6,47 +6,81 @@ import "./test/helpers.pkl"
 local const fakePat = "ghp_" + "qOomCIZBWchHR4v5FPp9UiQRS9CyigrCkXXuIJQPfe63f12a"
 
 class BetterleaksStep extends Config.Step {
+  // The major version of betterleaks. Their command lines are not compatible.
+  hidden version: "1" | "2" = "2"
   // "files" scans the whole content of the files hk selected. "staged" scans only the
   // added lines of the git index, so it is meant for the pre-commit hook. "commits" scans every
   // commit in the run's ref range (`pre-push`, `--from-ref`, or `--pr`), which catches a secret
   // that a later commit removes.
   hidden scan: "files" | "staged" | "commits" = "files"
+  // Passed as `--config`. betterleaks does not load `.betterleaks.toml` on its own.
+  hidden config: String?
+  // More flags for the scan, such as `--ignore-file=.betterleaksignore` (version 2).
+  hidden extra_args: List<String> = List()
+  hidden flags: List<String> =
+    List("--redact", "--no-banner")
+      + (if (version == "1") List("--verbose") else List())
+      + (if (config != null) List("--config=" + config) else List())
+      + extra_args
   // No `types` filter in `staged` and `commits` modes: a range whose commits add and remove a
   // file has no changed files, and hk would skip the step with "no files to run".
   types = if (scan == "files") List("text") else null
   requires_ref_range = scan == "commits"
+  // betterleaks 2 scans the paths it is given one after another, so split them among the jobs.
+  batch = version == "2" && scan == "files"
+  batch_min_files = if (version == "2" && scan == "files") 200 else null
   check = new Config.CommandSpec {
     command = new Config.Command {
       argv =
         if (scan == "commits")
-          List(
-            "betterleaks",
-            "git",
-            "--redact",
-            "--verbose",
-            "--no-banner",
-            "--log-opts={{from_ref}}..{{to_ref}}",
-          )
+          if (version == "1")
+            List("betterleaks", "git") + flags + List("--log-opts={{from_ref}}..{{to_ref}}")
+          else
+            // The wrapper resolves the range with git and adds `--revision`. betterleaks fails
+            // on a ref that names no commit, such as the base of a first push.
+            List(
+              "hk",
+              "util",
+              "betterleaks-commits",
+              "--from-ref={{from_ref}}",
+              "--to-ref={{to_ref}}",
+              "--",
+              "betterleaks",
+              "git",
+            ) + flags
         else if (scan == "staged")
-          // Reference: https://github.com/betterleaks/betterleaks/blob/v1.10.1/.pre-commit-hooks.yaml#L18
-          List(
-            "betterleaks",
-            "git",
-            "--pre-commit",
-            "--redact",
-            "--staged",
-            "--verbose",
-            "--no-banner",
-          )
-        else
+          if (version == "1")
+            // Reference: https://github.com/betterleaks/betterleaks/blob/v1.10.1/.pre-commit-hooks.yaml#L18
+            List("betterleaks", "git", "--pre-commit", "--staged") + flags
+          else
+            // betterleaks 2 does not run git, so the wrapper pipes the staged patch to it.
+            // Reference: https://github.com/betterleaks/betterleaks/blob/v2.0.2/docs/v2_migration.md
+            List("hk", "util", "betterleaks-staged", "--", "betterleaks", "stdin", "--git-diff")
+              + flags
+        else if (version == "1")
           // Reference: https://github.com/betterleaks/betterleaks/blob/v1.5.0/.pre-commit-hooks.yaml#L4
-          List("betterleaks", "dir", "--redact", "--verbose", "--no-banner", "{{files}}")
+          List("betterleaks", "dir") + flags + List("--", "{{files}}")
+        else
+          // betterleaks 2 logs a line for every path at the default log level.
+          List("betterleaks", "fs", "--log-level=warn") + flags + List("--", "{{files}}")
     }
     effect = "read"
   }
+  // A config or extra flags can name files that the tests' temporary directories lack, or
+  // allow the secrets the tests look for.
   tests =
-    if (scan == "commits")
-      helpers.commitScanTests("token = \"" + fakePat + "\"", 1)
+    if (config != null || !extra_args.isEmpty)
+      new Mapping<String, Config.StepTest> {}
+    else if (scan == "commits")
+      if (version == "1")
+        helpers.commitScanTests("token = \"" + fakePat + "\"", 1)
+      else
+        (helpers.wrappedCommitScanTests("token = \"" + fakePat + "\"", 1)) {
+          // betterleaks exits 1 both for this ref and for a finding, so check the wrapper ran.
+          ["commits: unresolvable from_ref scans all history"] {
+            expect { stderr = "scanning all history" }
+          }
+        }
     else if (scan == "staged")
       new Mapping<String, Config.StepTest> {
         local const testMaker = new helpers.TestMaker {
@@ -80,6 +114,13 @@ class BetterleaksStep extends Config.Step {
             }
           }
         }
+        ["check staged file with colored diffs configured"] =
+          (
+            new helpers.TestMaker {
+              filename = "foo.txt"
+              before = "git init --quiet && git config color.diff always && git add foo.txt"
+            }
+          ).checkFail(secret, 1)
       }
     else
       new Mapping<String, Config.StepTest> {
@@ -88,6 +129,8 @@ class BetterleaksStep extends Config.Step {
         // Reference: https://github.com/betterleaks/betterleaks/blob/v1.5.0/cmd/generate/config/rules/github.go
         ["check bad file"] = testMaker.checkFail("token = \"" + fakePat + "\"", 1)
         ["check good file"] = testMaker.checkPass("message = foobar")
+        ["check file named like a flag"] =
+          testMaker.withFilename("--validate").checkFail("token = \"" + fakePat + "\"", 1)
       }
 }
 

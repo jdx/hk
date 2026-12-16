@@ -1,3 +1,5 @@
+mod betterleaks_commits;
+mod betterleaks_staged;
 mod byte_order_marker;
 mod check_added_large_files;
 mod check_case_conflict;
@@ -26,6 +28,8 @@ mod shebang;
 mod text_files;
 mod trailing_whitespace;
 
+pub use betterleaks_commits::BetterleaksCommits;
+pub use betterleaks_staged::BetterleaksStaged;
 pub use byte_order_marker::{CheckByteOrderMarker, FixByteOrderMarker};
 pub use check_added_large_files::CheckAddedLargeFiles;
 pub use check_case_conflict::CheckCaseConflict;
@@ -62,6 +66,10 @@ pub struct Util {
 
 #[derive(Debug, usage_rs::Subcommands)]
 enum UtilCommands {
+    /// Run betterleaks 2 on the commits in a ref range, for its `scan = "commits"` mode
+    BetterleaksCommits(BetterleaksCommits),
+    /// Run betterleaks 2 on the staged changes, for its `scan = "staged"` mode
+    BetterleaksStaged(BetterleaksStaged),
     /// Check for large files being added to the repository
     CheckAddedLargeFiles(CheckAddedLargeFiles),
     /// Check for UTF-8 byte order marker (BOM)
@@ -121,6 +129,8 @@ enum UtilCommands {
 impl Util {
     pub async fn run(&self) -> Result<()> {
         match &self.command {
+            UtilCommands::BetterleaksCommits(cmd) => cmd.run().await,
+            UtilCommands::BetterleaksStaged(cmd) => cmd.run().await,
             UtilCommands::CheckAddedLargeFiles(cmd) => cmd.run().await,
             UtilCommands::CheckByteOrderMarker(cmd) => cmd.run().await,
             UtilCommands::CheckCaseConflict(cmd) => cmd.run().await,

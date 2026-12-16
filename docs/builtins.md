@@ -80,6 +80,29 @@ It runs `xcodebuild -scheme MyApp build` when a source or Xcode project file is 
 
 `xcodebuild` comes with Xcode, so the step needs macOS.
 
+### betterleaks
+
+`Builtins.betterleaks` runs betterleaks 2. betterleaks 1 has a different command line, so set `version` if you still use it:
+
+```pkl
+["betterleaks"] = (Builtins.betterleaks) {
+  version = "1"
+}
+```
+
+betterleaks does not load `.betterleaks.toml` on its own, so name your config with `config`. `extra_args` adds flags to the scan:
+
+```pkl
+["betterleaks"] = (Builtins.betterleaks) {
+  config = ".betterleaks.toml"
+  extra_args = List("--ignore-file=.betterleaksignore")
+}
+```
+
+betterleaks 2 also stopped loading `.betterleaksignore` and `.gitleaksignore` on its own, and its entries have a new format; see its [migration guide](https://github.com/betterleaks/betterleaks/blob/v2.0.2/docs/v2_migration.md#ignore-files). A step with `config` or `extra_args` set has no built-in `hk test` cases.
+
+The default `scan = "files"` scans the selected files. `scan = "staged"` scans the lines added to the Git index, and `scan = "commits"` [scans every pushed commit](/hooks#scanning-every-pushed-commit-for-secrets).
+
 ## Utilities included with hk
 
 Steps such as `Builtins.trailing_whitespace`, `Builtins.newlines`, and `Builtins.check_merge_conflict` invoke [`hk util`](/cli/util) commands. These need no separate linter executable.

@@ -88,6 +88,8 @@ Start with [getting started](/getting_started) for an end-to-end setup. Command-
 - [`hk test [FLAGS]`](/cli/test.md)
 - [`hk uninstall [--global]`](/cli/uninstall.md)
 - [`hk util <SUBCOMMAND>`](/cli/util.md)
+- [`hk util betterleaks-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…`](/cli/util/betterleaks-commits.md)
+- [`hk util betterleaks-staged <-- COMMAND>…`](/cli/util/betterleaks-staged.md)
 - [`hk util check-added-large-files [--maxkb <MAXKB>] <FILES>…`](/cli/util/check-added-large-files.md)
 - [`hk util check-byte-order-marker [-d --diff] <FILES>…`](/cli/util/check-byte-order-marker.md)
 - [`hk util check-case-conflict <FILES>…`](/cli/util/check-case-conflict.md)
