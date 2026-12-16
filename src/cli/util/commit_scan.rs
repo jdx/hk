@@ -4,8 +4,9 @@
 
 use crate::Result;
 use crate::git::{is_zero_sha, resolve_commit};
+use crate::step::argv_std_command;
 use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The commits to scan, as commit ids
 pub struct CommitRange {
@@ -40,9 +41,12 @@ impl CommitRange {
 /// Run a scanner, passing its output through. Exits with its exit code if that
 /// is not 0, or 127 if it is not installed, and fails if its stderr contains
 /// `read_error`.
-pub fn run_scanner(mut command: Command, read_error: &str) -> Result<()> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let spawned = command.stdin(Stdio::null()).stderr(Stdio::piped()).spawn();
+pub fn run_scanner(argv: &[String], read_error: &str) -> Result<()> {
+    let program = argv.first().expect("command is required");
+    let spawned = argv_std_command(argv, &std::env::current_dir()?)?
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
     let mut child = match spawned {
         Ok(child) => child,
         // Fail as a shell would, so hk suggests how to install the tool.

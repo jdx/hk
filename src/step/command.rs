@@ -18,6 +18,33 @@ pub(crate) fn argv_runner(
     Ok(CmdLineRunner::new_direct(&argv[0]).args(&argv[1..]))
 }
 
+/// `argv_runner` for the `hk util` wrappers, which start their tool with
+/// `std::process`. It finds a `.cmd` or `.bat` shim on Windows the same way.
+pub(crate) fn argv_std_command(argv: &[String], cwd: &Path) -> Result<std::process::Command> {
+    #[cfg(windows)]
+    if let Some(program) = resolve_batch_file(&argv[0], cwd, None, None) {
+        use std::os::windows::process::CommandExt;
+
+        reject_batch_newlines(&program, &argv[1..])?;
+        let mut command = std::process::Command::new(comspec());
+        command
+            .args(["/d", "/s", "/c"])
+            .raw_arg(batch_command_line(&program, &argv[1..]));
+        return Ok(command);
+    }
+
+    let _ = cwd;
+    let mut command = std::process::Command::new(&argv[0]);
+    command.args(&argv[1..]);
+    Ok(command)
+}
+
+/// The `cmd.exe` that runs batch files.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn comspec() -> std::ffi::OsString {
+    std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into())
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn resolve_batch_file(
     program: &str,
@@ -200,11 +227,9 @@ pub(crate) fn batch_command_line_len(
 fn batch_runner(program: &Path, args: &[String]) -> Result<CmdLineRunner> {
     reject_batch_newlines(program, args)?;
     let command_line = batch_command_line(program, args);
-    Ok(
-        CmdLineRunner::new_direct(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()))
-            .args(["/d", "/s", "/c"])
-            .raw_arg(command_line),
-    )
+    Ok(CmdLineRunner::new_direct(comspec())
+        .args(["/d", "/s", "/c"])
+        .raw_arg(command_line))
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

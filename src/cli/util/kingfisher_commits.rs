@@ -1,6 +1,5 @@
 use super::commit_scan::{CommitRange, run_scanner};
 use crate::Result;
-use std::process::Command;
 
 /// What kingfisher logs when it cannot read the repository or a ref. It exits 0
 /// all the same.
@@ -40,13 +39,11 @@ impl KingfisherCommits {
         else {
             return Ok(());
         };
-        let (program, args) = self.command.split_first().expect("command is required");
-        let mut command = Command::new(program);
-        command.args(args);
+        let mut command = self.command.clone();
         if let Some(from) = from {
-            command.arg("--since-commit").arg(from);
+            command.extend(["--since-commit".to_string(), from]);
         }
-        command.arg("--branch").arg(to);
-        run_scanner(command, ENUMERATION_ERROR)
+        command.extend(["--branch".to_string(), to]);
+        run_scanner(&command, ENUMERATION_ERROR)
     }
 }
