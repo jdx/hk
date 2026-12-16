@@ -8476,6 +8476,84 @@
             "examples": [],
             "headings": []
           },
+          "kingfisher-commits": {
+            "full_cmd": ["util", "kingfisher-commits"],
+            "usage": "util kingfisher-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "COMMAND",
+                "usage": "<-- COMMAND>…",
+                "help": "The `kingfisher scan` command, without `--since-commit` or `--branch`",
+                "help_first_line": "The `kingfisher scan` command, without `--since-commit` or `--branch`",
+                "required": true,
+                "double_dash": "Required",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "from-ref",
+                "usage": "--from-ref <REF>",
+                "help": "Start of the range; its commits and their ancestors are not scanned",
+                "help_first_line": "Start of the range; its commits and their ancestors are not scanned",
+                "short": [],
+                "long": ["from-ref"],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "to-ref",
+                "usage": "--to-ref <REF>",
+                "help": "End of the range",
+                "help_first_line": "End of the range",
+                "short": [],
+                "long": ["to-ref"],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Run kingfisher on the commits in a ref range, for its `scan = \"commits\"` mode",
+            "help_long": "Run kingfisher on the commits in a ref range, for its `scan = \"commits\"` mode\n\nResolves both refs to commit ids with git, so kingfisher can also scan repositories whose refs it cannot read, then runs COMMAND with `--since-commit` and `--branch` added. If `--from-ref` names no commit, all of the history of `--to-ref` is scanned. An all-zero `--to-ref`, a deleted remote branch, has nothing to scan.\n\nExits with COMMAND's exit code, and with 1 if `--to-ref` names no commit or kingfisher reports that it could not read the commits.\n\nExample: `hk util kingfisher-commits --from-ref main --to-ref HEAD -- kingfisher scan .`",
+            "name": "kingfisher-commits",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "mixed-line-ending": {
             "full_cmd": ["util", "mixed-line-ending"],
             "usage": "util mixed-line-ending [-d --diff] [-f --fix] <FILES>…",

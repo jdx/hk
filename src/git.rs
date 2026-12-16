@@ -93,6 +93,27 @@ fn git_command() -> Command {
     cmd
 }
 
+/// The id of the commit `rev` names, or `None` if it names no commit. Asks the
+/// `git` CLI, which reads every ref and object format the installed git does.
+pub fn resolve_commit(rev: &str) -> Result<Option<String>> {
+    let output = git_command()
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+        .arg(format!("{rev}^{{commit}}"))
+        .output()
+        .wrap_err("Failed to run git rev-parse")?;
+    match output.status.code() {
+        Some(0) => Ok(Some(
+            String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        )),
+        // With --quiet: `rev` is absent or is not a commit.
+        Some(1) => Ok(None),
+        _ => Err(eyre!(
+            "Failed to resolve '{rev}': {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
 fn git_cmd<I, S>(args: I) -> xx::process::XXExpression
 where
     I: IntoIterator<Item = S>,
