@@ -36,11 +36,24 @@ pub(crate) fn argv_std_command(argv: &[String], cwd: &Path) -> Result<std::proce
             .raw_arg(batch_command_line(&program, &argv[1..]));
         return Ok(command);
     }
+    // Not on `PATH`. `std::process` would search it again for a name that has
+    // its extension, this time including the entries skipped above.
+    #[cfg(windows)]
+    if is_bare_batch_name(&argv[0]) {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
+    }
 
     let _ = cwd;
     let mut command = std::process::Command::new(&argv[0]);
     command.args(&argv[1..]);
     Ok(command)
+}
+
+/// Whether `program` is a batch file named without a directory.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_bare_batch_name(program: &str) -> bool {
+    let program = Path::new(program);
+    is_batch_file(program) && program.components().count() == 1
 }
 
 /// The `cmd.exe` that runs batch files.
@@ -73,7 +86,7 @@ fn resolve_program(
     search_cwd: bool,
 ) -> Option<std::path::PathBuf> {
     use std::ffi::OsStr;
-    use std::path::{MAIN_SEPARATOR, PathBuf};
+    use std::path::{Component, MAIN_SEPARATOR, PathBuf};
 
     let program_path = Path::new(program);
     let has_dir =
@@ -92,9 +105,11 @@ fn resolve_program(
                         .or_else(|| std::env::var_os("PATH"))
                         .unwrap_or_default(),
                 )
-                // An empty entry, as a trailing separator leaves, means the
-                // working directory.
-                .filter(|dir| search_cwd || !dir.as_os_str().is_empty()),
+                // `.` and an empty entry, as a trailing separator leaves, name
+                // the working directory too.
+                .filter(|dir| {
+                    search_cwd || !dir.components().all(|part| part == Component::CurDir)
+                }),
             )
             .map(|dir| {
                 if dir.is_absolute() {
@@ -310,11 +325,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_batch_file_without_a_directory_is_a_bare_batch_name() {
+        for program in ["gitleaks.cmd", "gitleaks.BAT"] {
+            assert!(is_bare_batch_name(program), "{program}");
+        }
+        for program in [
+            "gitleaks",
+            "gitleaks.exe",
+            "./gitleaks.cmd",
+            "bin/gitleaks.cmd",
+        ] {
+            assert!(!is_bare_batch_name(program), "{program}");
+        }
+    }
+
+    #[test]
     fn a_bare_name_can_be_kept_out_of_the_working_directory() {
         let checkout = tempfile::tempdir().unwrap();
         std::fs::write(checkout.path().join("tool.cmd"), "@echo off\r\n").unwrap();
-        // The empty entry would otherwise stand for the working directory.
-        let path = std::env::join_paths(["", "no-such-dir"]).unwrap();
+        // Each of these entries would otherwise stand for the working directory.
+        let path = std::env::join_paths(["", ".", "./", "no-such-dir"]).unwrap();
         let find = |program: &str, search_cwd| {
             resolve_batch_file(
                 program,

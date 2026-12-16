@@ -43,14 +43,21 @@ impl CommitRange {
 /// `read_error`.
 pub fn run_scanner(argv: &[String], read_error: &str) -> Result<()> {
     let program = argv.first().expect("command is required");
-    let spawned = argv_std_command(argv, &std::env::current_dir()?)?
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn();
+    let cwd = std::env::current_dir()?;
+    let spawned = argv_std_command(argv, &cwd).and_then(|mut command| {
+        Ok(command
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?)
+    });
     let mut child = match spawned {
         Ok(child) => child,
         // Fail as a shell would, so hk suggests how to install the tool.
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+        Err(err)
+            if err
+                .downcast_ref::<io::Error>()
+                .is_some_and(|err| err.kind() == io::ErrorKind::NotFound) =>
+        {
             eprintln!("{program}: command not found; is it installed and on PATH?");
             std::process::exit(127);
         }

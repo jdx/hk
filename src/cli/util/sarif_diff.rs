@@ -44,11 +44,15 @@ struct Edit {
 impl SarifDiff {
     pub async fn run(&self) -> Result<()> {
         let program = self.command.first().expect("command is required");
-        let output = argv_std_command(&self.command, &std::env::current_dir()?)?
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+        let cwd = std::env::current_dir()?;
+        let output = argv_std_command(&self.command, &cwd)
+            .and_then(|mut command| {
+                Ok(command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .output()?)
+            })
             .map_err(|err| eyre::eyre!("{program}: {err}"))?;
         let status = output.status.code().filter(|&c| c != 0).unwrap_or(1);
         let fail = |message: &str| -> ! {

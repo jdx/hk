@@ -70,6 +70,19 @@ exit /b 3
         $output | Should -Match 'cannot parse'
     }
 
+    # A batch name that PATH does not have is rejected before anything starts.
+    It 'both wrappers name a missing batch tool' {
+        Set-Content -Path "a.txt" -Value "hello" -Encoding ascii
+
+        $output = (& hk util format-diff a.txt '--' hk-missing.cmd 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 1 -Because $output
+        $output | Should -Match ([regex]::Escape('hk-missing.cmd: '))
+
+        $output = (& hk util sarif-diff '--' hk-missing.cmd 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 1 -Because $output
+        $output | Should -Match ([regex]::Escape('hk-missing.cmd: '))
+    }
+
     It 'sarif-diff runs a tool installed as a bat shim' {
         $log = '{"runs":[{"results":[{"message":{"text":"shout"},"fixes":[{"artifactChanges":[{"artifactLocation":{"uri":"a.txt"},"replacements":[{"deletedRegion":{"startLine":1},"insertedContent":{"text":"HELLO"}}]}]}]}]}]}'
         Set-Content -Path "node_modules/sarif.json" -Value $log -Encoding ascii
