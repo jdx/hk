@@ -107,7 +107,7 @@ jobs:
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
         with:
           backend: github
-          cache-generation: ci-v2
+          cache-generation: ci-v3
       - run: mise x -- aube install
       - run: mise run render
       - name: Assert render produces no diff
