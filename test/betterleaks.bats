@@ -13,21 +13,6 @@ teardown() {
     _common_teardown
 }
 
-# write_config <step properties>
-write_config() {
-    cat <<PKL >hk.pkl
-amends "$PKL_PATH/Config.pkl"
-import "$PKL_PATH/Builtins.pkl" as Builtins
-hooks {
-  ["check"] {
-    steps {
-      ["betterleaks"] = (Builtins.betterleaks) { $1 }
-    }
-  }
-}
-PKL
-}
-
 commit_all() {
     git add -A
     git -c commit.gpgsign=false commit --quiet -m "$1"
@@ -46,44 +31,91 @@ regex = '''HKTEST-[0-9]{8}'''
 TOML
 }
 
-# assert_config_read <betterleaks version>
+# Expects a hk.pkl with a step for each scan mode, named after it, that reads rules.toml.
 assert_config_read() {
     write_rules
     commit_all base
     echo "HKTEST-12345678" >custom.txt
     git add custom.txt
 
-    for scan in files staged commits; do
-        write_config "version = \"$1\"; scan = \"$scan\"; config = \"rules.toml\""
-        if [ "$scan" = commits ]; then
-            commit_all custom
-            run hk check --from-ref HEAD~1
-        else
-            run hk check --all
-        fi
+    for step in files staged; do
+        run hk check --all --step "$step"
         assert_failure
         assert_output --partial "hk-test-rule"
     done
+
+    commit_all custom
+    run hk check --step commits --from-ref HEAD~1
+    assert_failure
+    assert_output --partial "hk-test-rule"
 }
 
 @test "betterleaks reads the config option in every scan mode" {
-    assert_config_read 2
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["files"] = (Builtins.betterleaks) { config = "rules.toml" }
+      ["staged"] = (Builtins.betterleaks) { scan = "staged"; config = "rules.toml" }
+      ["commits"] = (Builtins.betterleaks) { scan = "commits"; config = "rules.toml" }
+    }
+  }
+}
+PKL
+
+    assert_config_read
 }
 
 @test "betterleaks 1 reads the config option in every scan mode" {
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["files"] = (Builtins.betterleaks) { version = "1"; config = "rules.toml" }
+      ["staged"] = (Builtins.betterleaks) { version = "1"; scan = "staged"; config = "rules.toml" }
+      ["commits"] = (Builtins.betterleaks) { version = "1"; scan = "commits"; config = "rules.toml" }
+    }
+  }
+}
+PKL
+
     PATH="$PROJECT_ROOT/test/builtin_tool_stubs_v1:$PATH"
-    assert_config_read 1
+    assert_config_read
 }
 
 # bats test_tags=git-backend-independent
 @test "betterleaks passes extra_args to the scan" {
     echo "token = \"$token\"" >secret.txt
     git add secret.txt
-    write_config ""
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["betterleaks"] = Builtins.betterleaks
+    }
+  }
+}
+PKL
     run hk check --all
     assert_failure
 
-    write_config 'extra_args = List("--disable-rule=github-pat,generic-api-key")'
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl" as Builtins
+hooks {
+  ["check"] {
+    steps {
+      ["betterleaks"] = (Builtins.betterleaks) { extra_args = List("--disable-rule=github-pat,generic-api-key") }
+    }
+  }
+}
+PKL
     run hk check --all
     assert_success
 }
