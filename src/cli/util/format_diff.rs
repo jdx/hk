@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::step::argv_std_command;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -103,8 +104,17 @@ async fn format_file(file: &PathBuf, command: &[String], stdin: bool) -> Outcome
     };
 
     let (program, args) = command.split_first().expect("command is required");
-    let mut child = match Command::new(program)
-        .args(args.iter().map(|arg| arg.replace("{}", &path)))
+    let argv: Vec<String> = std::iter::once(program.clone())
+        .chain(args.iter().map(|arg| arg.replace("{}", &path)))
+        .collect();
+    let formatter = std::env::current_dir()
+        .map_err(eyre::Report::from)
+        .and_then(|cwd| argv_std_command(&argv, &cwd));
+    let mut formatter = match formatter {
+        Ok(formatter) => Command::from(formatter),
+        Err(err) => return failed(format!("{program}: {err}")),
+    };
+    let mut child = match formatter
         .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -146,3 +146,12 @@ EOF
     refute_output
     [[ "$stderr" == *"real error"* ]]
 }
+
+@test "util format-diff names a formatter that is not installed" {
+    printf 'hello\n' > a.txt
+
+    run --separate-stderr hk util format-diff a.txt -- hk-no-such-formatter
+    assert_failure 1
+    refute_output
+    [[ "$stderr" == *"hk-no-such-formatter: "* ]]
+}

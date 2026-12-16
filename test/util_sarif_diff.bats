@@ -112,3 +112,10 @@ EOF
     assert_failure 1
     assert_output --partial "+TWO"
 }
+
+@test "util sarif-diff names a tool that is not installed" {
+    run --separate-stderr hk util sarif-diff -- hk-no-such-tool
+    assert_failure 1
+    refute_output
+    [[ "$stderr" == *"hk-no-such-tool: "* ]]
+}

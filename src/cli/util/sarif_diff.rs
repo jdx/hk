@@ -1,10 +1,11 @@
 use crate::Result;
 use crate::diagnostics::uri::artifact_path;
+use crate::step::argv_std_command;
 use indexmap::IndexMap;
 use serde_json::Value;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Print a patch from the fixes in a tool's SARIF report, for a `check_diff` command
 ///
@@ -42,9 +43,8 @@ struct Edit {
 
 impl SarifDiff {
     pub async fn run(&self) -> Result<()> {
-        let (program, args) = self.command.split_first().expect("command is required");
-        let output = Command::new(program)
-            .args(args)
+        let program = self.command.first().expect("command is required");
+        let output = argv_std_command(&self.command, &std::env::current_dir()?)?
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
