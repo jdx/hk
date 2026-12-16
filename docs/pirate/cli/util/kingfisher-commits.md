@@ -1,7 +1,7 @@
 ---
 title: "hk util kingfisher-commits"
 description: "Arguments and options for hk util kingfisher-commits."
-sourceHash: 0f45db2ab1d5
+sourceHash: 9d6b0633e2b0
 pirateUntranslated: 7
 ---
 
@@ -15,7 +15,7 @@ Run kingfisher on the commits in a ref range, for its `scan = "commits"` mode
 
 Resolves both refs to commit ids with git, so kingfisher can also scan repositories whose refs it cannot read, then runs COMMAND with `--since-commit` and `--branch` added. If `--from-ref` names no commit, all of the history of `--to-ref` is scanned. An all-zero `--to-ref`, a deleted remote branch, has nothing to scan.
 
-Exits with COMMAND's exit code, and with 1 if `--to-ref` names no commit or kingfisher reports that it could not read the commits.
+A COMMAND that fails keeps its exit code, and one that is not installed exits 127. Otherwise the exit code is 1 if `--to-ref` names no commit, or if COMMAND succeeded but kingfisher reported that it could not read the commits.
 
 Example: `hk util kingfisher-commits --from-ref main --to-ref HEAD -- kingfisher scan .`
 

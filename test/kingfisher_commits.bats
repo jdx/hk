@@ -63,3 +63,39 @@ PKL
     assert_output --partial "Error enumerating input"
     assert_output --partial "kingfisher could not read the commits"
 }
+
+# bats test_tags=git-backend-independent
+@test "kingfisher commits wrapper scans a branch named 0" {
+    git commit --quiet --allow-empty -m base
+    git branch 0
+
+    run hk util kingfisher-commits --from-ref HEAD --to-ref 0 -- sh -c 'echo scanned'
+    assert_success
+    assert_output --partial "scanned"
+}
+
+# bats test_tags=git-backend-independent
+@test "kingfisher commits step with a missing kingfisher suggests mise use" {
+    git commit --quiet --allow-empty -m base
+    git commit --quiet --allow-empty -m more
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["check"] {
+    steps {
+      ["kingfisher"] {
+        check = new Command {
+          argv = List("hk", "util", "kingfisher-commits", "--from-ref={{from_ref}}",
+            "--to-ref={{to_ref}}", "--", "hk-no-such-tool-xyz")
+        }
+      }
+    }
+  }
+}
+PKL
+
+    run hk check --from-ref HEAD~1
+    assert_failure
+    assert_output --partial "command not found"
+    assert_output --partial "mise use kingfisher"
+}

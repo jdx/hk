@@ -15,8 +15,9 @@ const ENUMERATION_ERROR: &[u8] = b"Error enumerating input";
 /// of the history of `--to-ref` is scanned. An all-zero `--to-ref`, a deleted
 /// remote branch, has nothing to scan.
 ///
-/// Exits with COMMAND's exit code, and with 1 if `--to-ref` names no commit or
-/// kingfisher reports that it could not read the commits.
+/// A COMMAND that fails keeps its exit code, and one that is not installed exits
+/// 127. Otherwise the exit code is 1 if `--to-ref` names no commit, or if
+/// COMMAND succeeded but kingfisher reported that it could not read the commits.
 ///
 /// Example: `hk util kingfisher-commits --from-ref main --to-ref HEAD -- kingfisher scan .`
 #[derive(Debug, usage_rs::Args)]
@@ -36,7 +37,8 @@ pub struct KingfisherCommits {
 
 impl KingfisherCommits {
     pub async fn run(&self) -> Result<()> {
-        if is_zero_sha(&self.to_ref) {
+        // Only a full id means a deleted branch: `0` can be a branch name.
+        if matches!(self.to_ref.len(), 40 | 64) && is_zero_sha(&self.to_ref) {
             return Ok(());
         }
         let Some(to) = resolve_commit(&self.to_ref)? else {
@@ -55,13 +57,21 @@ impl KingfisherCommits {
                 self.from_ref, self.to_ref
             ),
         }
-        let mut child = command
+        let spawned = command
             .arg("--branch")
             .arg(to)
             .stdin(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| eyre::eyre!("{program}: {err}"))?;
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            // Fail as a shell would, so hk suggests how to install the tool.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                eprintln!("{program}: command not found; is it installed and on PATH?");
+                std::process::exit(127);
+            }
+            Err(err) => return Err(eyre::eyre!("{program}: {err}")),
+        };
 
         let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
         let mut unread = false;
