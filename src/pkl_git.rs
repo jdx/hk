@@ -237,10 +237,9 @@ fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     if matches!(module.rev, Rev::Branch(_)) {
         let commit = branch_commit(module, &dir)?;
         let id = format!("{}@{}", module.repo, module.rev.label());
-        let mut reads = BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner());
-        if !reads.iter().any(|(read, _)| *read == id) {
-            reads.push((id, commit.clone()));
-        }
+        // Every read is recorded, so each evaluation sees the branches it
+        // read even when an earlier one read them too.
+        record_branch_read(id, commit.clone());
         return Ok(dir.join(commit).join("tree"));
     }
     let tree = dir.join("tree");
@@ -376,6 +375,13 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
 
 /// Branch modules read, in order, as `(<host>/<repository>@~<branch>, commit)`.
 static BRANCH_READS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn record_branch_read(id: String, commit: String) {
+    BRANCH_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((id, commit));
+}
 
 /// A point in the branch reads, for [`branches_read_since`].
 pub fn branch_reads_mark() -> usize {
@@ -907,6 +913,17 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn every_evaluation_sees_the_branches_it_read() {
+        let first = branch_reads_mark();
+        record_branch_read("h.example/o/shared@~main".into(), "aaa".into());
+        let second = branch_reads_mark();
+        // A later evaluation reads the same branch again.
+        record_branch_read("h.example/o/shared@~main".into(), "aaa".into());
+        assert_eq!(branches_read_since(second).len(), 1);
+        assert!(branches_read_since(first).contains_key("h.example/o/shared@~main"));
     }
 
     #[test]
