@@ -1,5 +1,42 @@
 # Changelog
 
+## [2.18.0](https://github.com/jdx/hk/compare/v2.17.0..v2.18.0) - 2026-12-18
+
+### 🚀 Features
+
+- **(builtins)** support betterleaks 2 in the betterleaks builtin by [@jdx](https://github.com/jdx) in [#2089](https://github.com/jdx/hk/pull/2089)
+- **(builtins)** add arbitre builtin for the renamed jactionlint by [@jdx](https://github.com/jdx) in [#2095](https://github.com/jdx/hk/pull/2095)
+- **(check)** add a findings baseline so checks fail only on new findings by [@jdx](https://github.com/jdx) in [#2070](https://github.com/jdx/hk/pull/2070)
+- **(config)** follow a git branch with @~branch in hk:/git modules by [@jdx](https://github.com/jdx) in [#2094](https://github.com/jdx/hk/pull/2094)
+- **(step)** enforce read-only command effects with an experimental OS sandbox (--sandbox) by [@jdx](https://github.com/jdx) in [#2072](https://github.com/jdx/hk/pull/2072)
+
+### 🐛 Bug Fixes
+
+- **(builtins)** stop kingfisher commits scan passing without scanning by [@jdx](https://github.com/jdx) in [#2083](https://github.com/jdx/hk/pull/2083)
+- **(builtins)** stop gitleaks commits scan passing without scanning by [@jdx](https://github.com/jdx) in [#2084](https://github.com/jdx/hk/pull/2084)
+- **(builtins)** find Windows shims in format-diff and sarif-diff by [@jdx](https://github.com/jdx) in [#2086](https://github.com/jdx/hk/pull/2086)
+- **(check-case-conflict)** detect conflicts with committed non-ASCII file names by [@jdx](https://github.com/jdx) in [#2090](https://github.com/jdx/hk/pull/2090)
+
+### 📚 Documentation
+
+- refresh competitor benchmark for v2.17.0 by [@jdx](https://github.com/jdx) in [#2082](https://github.com/jdx/hk/pull/2082)
+
+### 🛡️ Security
+
+- check daily for a week-old release to follow by [@jdx](https://github.com/jdx) in [#2091](https://github.com/jdx/hk/pull/2091)
+
+### 🔍 Other Changes
+
+- lint this repo's workflows with arbitre instead of jactionlint by [@jdx](https://github.com/jdx) in [#2096](https://github.com/jdx/hk/pull/2096)
+
+### 📦️ Dependency Updates
+
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2075](https://github.com/jdx/hk/pull/2075)
+- update rust crate pklr to v7.0.1 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2078](https://github.com/jdx/hk/pull/2078)
+- bump mbx to 2.2.0 by [@jdx](https://github.com/jdx) in [#2087](https://github.com/jdx/hk/pull/2087)
+- update rust crate clx to v3.0.7 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2092](https://github.com/jdx/hk/pull/2092)
+- update rust crate usage-rs to v7.6.1 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2097](https://github.com/jdx/hk/pull/2097)
+
 ## [2.17.0](https://github.com/jdx/hk/compare/v2.16.0..v2.17.0) - 2026-12-15
 
 ### 🚀 Features
