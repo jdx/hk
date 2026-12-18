@@ -236,9 +236,9 @@ dependencies = [
 
 [[package]]
 name = "clx"
-version = "3.0.6"
+version = "3.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e00a7f11db35311cd8e1f2146690dfdd20d0f632ae6460fccadcbeedaf5d2ef"
+checksum = "6b27d0a5edc3f43dcf7f28470288713c383bc82a8e199cd7ee01115e813ddac8"
 dependencies = [
  "console",
  "nix 0.32.0",
@@ -247,6 +247,7 @@ dependencies = [
  "strum",
  "tera",
  "thiserror",
+ "unicode-segmentation",
  "unicode-width 0.2.3",
 ]
 
@@ -3144,6 +3145,12 @@ checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
 dependencies = [
  "tinyvec",
 ]
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unicode-width"
