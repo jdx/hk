@@ -17,7 +17,7 @@
 //! LFS smudge or submodule of the fetched repository runs, and a symlink in
 //! it is not followed out of the tree.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -234,10 +234,11 @@ pub fn not_found_message(rest: &str) -> String {
 /// The directory holding the module's repository files, fetched if needed.
 fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     let dir = module.cache_dir();
-    let tree = dir.join("tree");
     if matches!(module.rev, Rev::Branch(_)) {
-        return ensure_branch_fetched(module, &dir, tree);
+        let commit = branch_commit(module, &dir)?;
+        return Ok(dir.join(commit).join("tree"));
     }
+    let tree = dir.join("tree");
     if tree.is_dir() {
         return Ok(tree);
     }
@@ -256,7 +257,7 @@ fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     if let Some(reason) = FETCH_FORBIDDEN.get() {
         return Err(not_cached(reason));
     }
-    fetch(module, &dir)?;
+    fetch(module, |_| dir.clone())?;
     Ok(tree)
 }
 
@@ -267,72 +268,126 @@ pub fn branch_ttl() -> Duration {
     Duration::from_secs(*crate::env::HK_PKL_GIT_BRANCH_TTL)
 }
 
-/// Branches already settled by this process. Every read of a module in one
-/// run sees one commit of the branch, however many files import each other,
-/// and the lock keeps threads from fetching it twice.
-static BRANCHES_SETTLED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+/// The commit of each branch this process uses, by cache directory. A branch
+/// is settled once per process: every read of it in one run sees one commit,
+/// however many files import each other, and the lock keeps threads from
+/// fetching it twice.
+static BRANCHES_SETTLED: Mutex<Option<HashMap<PathBuf, (String, String)>>> = Mutex::new(None);
 
-/// Like [`ensure_fetched`] for a branch: the cached copy is used while it is
-/// younger than [`branch_ttl`]; after that the branch is fetched again. A
-/// refresh that fails, or is not allowed (offline, `--safe`), keeps the old
-/// copy, with a warning when it failed; with no copy, it is an error.
-fn ensure_branch_fetched(module: &GitModule, dir: &Path, tree: PathBuf) -> Result<PathBuf, String> {
-    let mut guard = BRANCHES_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
-    let settled = guard.get_or_insert_with(HashSet::new);
-    if settled.contains(dir) {
-        return Ok(tree);
+/// A branch's cache directory holds one immutable directory per commit
+/// fetched (`<commit>/tree`) and `head`, which names the newest. Nothing
+/// is replaced or removed, so a process that settled on a commit keeps
+/// reading it while another refreshes the branch.
+fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
+    let path = dir.join("head");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    let commit = json["commit"].as_str()?.to_string();
+    if !commit.chars().all(|c| c.is_ascii_hexdigit()) || !dir.join(&commit).join("tree").is_dir() {
+        return None;
     }
-    let cached = tree.is_dir();
-    let age = std::fs::metadata(dir.join("source.json"))
+    let age = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| SystemTime::now().duration_since(time).ok());
+    Some((commit, age))
+}
+
+fn write_head(dir: &Path, commit: &str) -> Result<(), String> {
+    let tmp = dir.join(format!(".head-{}-{commit}", std::process::id()));
+    std::fs::write(&tmp, serde_json::json!({ "commit": commit }).to_string())
+        .and_then(|()| std::fs::rename(&tmp, dir.join("head")))
+        .map_err(|e| format!("failed to write to {}: {e}", dir.display()))
+}
+
+/// The commit of the branch this process uses: the newest cached one while
+/// it is younger than [`branch_ttl`], else the branch fetched again. A
+/// refresh that fails, or is not allowed (offline, `--safe`), keeps the
+/// cached commit, with a warning when it failed; with none cached, it is an
+/// error.
+fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
+    let mut guard = BRANCHES_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    let settled = guard.get_or_insert_with(HashMap::new);
+    if let Some((_, commit)) = settled.get(dir) {
+        return Ok(commit.clone());
+    }
+    let id = format!("{}@{}", module.repo, module.rev.label());
+    let mut settle = |commit: String| {
+        settled.insert(dir.to_path_buf(), (id.clone(), commit.clone()));
+        Ok(commit)
+    };
+    let cached = read_head(dir);
     // A copy dated in the future (a clock set back) is not trusted.
-    let fresh = cached && age.is_some_and(|age| age < branch_ttl());
-    if fresh {
-        settled.insert(dir.to_path_buf());
-        return Ok(tree);
+    if let Some((commit, Some(age))) = &cached
+        && *age < branch_ttl()
+    {
+        return settle(commit.clone());
     }
     let blocked = if *crate::env::HK_PKL_OFFLINE {
-        Some("HK_PKL_OFFLINE is set; unset it to fetch the branch".to_string())
+        Some("HK_PKL_OFFLINE is set; unset it to fetch the branch")
     } else {
-        FETCH_FORBIDDEN.get().cloned()
+        FETCH_FORBIDDEN.get().map(String::as_str)
     };
     if let Some(reason) = blocked {
-        if cached {
-            settled.insert(dir.to_path_buf());
-            return Ok(tree);
-        }
-        return Err(format!(
-            "{} is not in hk's cache ({}), and {reason}",
-            module.display_repo(),
-            dir.display()
-        ));
+        return match cached {
+            Some((commit, _)) => settle(commit),
+            None => Err(format!(
+                "{} is not in hk's cache ({}), and {reason}",
+                module.display_repo(),
+                dir.display()
+            )),
+        };
     }
-    match fetch(module, dir) {
-        Ok(()) => {
-            settled.insert(dir.to_path_buf());
-            Ok(tree)
-        }
-        Err(err) if cached => {
-            warn!(
-                "could not refresh {}, using the copy fetched earlier: {err}",
-                module.display_repo()
-            );
-            settled.insert(dir.to_path_buf());
-            Ok(tree)
-        }
-        Err(err) => Err(err),
+    match fetch(module, |commit| dir.join(commit)).and_then(|commit| {
+        write_head(dir, &commit)?;
+        Ok(commit)
+    }) {
+        Ok(commit) => settle(commit),
+        Err(err) => match cached {
+            Some((commit, _)) => {
+                warn!(
+                    "could not refresh {}, using the copy fetched earlier: {err}",
+                    module.display_repo()
+                );
+                settle(commit)
+            }
+            None => Err(err),
+        },
     }
 }
 
+/// Each branch this process has used, as `<host>/<repository>@~<branch>`,
+/// with the commit it settled on.
+pub fn branches_used() -> BTreeMap<String, String> {
+    let guard = BRANCHES_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    guard.iter().flat_map(|map| map.values().cloned()).collect()
+}
+
+/// Settle the branch named by an id from [`branches_used`] and return its
+/// commit, so a cache of what it served can be keyed on the commit.
+pub fn settle_branch(id: &str) -> Result<String, String> {
+    let (repo, rev) = id
+        .rsplit_once('@')
+        .ok_or_else(|| format!("`{id}` is not a branch id"))?;
+    let module = GitModule {
+        repo: repo.to_string(),
+        rev: parse_rev(rev)?,
+        path: Vec::new(),
+    };
+    if !matches!(module.rev, Rev::Branch(_)) {
+        return Err(format!("`{id}` is not a branch id"));
+    }
+    branch_commit(&module, &module.cache_dir())
+}
+
 /// Fetch the module's repository at its ref and extract its `.pkl` files to
-/// `dest/tree`. The work happens in a temporary directory beside `dest`:
-/// the scratch repository in `repo.git` and the result in `out`, which alone
-/// is renamed into place when complete, so a concurrent hk sees either
-/// nothing or a whole tree and never the repository. When two fetch at
-/// once, the first rename wins.
-fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
+/// `dest/tree`, where `dest` is `dest_for(commit)`. Return the commit. The
+/// work happens in a temporary directory beside the cache: the scratch
+/// repository in `repo.git` and the result in `out`, which alone is renamed
+/// into place when complete, so a concurrent hk sees either nothing or a
+/// whole tree and never the repository. When two fetch at once, the first
+/// rename wins.
+fn fetch(module: &GitModule, dest_for: impl Fn(&str) -> PathBuf) -> Result<String, String> {
     let root = cache_root();
     std::fs::create_dir_all(&root)
         .map_err(|e| format!("failed to create {}: {e}", root.display()))?;
@@ -362,6 +417,12 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
         }
         result => result?,
     };
+    let dest = dest_for(&commit);
+    // This commit is cached already: a branch that has not moved.
+    if dest.join("tree").is_dir() {
+        remove_dir_forced(staging.path()).ok();
+        return Ok(commit);
+    }
     extract_pkl_files(&git_dir, &commit, &tree)
         .map_err(|err| format!("failed to extract {what} (commit {commit}): {err}"))?;
     let meta = serde_json::json!({
@@ -380,33 +441,17 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
             .map_err(|e| format!("failed to restrict {}: {e}", out.display()))?;
     }
 
-    // A branch fetched again replaces its earlier copy; when the branch has
-    // not moved, the copy stays and only its age is reset.
-    if dest.join("tree").is_dir() {
-        let unmoved = std::fs::read_to_string(dest.join("source.json"))
-            .ok()
-            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
-            .is_some_and(|old| old["commit"] == commit.as_str());
-        if unmoved {
-            std::fs::write(dest.join("source.json"), meta.to_string())
-                .map_err(|e| format!("failed to write to {}: {e}", dest.display()))?;
-            remove_dir_forced(staging.path()).ok();
-            return Ok(());
-        }
-        std::fs::rename(dest, staging.path().join("previous")).map_err(|e| {
-            format!(
-                "failed to replace the cached copy of {what} in {}: {e}",
-                dest.display()
-            )
-        })?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
-    let renamed = std::fs::rename(&out, dest);
+    let renamed = std::fs::rename(&out, &dest);
     // Git makes its objects read-only, which Windows will not delete as is.
     remove_dir_forced(staging.path()).ok();
     match renamed {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(commit),
         // Another hk finished first; its copy is the same commit.
-        Err(_) if dest.join("tree").is_dir() => Ok(()),
+        Err(_) if dest.join("tree").is_dir() => Ok(commit),
         Err(err) => Err(format!(
             "failed to move the fetched copy of {what} to {}: {err}",
             dest.display()

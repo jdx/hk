@@ -194,6 +194,48 @@ _branch_stable() {
     assert_output --partial "HK_PKL_OFFLINE"
 }
 
+@test "the config cache notices a branch that moved" {
+    _enable_test_cache
+    _branch_stable
+    _use_shared '~stable'
+
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+    # Evaluated and cached; an unchanged project is served from the cache.
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_output --partial "shared-v2"
+
+    echo 'version = "v3"' >"$REMOTE/common.pkl"
+    git -C "$REMOTE" commit -qam v3
+    _branch_stable
+
+    # Within the TTL the old commit still stands.
+    run hk check --all --plan
+    assert_output --partial "shared-v2"
+
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v3"
+}
+
+@test "a refreshed branch leaves the earlier commit's copy in place" {
+    _branch_stable
+    _use_shared '~stable'
+    run hk validate
+    assert_success
+    first="$(find "$HK_CACHE_DIR/git" -name tree -type d)"
+
+    echo 'version = "v3"' >"$REMOTE/common.pkl"
+    git -C "$REMOTE" commit -qam v3
+    _branch_stable
+    HK_PKL_GIT_BRANCH_TTL=0 run hk validate
+    assert_success
+
+    [ -d "$first" ]
+    [ "$(find "$HK_CACHE_DIR/git" -name tree -type d | wc -l)" -eq 2 ]
+}
+
 @test "a missing branch names the repository and branch" {
     _use_shared '~nope'
 
