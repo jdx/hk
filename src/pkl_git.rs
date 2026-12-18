@@ -7,18 +7,22 @@
 //! any other fetch, and keeps its `.pkl` files under `HK_CACHE_DIR`. Every
 //! later read is served from that copy with no network and no `git` process.
 //!
-//! The ref must be a tag or a full commit SHA. A branch moves, and a cached
-//! copy of it would go stale with no signal, so it is refused.
+//! The ref is a tag or a full commit SHA, which never change once cached, or
+//! a branch written `@~main`. A branch moves, so its cached copy is refetched
+//! once it is older than [`branch_ttl`]; a plain `@main` is a tag name, never
+//! a branch, so a branch is always an explicit choice.
 //!
 //! Only the repository's regular `.pkl` files are extracted, read straight
 //! from git's object database: nothing is checked out, so no filter, hook,
 //! LFS smudge or submodule of the fetched repository runs, and a symlink in
 //! it is not followed out of the tree.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 /// The path under the `hk:` scheme that git modules live in.
 pub const PREFIX: &str = "git/";
@@ -48,13 +52,18 @@ pub enum Rev {
     Tag(String),
     /// A full commit SHA, lowercased.
     Commit(String),
+    /// A branch, written `~name` in the URI. Git forbids `~` in ref names, so
+    /// it cannot be mistaken for a tag.
+    Branch(String),
 }
 
 impl Rev {
-    fn as_str(&self) -> &str {
+    /// The ref as written in the URI.
+    fn label(&self) -> String {
         match self {
-            Rev::Tag(tag) => tag,
-            Rev::Commit(sha) => sha,
+            Rev::Tag(tag) => tag.clone(),
+            Rev::Commit(sha) => sha.clone(),
+            Rev::Branch(branch) => format!("~{branch}"),
         }
     }
 }
@@ -68,7 +77,7 @@ impl GitModule {
         let segments: Vec<&str> = decoded.split('/').collect();
         let usage = || {
             format!(
-                "`hk:/{PREFIX}{rest}` is not a git module URI; write `hk:/git/<host>/<repository>@<tag or commit SHA>/<path>.pkl`, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`"
+                "`hk:/{PREFIX}{rest}` is not a git module URI; write `hk:/git/<host>/<repository>@<tag, commit SHA, or ~branch>/<path>.pkl`, such as `hk:/git/github.com/acme/hk-config@v1.0.0/hk.pkl`"
             )
         };
         for segment in &segments {
@@ -120,11 +129,11 @@ impl GitModule {
 
     /// `github.com/acme/hk-config@v1.2.0`
     pub fn display_repo(&self) -> String {
-        format!("{}@{}", self.repo, self.rev.as_str())
+        format!("{}@{}", self.repo, self.rev.label())
     }
 
     fn cache_dir(&self) -> PathBuf {
-        let key = crate::hash::hash_to_str(&(self.remote_url(), self.rev.as_str()));
+        let key = crate::hash::hash_to_str(&(self.remote_url(), self.rev.label()));
         let name = self
             .repo
             .rsplit('/')
@@ -152,24 +161,36 @@ fn valid_segment(segment: &str) -> bool {
 }
 
 fn parse_rev(rev: &str) -> Result<Rev, String> {
+    // The `~` already selects branches, so a branch named like a SHA is fine.
+    if let Some(branch) = rev.strip_prefix('~') {
+        return if valid_ref_name(branch) {
+            Ok(Rev::Branch(branch.to_string()))
+        } else {
+            Err(format!("`{rev}` is not a valid branch name"))
+        };
+    }
     let is_hex = rev.chars().all(|c| c.is_ascii_hexdigit());
     if is_hex && (rev.len() == 40 || rev.len() == 64) {
         return Ok(Rev::Commit(rev.to_ascii_lowercase()));
     }
-    // What `git check-ref-format` refuses in one component of a ref name.
-    let invalid = rev.starts_with(['-', '.'])
-        || rev.ends_with('.')
-        || rev.ends_with(".lock")
-        || rev == "@"
-        || rev.contains("..")
-        || rev.contains("@{")
-        || rev
-            .chars()
-            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c));
-    if invalid {
+    if !valid_ref_name(rev) {
         return Err(format!("`{rev}` is not a valid tag name"));
     }
     Ok(Rev::Tag(rev.to_string()))
+}
+
+/// Whether `name` passes `git check-ref-format` as one component of a ref name.
+fn valid_ref_name(name: &str) -> bool {
+    !(name.is_empty()
+        || name.starts_with(['-', '.'])
+        || name.ends_with('.')
+        || name.ends_with(".lock")
+        || name == "@"
+        || name.contains("..")
+        || name.contains("@{")
+        || name
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c)))
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -219,6 +240,14 @@ pub fn not_found_message(rest: &str) -> String {
 /// The directory holding the module's repository files, fetched if needed.
 fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     let dir = module.cache_dir();
+    if matches!(module.rev, Rev::Branch(_)) {
+        let commit = branch_commit(module, &dir)?;
+        let id = format!("{}@{}", module.repo, module.rev.label());
+        // Every read is recorded, so each evaluation sees the branches it
+        // read even when an earlier one read them too.
+        record_branch_read(id, commit.clone());
+        return Ok(dir.join(commit).join("tree"));
+    }
     let tree = dir.join("tree");
     if tree.is_dir() {
         return Ok(tree);
@@ -238,17 +267,221 @@ fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     if let Some(reason) = FETCH_FORBIDDEN.get() {
         return Err(not_cached(reason));
     }
-    fetch(module, &dir)?;
+    fetch(module, |_| dir.clone())?;
     Ok(tree)
 }
 
+/// How long a fetched branch is used before it is fetched again:
+/// `HK_PKL_GIT_BRANCH_TTL` seconds, an hour when unset, `0` to fetch the
+/// branch once in every hk process.
+pub fn branch_ttl() -> Duration {
+    Duration::from_secs(*crate::env::HK_PKL_GIT_BRANCH_TTL)
+}
+
+/// The commit of each branch this process uses, by cache directory. A branch
+/// is settled once per process: every read of it in one run sees one commit,
+/// however many files import each other, and the lock keeps threads from
+/// fetching it twice.
+static BRANCHES_SETTLED: Mutex<Option<HashMap<PathBuf, (String, String)>>> = Mutex::new(None);
+
+/// A branch's cache directory holds one immutable directory per commit
+/// fetched (`<commit>/tree`) and `head`, which names the newest. Nothing
+/// is replaced or removed, so a process that settled on a commit keeps
+/// reading it while another refreshes the branch.
+fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
+    let (commit, age, _) = read_head_with_start(dir)?;
+    Some((commit, age))
+}
+
+/// [`read_head`], with when the fetch that wrote it began (milliseconds since
+/// the Unix epoch, `0` if unrecorded).
+fn read_head_with_start(dir: &Path) -> Option<(String, Option<Duration>, u128)> {
+    // One handle for the content and its age, so a replacement of `head`
+    // between the two cannot give a commit another commit's timestamp.
+    let mut file = std::fs::File::open(dir.join("head")).ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let commit = json["commit"].as_str()?.to_string();
+    if !commit.chars().all(|c| c.is_ascii_hexdigit()) || !dir.join(&commit).join("tree").is_dir() {
+        return None;
+    }
+    let age = file
+        .metadata()
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| SystemTime::now().duration_since(time).ok());
+    let started = json["started_ms"].as_u64().unwrap_or(0) as u128;
+    Some((commit, age, started))
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// Point `head` at `commit`, fetched by a fetch that began at `started`. A
+/// fetch that began before the one that wrote `head` may have seen an older
+/// state of the branch, so it leaves `head` alone and its commit is used by
+/// this process only.
+fn write_head(dir: &Path, commit: &str, started: u128) -> Result<(), String> {
+    // The comparison and the replacement happen under one lock, so processes
+    // cannot both pass the comparison and then replace `head` in the wrong order.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("head.lock"))
+        .map_err(|e| format!("failed to open {}: {e}", dir.join("head.lock").display()))?;
+    lock.lock()
+        .map_err(|e| format!("failed to lock {}: {e}", dir.display()))?;
+    if read_head_with_start(dir).is_some_and(|(_, _, newer)| newer > started) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".head-{}-{commit}", std::process::id()));
+    std::fs::write(
+        &tmp,
+        serde_json::json!({ "commit": commit, "started_ms": started as u64 }).to_string(),
+    )
+    .map_err(|e| format!("failed to write to {}: {e}", dir.display()))?;
+    // On Windows a scanner or another hk reading `head` can make the replace
+    // fail for a moment.
+    let mut result = std::fs::rename(&tmp, dir.join("head"));
+    for _ in 0..10 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        result = std::fs::rename(&tmp, dir.join("head"));
+    }
+    result.map_err(|e| {
+        std::fs::remove_file(&tmp).ok();
+        format!("failed to write to {}: {e}", dir.display())
+    })
+}
+
+/// The commit of the branch this process uses: the newest cached one while
+/// it is younger than [`branch_ttl`], else the branch fetched again. A
+/// refresh that fails, or is not allowed (offline, `--safe`), keeps the
+/// cached commit, with a warning when it failed; with none cached, it is an
+/// error.
+fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
+    let mut guard = BRANCHES_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    let settled = guard.get_or_insert_with(HashMap::new);
+    if let Some((_, commit)) = settled.get(dir) {
+        return Ok(commit.clone());
+    }
+    let id = format!("{}@{}", module.repo, module.rev.label());
+    let mut settle = |commit: String| {
+        settled.insert(dir.to_path_buf(), (id.clone(), commit.clone()));
+        Ok(commit)
+    };
+    let cached = read_head(dir);
+    // A copy dated in the future (a clock set back) is not trusted.
+    if let Some((commit, Some(age))) = &cached
+        && *age < branch_ttl()
+    {
+        return settle(commit.clone());
+    }
+    let blocked = if *crate::env::HK_PKL_OFFLINE {
+        Some("HK_PKL_OFFLINE is set; unset it to fetch the branch")
+    } else {
+        FETCH_FORBIDDEN.get().map(String::as_str)
+    };
+    if let Some(reason) = blocked {
+        return match cached {
+            Some((commit, _)) => settle(commit),
+            None => Err(format!(
+                "{} is not in hk's cache ({}), and {reason}",
+                module.display_repo(),
+                dir.display()
+            )),
+        };
+    }
+    let started = now_ms();
+    match fetch(module, |commit| dir.join(commit)) {
+        Ok(commit) => {
+            // The copy is good for this run whether or not it is recorded.
+            if let Err(err) = write_head(dir, &commit, started) {
+                warn!(
+                    "could not record the fresh copy of {}: {err}",
+                    module.display_repo()
+                );
+            }
+            settle(commit)
+        }
+        Err(err) => match cached {
+            Some((commit, _)) => {
+                warn!(
+                    "could not refresh {}, using the copy fetched earlier: {err}",
+                    module.display_repo()
+                );
+                settle(commit)
+            }
+            // Another hk may have published a copy while this fetch failed.
+            None => match read_head(dir) {
+                Some((commit, _)) => {
+                    warn!(
+                        "could not refresh {}, using the copy another hk fetched: {err}",
+                        module.display_repo()
+                    );
+                    settle(commit)
+                }
+                None => Err(err),
+            },
+        },
+    }
+}
+
+/// Branch modules read, in order, as `(<host>/<repository>@~<branch>, commit)`.
+static BRANCH_READS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn record_branch_read(id: String, commit: String) {
+    BRANCH_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((id, commit));
+}
+
+/// A point in the branch reads, for [`branches_read_since`].
+pub fn branch_reads_mark() -> usize {
+    BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
+
+/// The branches whose modules were read since `mark`, with their commits: what
+/// an evaluation that started at `mark` depended on.
+pub fn branches_read_since(mark: usize) -> BTreeMap<String, String> {
+    let reads = BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner());
+    reads.iter().skip(mark).cloned().collect()
+}
+
+/// Settle the branch named by an id from [`branches_read_since`] and return its
+/// commit, so a cache of what it served can be keyed on the commit.
+pub fn settle_branch(id: &str) -> Result<String, String> {
+    // The repository has no `@`; the branch name may.
+    let (repo, rev) = id
+        .split_once('@')
+        .ok_or_else(|| format!("`{id}` is not a branch id"))?;
+    let module = GitModule {
+        repo: repo.to_string(),
+        rev: parse_rev(rev)?,
+        path: Vec::new(),
+    };
+    if !matches!(module.rev, Rev::Branch(_)) {
+        return Err(format!("`{id}` is not a branch id"));
+    }
+    branch_commit(&module, &module.cache_dir())
+}
+
 /// Fetch the module's repository at its ref and extract its `.pkl` files to
-/// `dest/tree`. The work happens in a temporary directory beside `dest`:
-/// the scratch repository in `repo.git` and the result in `out`, which alone
-/// is renamed into place when complete, so a concurrent hk sees either
-/// nothing or a whole tree and never the repository. When two fetch at
-/// once, the first rename wins.
-fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
+/// `dest/tree`, where `dest` is `dest_for(commit)`. Return the commit. The
+/// work happens in a temporary directory beside the cache: the scratch
+/// repository in `repo.git` and the result in `out`, which alone is renamed
+/// into place when complete, so a concurrent hk sees either nothing or a
+/// whole tree and never the repository. When two fetch at once, the first
+/// rename wins.
+fn fetch(module: &GitModule, dest_for: impl Fn(&str) -> PathBuf) -> Result<String, String> {
     let root = cache_root();
     std::fs::create_dir_all(&root)
         .map_err(|e| format!("failed to create {}: {e}", root.display()))?;
@@ -278,11 +511,17 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
         }
         result => result?,
     };
+    let dest = dest_for(&commit);
+    // This commit is cached already: a branch that has not moved.
+    if dest.join("tree").is_dir() {
+        remove_dir_forced(staging.path()).ok();
+        return Ok(commit);
+    }
     extract_pkl_files(&git_dir, &commit, &tree)
         .map_err(|err| format!("failed to extract {what} (commit {commit}): {err}"))?;
     let meta = serde_json::json!({
         "url": url,
-        "ref": module.rev.as_str(),
+        "ref": module.rev.label(),
         "commit": commit,
     });
     std::fs::write(out.join("source.json"), meta.to_string())
@@ -296,13 +535,17 @@ fn fetch(module: &GitModule, dest: &Path) -> Result<(), String> {
             .map_err(|e| format!("failed to restrict {}: {e}", out.display()))?;
     }
 
-    let renamed = std::fs::rename(&out, dest);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let renamed = std::fs::rename(&out, &dest);
     // Git makes its objects read-only, which Windows will not delete as is.
     remove_dir_forced(staging.path()).ok();
     match renamed {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(commit),
         // Another hk finished first; its copy is the same commit.
-        Err(_) if dest.join("tree").is_dir() => Ok(()),
+        Err(_) if dest.join("tree").is_dir() => Ok(commit),
         Err(err) => Err(format!(
             "failed to move the fetched copy of {what} to {}: {err}",
             dest.display()
@@ -394,8 +637,12 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
         )
     };
     match &module.rev {
-        Rev::Tag(tag) => {
-            let refspec = format!("+refs/tags/{tag}:refs/hk/fetched");
+        Rev::Tag(name) | Rev::Branch(name) => {
+            let tag = name;
+            let is_branch = matches!(module.rev, Rev::Branch(_));
+            let kind = if is_branch { "branch" } else { "tag" };
+            let namespace = if is_branch { "heads" } else { "tags" };
+            let refspec = format!("+refs/{namespace}/{tag}:refs/hk/fetched");
             let mut fetched = git_strs(git_dir, &fetch_args(&[&refspec], true));
             // A server or mirror that refuses shallow fetches may still
             // serve the whole history.
@@ -408,13 +655,16 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
             }
             if let Err(err) = fetched {
                 if err.contains("couldn't find remote ref") {
-                    let hint = if tag.len() >= 7 && tag.chars().all(|c| c.is_ascii_hexdigit()) {
+                    let hint = if !is_branch
+                        && tag.len() >= 7
+                        && tag.chars().all(|c| c.is_ascii_hexdigit())
+                    {
                         " A commit must be named by its full SHA."
                     } else {
                         ""
                     };
                     return Err(format!(
-                        "{url} has no tag `{tag}` (from {what}). hk accepts a tag or a full commit SHA; a branch is refused because it moves.{hint}"
+                        "{url} has no {kind} `{tag}` (from {what}). hk accepts a tag, a full commit SHA, or a branch written `~{tag}`.{hint}"
                     ));
                 }
                 return Err(failed(err));
@@ -429,7 +679,7 @@ fn fetch_rev(git_dir: &Path, url: &str, module: &GitModule) -> Result<String, St
                 ],
             )
             .map(|out| out.trim().to_string())
-            .map_err(|_| format!("tag `{tag}` in {url} does not point to a commit"))
+            .map_err(|_| format!("{kind} `{tag}` in {url} does not point to a commit"))
         }
         Rev::Commit(sha) => {
             // Servers on protocol v2 serve any reachable commit by SHA. An
@@ -698,6 +948,69 @@ mod tests {
         let root = GitModule::parse("git.example.com/config@v1/hk.pkl").unwrap();
         assert_eq!(root.repo, "git.example.com/config");
         assert_eq!(root.remote_url(), "https://git.example.com/config");
+    }
+
+    #[test]
+    fn a_tilde_marks_a_branch() {
+        let module = GitModule::parse("h.example/o/r@~main/hk.pkl").unwrap();
+        assert_eq!(module.rev, Rev::Branch("main".into()));
+        assert_eq!(module.display_repo(), "h.example/o/r@~main");
+        // A branch and a tag of the same name are cached apart.
+        let tag = GitModule::parse("h.example/o/r@main/hk.pkl").unwrap();
+        assert_eq!(tag.rev, Rev::Tag("main".into()));
+        assert_ne!(module.cache_dir(), tag.cache_dir());
+        // `%7E` is the same `~`.
+        let encoded = GitModule::parse("h.example/o/r@%7Emain/hk.pkl").unwrap();
+        assert_eq!(encoded.rev, module.rev);
+        for bad in ["~", "~~main", "~a b", "~.x", "~a..b"] {
+            assert!(
+                GitModule::parse(&format!("h.example/o/r@{bad}/hk.pkl")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_branch_may_be_named_like_a_sha() {
+        let name = "0123456789abcdef0123456789abcdef01234567";
+        let module = GitModule::parse(&format!("h.example/o/r@~{name}/hk.pkl")).unwrap();
+        assert_eq!(module.rev, Rev::Branch(name.into()));
+    }
+
+    #[test]
+    fn an_older_fetch_does_not_replace_a_newer_head() {
+        let dir = tempfile::tempdir().unwrap();
+        for commit in ["aaa", "bbb"] {
+            std::fs::create_dir_all(dir.path().join(commit).join("tree")).unwrap();
+        }
+        write_head(dir.path(), "bbb", 200).unwrap();
+        // Began earlier, finished later, saw the older commit.
+        write_head(dir.path(), "aaa", 100).unwrap();
+        assert_eq!(read_head(dir.path()).unwrap().0, "bbb");
+        write_head(dir.path(), "aaa", 300).unwrap();
+        assert_eq!(read_head(dir.path()).unwrap().0, "aaa");
+    }
+
+    #[test]
+    fn every_evaluation_sees_the_branches_it_read() {
+        let first = branch_reads_mark();
+        record_branch_read("h.example/o/shared@~main".into(), "aaa".into());
+        let second = branch_reads_mark();
+        // A later evaluation reads the same branch again.
+        record_branch_read("h.example/o/shared@~main".into(), "aaa".into());
+        assert_eq!(branches_read_since(second).len(), 1);
+        assert!(branches_read_since(first).contains_key("h.example/o/shared@~main"));
+    }
+
+    #[test]
+    fn a_branch_id_round_trips_through_settle_branch_parsing() {
+        // A branch name may contain `@`; the repository cannot.
+        let module = GitModule::parse("h.example/o/r@~team@v2/hk.pkl").unwrap();
+        assert_eq!(module.rev, Rev::Branch("team@v2".into()));
+        let id = format!("{}@{}", module.repo, module.rev.label());
+        let (repo, rev) = id.split_once('@').unwrap();
+        assert_eq!(repo, module.repo);
+        assert_eq!(parse_rev(rev).unwrap(), module.rev);
     }
 
     #[test]

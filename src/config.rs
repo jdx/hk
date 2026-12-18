@@ -86,6 +86,7 @@ impl Config {
             glob_matches,
             sources_digest,
             env_names: BTreeSet::new(),
+            git_branches: BTreeSet::new(),
         })
     }
 
@@ -514,6 +515,9 @@ impl Config {
                 tracing::event!(tracing::Level::INFO, "cache.imports_changed");
                 import_analysis = ImportAnalysis {
                     env_names: import_analysis.env_names,
+                    // Observations of the graph that changed are not a reason
+                    // to fetch; the next evaluation records the new ones.
+                    git_branches: BTreeSet::new(),
                     ..Self::analyze_imports(&path)?
                 };
                 if let Err(err) = imports_cache_mgr.write(&import_analysis) {
@@ -553,12 +557,24 @@ impl Config {
             config_cache_builder.with_content_fresh_files(fresh_files)
         }
         .hash_fresh_files();
-        let build_config_cache_mgr = |env: &EnvReads| {
+        let build_config_cache_mgr = |env: &EnvReads, branches: &BTreeMap<String, String>| {
             config_cache_builder
                 .clone()
                 .with_cache_key(env_cache_key(env))
+                .with_cache_key(git_branches_cache_key(branches))
                 .build::<Config>()
         };
+        // A followed branch is refreshed when it is first used in a run, which
+        // a cached config would never do, so settle each branch the config
+        // used before looking, and key the cache on the commit it is at.
+        let mut git_branches: BTreeMap<String, String> = imports_cache
+            .iter()
+            .flat_map(|(_, import_analysis)| &import_analysis.git_branches)
+            .map(|id| {
+                let commit = crate::pkl_git::settle_branch(id).unwrap_or_else(|err| err);
+                (id.clone(), commit)
+            })
+            .collect();
         // Read the way pklr reads them, and before evaluation: a root config
         // exports its `env` during `read`, overwriting what the evaluation saw.
         let mut env_values: EnvReads = imports_cache
@@ -569,9 +585,10 @@ impl Config {
 
         // Load from cache if fresh; otherwise read from disk. In both cases, run init
         // to apply side-effects (env vars, settings, warnings) that are not stored in cache.
-        let mut config = match build_config_cache_mgr(&env_values).get() {
+        let mut config = match build_config_cache_mgr(&env_values, &git_branches).get() {
             Some(config) => config,
             None => {
+                let branch_mark = crate::pkl_git::branch_reads_mark();
                 let (config, env_reads) = Self::read(&path, is_root).map_err(|err| {
                     // A syntax error already names its own file, line and column.
                     if err.downcast_ref::<PklSyntaxError>().is_some() {
@@ -583,13 +600,17 @@ impl Config {
                 // Keyed on every variable the evaluation read, so a later lookup
                 // hits only while all of them keep these values.
                 env_values.extend(env_reads);
-                if let Err(err) = build_config_cache_mgr(&env_values).write(&config) {
+                git_branches = crate::pkl_git::branches_read_since(branch_mark);
+                if let Err(err) = build_config_cache_mgr(&env_values, &git_branches).write(&config)
+                {
                     warn!("failed to write config cache file: {err:#}");
                 }
                 if let Some((imports_cache_mgr, mut import_analysis)) = imports_cache
-                    && env_values.len() > import_analysis.env_names.len()
+                    && (env_values.len() > import_analysis.env_names.len()
+                        || git_branches.keys().ne(import_analysis.git_branches.iter()))
                 {
                     import_analysis.env_names = env_values.into_keys().collect();
+                    import_analysis.git_branches = git_branches.into_keys().collect();
                     if let Err(err) = imports_cache_mgr.write(&import_analysis) {
                         warn!("failed to write imports cache file: {err:#}");
                     }
@@ -1192,6 +1213,16 @@ fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EnvReads)> {
 fn env_cache_key(env: &EnvReads) -> String {
     env.iter()
         .map(|(name, value)| format!("env:{name}={value:?}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The commit each followed branch is at, so a config that used a branch is
+/// cached for one commit of it.
+fn git_branches_cache_key(branches: &BTreeMap<String, String>) -> String {
+    branches
+        .iter()
+        .map(|(id, commit)| format!("git-branch:{id}={commit}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1965,6 +1996,11 @@ struct ImportAnalysis {
     /// config cache key includes their values; only names are stored here.
     #[serde(default)]
     env_names: BTreeSet<String>,
+    /// `hk:/git/` branches (`<host>/<repository>@~<branch>`) that evaluations
+    /// of this config have used. The config cache key includes the commit each
+    /// is at now, so a branch that moved is evaluated again.
+    #[serde(default)]
+    git_branches: BTreeSet<String>,
 }
 
 impl ImportAnalysis {
@@ -3048,6 +3084,7 @@ mod tests {
             glob_imports: globs,
             glob_matches,
             env_names: BTreeSet::new(),
+            git_branches: BTreeSet::new(),
         }
     }
 

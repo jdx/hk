@@ -13,7 +13,7 @@ setup() {
     _disable_test_cache
     export HK_CACHE_DIR="$TEST_TEMP_DIR/hk-cache"
     export HK_PKL_CACHE_DIR="$TEST_TEMP_DIR/pkl-cache"
-    unset HK_PKL_OFFLINE
+    unset HK_PKL_OFFLINE HK_PKL_GIT_BRANCH_TTL
 
     REMOTE_ROOT="$TEST_TEMP_DIR/remotes"
     REMOTE="$REMOTE_ROOT/acme/hk-config"
@@ -128,7 +128,121 @@ PKL
     run hk validate
     assert_failure
     assert_output --partial "no tag \`main\`"
-    assert_output --partial "a branch is refused"
+    assert_output --partial "a branch written \`~main\`"
+}
+
+_branch_stable() {
+    git -C "$REMOTE" branch -f stable HEAD
+}
+
+@test "a branch written ~name is fetched, and refetched once older than the TTL" {
+    _branch_stable
+    _use_shared '~stable'
+
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+
+    echo 'version = "v3"' >"$REMOTE/common.pkl"
+    git -C "$REMOTE" commit -qam v3
+    _branch_stable
+
+    # Within the default TTL the cached copy is used.
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v3"
+
+    # The refreshed copy is the one the next run finds.
+    run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v3"
+}
+
+@test "a branch that cannot be refreshed keeps its cached copy, with a warning" {
+    _branch_stable
+    _use_shared '~stable'
+    run hk validate
+    assert_success
+
+    rm -rf "$REMOTE_ROOT"
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+    assert_output --partial "could not refresh"
+}
+
+@test "a branch is not refetched offline, however old the copy" {
+    _branch_stable
+    _use_shared '~stable'
+    run hk validate
+    assert_success
+
+    HK_PKL_GIT_BRANCH_TTL=0 HK_PKL_OFFLINE=1 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+    refute_output --partial "could not refresh"
+
+    git -C "$REMOTE" tag -d v1 v2 >/dev/null
+    rm -rf "$HK_CACHE_DIR"
+    HK_PKL_OFFLINE=1 run hk validate
+    assert_failure
+    assert_output --partial "git.example.com/acme/hk-config@~stable"
+    assert_output --partial "HK_PKL_OFFLINE"
+}
+
+@test "the config cache notices a branch that moved" {
+    _enable_test_cache
+    _branch_stable
+    _use_shared '~stable'
+
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v2"
+    # Evaluated and cached; an unchanged project is served from the cache.
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_output --partial "shared-v2"
+
+    echo 'version = "v3"' >"$REMOTE/common.pkl"
+    git -C "$REMOTE" commit -qam v3
+    _branch_stable
+
+    # Within the TTL the old commit still stands.
+    run hk check --all --plan
+    assert_output --partial "shared-v2"
+
+    HK_PKL_GIT_BRANCH_TTL=0 run hk check --all --plan
+    assert_success
+    assert_output --partial "shared-v3"
+}
+
+@test "a refreshed branch leaves the earlier commit's copy in place" {
+    _branch_stable
+    _use_shared '~stable'
+    run hk validate
+    assert_success
+    first="$(find "$HK_CACHE_DIR/git" -name tree -type d)"
+
+    echo 'version = "v3"' >"$REMOTE/common.pkl"
+    git -C "$REMOTE" commit -qam v3
+    _branch_stable
+    HK_PKL_GIT_BRANCH_TTL=0 run hk validate
+    assert_success
+
+    [ -d "$first" ]
+    [ "$(find "$HK_CACHE_DIR/git" -name tree -type d | wc -l)" -eq 2 ]
+}
+
+@test "a missing branch names the repository and branch" {
+    _use_shared '~nope'
+
+    run hk validate
+    assert_failure
+    assert_output --partial "git.example.com/acme/hk-config@~nope"
+    assert_output --partial "no branch \`nope\`"
 }
 
 @test "an unreachable repository names the repository and what to check" {

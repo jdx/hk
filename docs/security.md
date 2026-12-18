@@ -35,7 +35,7 @@ A Git fetch uses your Git configuration: credential helpers, SSH keys and agent,
 
 hk does not pin or verify a checksum for a downloaded module or package. The version in the URL, as in `https://github.com/jdx/hk/releases/download/vX.Y.Z/hk@X.Y.Z.zip`, is the only pin. The only check is that a downloaded package is a readable archive.
 
-For a Git module, the ref is the pin. A full commit SHA names exact contents; a tag is whatever the tag pointed to when hk first fetched it, and hk never checks it again. hk refuses branches. It does not verify tag or commit signatures.
+For a Git module, the ref is the pin. A full commit SHA names exact contents; a tag is whatever the tag pointed to when hk first fetched it, and hk never checks it again. A branch, written `@~name`, is fetched again after `HK_PKL_GIT_BRANCH_TTL` seconds (an hour by default), so anyone who can push to the branch changes what every repository following it runs, without a change in those repositories; protect the branch as you would the repositories that use it, or pin a tag or commit instead. hk does not verify tag or commit signatures.
 
 Three settings change where evaluation gets its input:
 

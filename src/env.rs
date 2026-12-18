@@ -277,6 +277,15 @@ pub static HK_PKL_CACHE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
 
 pub static HK_PKL_OFFLINE: LazyLock<bool> = LazyLock::new(|| var_true("HK_PKL_OFFLINE"));
 
+/// Seconds a fetched `hk:/git/...@~branch` module is used before it is
+/// fetched again.
+pub static HK_PKL_GIT_BRANCH_TTL: LazyLock<u64> = LazyLock::new(|| {
+    var("HK_PKL_GIT_BRANCH_TTL")
+        .ok()
+        .and_then(|val| val.trim().parse().ok())
+        .unwrap_or(3600)
+});
+
 /// Seed the pkl cache with the package embedded in this binary.
 pub static HK_PKL_EMBEDDED: LazyLock<bool> = LazyLock::new(|| !var_false("HK_PKL_EMBEDDED"));
 

@@ -237,6 +237,15 @@ Disables network access in the built-in pklr evaluator. Package imports already 
 
 This variable is read directly from the environment before `hk.pkl` is evaluated, so it cannot be configured in `hk.pkl`.
 
+## `HK_PKL_GIT_BRANCH_TTL` {#hk-pkl-git-branch-ttl}
+
+Type: `integer` (seconds)
+Default: `3600`
+
+How long a fetched `hk:/git/<host>/<repository>@~<branch>` module is used before hk fetches the branch again (see [follow a branch](/configuration#share-git-branch)). `0` fetches the branch once in every hk process. Tags and commit SHAs are never fetched again. With `HK_PKL_OFFLINE` set, or under `--safe`, a branch is never fetched and a cached copy loads however old it is.
+
+This variable is read directly from the environment before `hk.pkl` is evaluated, so it cannot be configured in `hk.pkl`.
+
 ## `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` {#proxy-variables}
 
 **Type:** URL, URL, host list · **Default:** unset

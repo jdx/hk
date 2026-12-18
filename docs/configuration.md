@@ -650,7 +650,7 @@ Because `hk.pkl` is a Pkl module, each repository amends a shared module and add
 
 | Pattern                                                  | Version pinned by           | Works offline                            | Needs                                       |
 | -------------------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------- |
-| [Git repository](#share-git)                             | Tag or commit SHA in the URI | After the first fetch, from the cache    | `git`, and read access to the repository    |
+| [Git repository](#share-git)                             | Tag or commit SHA in the URI; a branch if you opt in | After the first fetch, from the cache    | `git`, and read access to the repository    |
 | [Self-hosted package](#share-package)                    | Package version in URL      | After the first download, from the cache | Any HTTPS file host                         |
 | [Relative `amends` or a Git submodule](#share-submodule) | Commit                      | Yes                                      | Checkout of the shared files                |
 | Plain HTTPS module (`amends "https://…/hk.pkl"`)         | Nothing                     | No: refetched whenever hk re-evaluates   | Any HTTPS file host; not recommended        |
@@ -692,11 +692,31 @@ steps {
 
 The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
 
-- **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). hk refuses a branch, because a branch moves and a cached copy of it would go stale without notice. An abbreviated SHA counts as a tag name, and a tag whose name contains `/` cannot be written in the URI, so name such a commit by its full SHA.
+- **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). An abbreviated SHA counts as a tag name, and a tag whose name contains `/` cannot be written in the URI, so name such a commit by its full SHA. A plain `@main` is always a tag named `main`; to follow a branch, [write it with a `~`](#share-git-branch).
+
 - **Only `.pkl` files are served,** and only regular files: a symlink, a submodule, or any other file in the repository is left out. A shared module can import other `.pkl` files but cannot `read()` other files from the repository. On a filesystem that ignores letter case, as macOS and Windows usually do, a repository with two `.pkl` paths that differ only in case fails to fetch.
 - The host is a name, without a port or user. To reach a port, a user, or a different URL, use an `insteadOf` rule as shown below.
 
 The shared module amends hk's schema with `hk:/Config.pkl`, as above, or with a pinned `package://` URL when every repository must get the same schema whatever hk it has installed (see [`hk:` modules and pinned packages](#hk-scheme)).
+
+#### Follow a branch {#share-git-branch}
+
+To track the latest shared configuration instead of bumping a tag in every repository, write the branch with a leading `~`:
+
+```pkl
+amends "hk:/git/github.com/acme/hk-config@~main/hk.pkl"
+```
+
+Git does not allow `~` in a ref name, so `@~main` can only be a branch, and `@main` stays a tag. A branch name that contains `/` cannot be written in the URI.
+
+A branch moves, so hk does not keep its copy forever the way it keeps a tag:
+
+- hk uses the cached copy for an hour, then fetches the branch again on the next run. Set [`HK_PKL_GIT_BRANCH_TTL`](/environment_variables#hk-pkl-git-branch-ttl) to a number of seconds to change that; `0` fetches the branch in every hk process.
+- One run reads one commit of the branch, however many of its files import each other.
+- If the refresh fails (the host is down, the credentials expired), hk warns and keeps using the copy it has. With no copy, the run fails.
+- With `HK_PKL_OFFLINE=1` or `--safe`, hk never fetches: a cached branch loads however old it is, and an uncached one fails.
+
+A tag or commit SHA is still the way to make every repository use exactly the same configuration, and the only way to make a change reach repositories one at a time. A branch means whoever can push to it changes what runs in every repository that follows it, at the next refresh; see [security](/security#pkl-evaluation).
 
 #### Authentication {#share-git-auth}
 
@@ -718,7 +738,7 @@ When hk is not attached to a terminal (on CI, under an agent, or in the MCP serv
 
 hk fetches each repository and ref once, into `git/` under [`HK_CACHE_DIR`](/environment_variables#hk-cache-dir). After that, evaluation reads the cached files directly: no network and no `git` process, including with [`HK_PKL_OFFLINE=1`](/environment_variables#hk-pkl-offline), when the host is down, and when the remote is deleted. Several hk processes can fetch the same ref at once; each finishes with one complete copy.
 
-- To adopt a new version, tag it and change the ref in each repository's `amends` line. A tag moved after hk cached it is not noticed. [`hk cache clear`](/cli/cache/clear) deletes the fetched copies along with the rest of hk's cache, so the next run fetches again.
+- To adopt a new version, tag it and change the ref in each repository's `amends` line. A tag moved after hk cached it is not noticed. A [branch](#share-git-branch) is the exception: it is fetched again once its copy is older than `HK_PKL_GIT_BRANCH_TTL`. [`hk cache clear`](/cli/cache/clear) deletes the fetched copies along with the rest of hk's cache, so the next run fetches again.
 - With `HK_PKL_OFFLINE=1`, a ref that has not been fetched fails and names the repository, the ref, and the cache directory.
 - `--safe` does not fetch. A ref already in the cache loads; one that is not fails, and running hk once without `--safe` (`hk validate`, say) fetches it. The MCP server's `start_safe_check` and `start_safe_fix` tools pass `--safe`, so they behave the same; `start_check` fetches. See [security](/security#safe).
 - On CI, persist `HK_CACHE_DIR` between runs to skip the fetch, or let hk fetch with the token above.
