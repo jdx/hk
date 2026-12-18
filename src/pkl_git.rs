@@ -421,7 +421,13 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
             }
             // Another hk may have published a copy while this fetch failed.
             None => match read_head(dir) {
-                Some((commit, _)) => settle(commit),
+                Some((commit, _)) => {
+                    warn!(
+                        "could not refresh {}, using the copy another hk fetched: {err}",
+                        module.display_repo()
+                    );
+                    settle(commit)
+                }
                 None => Err(err),
             },
         },
