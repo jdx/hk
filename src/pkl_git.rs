@@ -236,6 +236,11 @@ fn ensure_fetched(module: &GitModule) -> Result<PathBuf, String> {
     let dir = module.cache_dir();
     if matches!(module.rev, Rev::Branch(_)) {
         let commit = branch_commit(module, &dir)?;
+        let id = format!("{}@{}", module.repo, module.rev.label());
+        let mut reads = BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner());
+        if !reads.iter().any(|(read, _)| *read == id) {
+            reads.push((id, commit.clone()));
+        }
         return Ok(dir.join(commit).join("tree"));
     }
     let tree = dir.join("tree");
@@ -296,8 +301,21 @@ fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
 fn write_head(dir: &Path, commit: &str) -> Result<(), String> {
     let tmp = dir.join(format!(".head-{}-{commit}", std::process::id()));
     std::fs::write(&tmp, serde_json::json!({ "commit": commit }).to_string())
-        .and_then(|()| std::fs::rename(&tmp, dir.join("head")))
-        .map_err(|e| format!("failed to write to {}: {e}", dir.display()))
+        .map_err(|e| format!("failed to write to {}: {e}", dir.display()))?;
+    // On Windows a scanner or another hk reading `head` can make the replace
+    // fail for a moment.
+    let mut result = std::fs::rename(&tmp, dir.join("head"));
+    for _ in 0..10 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        result = std::fs::rename(&tmp, dir.join("head"));
+    }
+    result.map_err(|e| {
+        std::fs::remove_file(&tmp).ok();
+        format!("failed to write to {}: {e}", dir.display())
+    })
 }
 
 /// The commit of the branch this process uses: the newest cached one while
@@ -356,18 +374,27 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
     }
 }
 
-/// Each branch this process has used, as `<host>/<repository>@~<branch>`,
-/// with the commit it settled on.
-pub fn branches_used() -> BTreeMap<String, String> {
-    let guard = BRANCHES_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
-    guard.iter().flat_map(|map| map.values().cloned()).collect()
+/// Branch modules read, in order, as `(<host>/<repository>@~<branch>, commit)`.
+static BRANCH_READS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A point in the branch reads, for [`branches_read_since`].
+pub fn branch_reads_mark() -> usize {
+    BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
-/// Settle the branch named by an id from [`branches_used`] and return its
+/// The branches whose modules were read since `mark`, with their commits: what
+/// an evaluation that started at `mark` depended on.
+pub fn branches_read_since(mark: usize) -> BTreeMap<String, String> {
+    let reads = BRANCH_READS.lock().unwrap_or_else(|e| e.into_inner());
+    reads.iter().skip(mark).cloned().collect()
+}
+
+/// Settle the branch named by an id from [`branches_read_since`] and return its
 /// commit, so a cache of what it served can be keyed on the commit.
 pub fn settle_branch(id: &str) -> Result<String, String> {
+    // The repository has no `@`; the branch name may.
     let (repo, rev) = id
-        .rsplit_once('@')
+        .split_once('@')
         .ok_or_else(|| format!("`{id}` is not a branch id"))?;
     let module = GitModule {
         repo: repo.to_string(),
@@ -880,6 +907,17 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_branch_id_round_trips_through_settle_branch_parsing() {
+        // A branch name may contain `@`; the repository cannot.
+        let module = GitModule::parse("h.example/o/r@~team@v2/hk.pkl").unwrap();
+        assert_eq!(module.rev, Rev::Branch("team@v2".into()));
+        let id = format!("{}@{}", module.repo, module.rev.label());
+        let (repo, rev) = id.split_once('@').unwrap();
+        assert_eq!(repo, module.repo);
+        assert_eq!(parse_rev(rev).unwrap(), module.rev);
     }
 
     #[test]

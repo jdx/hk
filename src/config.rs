@@ -586,6 +586,7 @@ impl Config {
         let mut config = match build_config_cache_mgr(&env_values, &git_branches).get() {
             Some(config) => config,
             None => {
+                let branch_mark = crate::pkl_git::branch_reads_mark();
                 let (config, env_reads) = Self::read(&path, is_root).map_err(|err| {
                     // A syntax error already names its own file, line and column.
                     if err.downcast_ref::<PklSyntaxError>().is_some() {
@@ -597,14 +598,14 @@ impl Config {
                 // Keyed on every variable the evaluation read, so a later lookup
                 // hits only while all of them keep these values.
                 env_values.extend(env_reads);
-                git_branches.extend(crate::pkl_git::branches_used());
+                git_branches = crate::pkl_git::branches_read_since(branch_mark);
                 if let Err(err) = build_config_cache_mgr(&env_values, &git_branches).write(&config)
                 {
                     warn!("failed to write config cache file: {err:#}");
                 }
                 if let Some((imports_cache_mgr, mut import_analysis)) = imports_cache
                     && (env_values.len() > import_analysis.env_names.len()
-                        || git_branches.len() > import_analysis.git_branches.len())
+                        || git_branches.keys().ne(import_analysis.git_branches.iter()))
                 {
                     import_analysis.env_names = env_values.into_keys().collect();
                     import_analysis.git_branches = git_branches.into_keys().collect();
