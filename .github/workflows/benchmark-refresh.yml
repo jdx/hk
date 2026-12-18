@@ -90,7 +90,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
           working_directory: benchmark
       - name: Download the released hk

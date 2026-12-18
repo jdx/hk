@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
       # task early-exits.
@@ -187,7 +187,8 @@ jobs:
         env:
           BINARY: target/${{ matrix.target }}/${{ matrix.optimized && 'serious-pgo' || 'serious' }}/hk
         run: |
-          if ! readelf -h "$BINARY" | grep -q 'Type:.*EXEC'; then
+          header=$(readelf -h "$BINARY")
+          if ! grep -q 'Type:.*EXEC' <<< "$header"; then
             echo "::error::$BINARY is not linked non-PIE; HK_NO_PIE did not reach build.rs"
             exit 1
           fi
@@ -281,7 +282,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       - name: Package Pkl
         env:
@@ -382,7 +383,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -448,7 +449,8 @@ jobs:
             bin/hk completion "$shell" > "hk.$shell"
             test -s "hk.$shell"
             grep -Fq '__complete_word__' "hk.$shell"
-            bin/hk __complete_word__ --shell "$shell" --line 'hk --ver' | grep -Fq -- '--verbose'
+            completions=$(bin/hk __complete_word__ --shell "$shell" --line 'hk --ver')
+            grep -Fq -- '--verbose' <<< "$completions"
           done
           bash -n hk.bash
           zsh -n hk.zsh
@@ -495,7 +497,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       # Builtins.pkl is generated and gitignored; the crate must ship it so
       # `cargo install hk` embeds the Pkl package like the release binaries.
@@ -522,7 +524,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       - name: Enhance release notes with communique
         env:

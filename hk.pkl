@@ -36,7 +36,7 @@ local linters = new Mapping<String, Step | Group> {
     dir = "docs"
     prefix = List("aube", "run")
   }
-  ["jactionlint"] = Builtins.jactionlint
+  ["arbitre"] = Builtins.arbitre
   ["newlines"] = Builtins.newlines
   ["trailing-whitespace"] = Builtins.trailing_whitespace
   ["oxfmt"] = (Builtins.oxfmt) {

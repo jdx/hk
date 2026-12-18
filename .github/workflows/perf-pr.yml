@@ -14,7 +14,7 @@ name: perf-pr
 # a series that mixes them cannot be read.
 
 # validates live PR metadata before any self-hosted job
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   workflow_run:
     workflows: [perf-pr-preflight]
@@ -120,7 +120,7 @@ jobs:
       # mbx uses the appliance-local content-addressed store mounted above.
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
           install_args: mr-boxington tak
         env:
