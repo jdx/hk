@@ -296,14 +296,18 @@ fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
 /// [`read_head`], with when the fetch that wrote it began (milliseconds since
 /// the Unix epoch, `0` if unrecorded).
 fn read_head_with_start(dir: &Path) -> Option<(String, Option<Duration>, u128)> {
-    let path = dir.join("head");
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    // One handle for the content and its age, so a replacement of `head`
+    // between the two cannot give a commit another commit's timestamp.
+    let mut file = std::fs::File::open(dir.join("head")).ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     let commit = json["commit"].as_str()?.to_string();
     if !commit.chars().all(|c| c.is_ascii_hexdigit()) || !dir.join(&commit).join("tree").is_dir() {
         return None;
     }
-    let age = std::fs::metadata(&path)
+    let age = file
+        .metadata()
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| SystemTime::now().duration_since(time).ok());
@@ -322,6 +326,16 @@ fn now_ms() -> u128 {
 /// state of the branch, so it leaves `head` alone and its commit is used by
 /// this process only.
 fn write_head(dir: &Path, commit: &str, started: u128) -> Result<(), String> {
+    // The comparison and the replacement happen under one lock, so processes
+    // cannot both pass the comparison and then replace `head` in the wrong order.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("head.lock"))
+        .map_err(|e| format!("failed to open {}: {e}", dir.join("head.lock").display()))?;
+    lock.lock()
+        .map_err(|e| format!("failed to lock {}: {e}", dir.display()))?;
     if read_head_with_start(dir).is_some_and(|(_, _, newer)| newer > started) {
         return Ok(());
     }
@@ -386,11 +400,17 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
         };
     }
     let started = now_ms();
-    match fetch(module, |commit| dir.join(commit)).and_then(|commit| {
-        write_head(dir, &commit, started)?;
-        Ok(commit)
-    }) {
-        Ok(commit) => settle(commit),
+    match fetch(module, |commit| dir.join(commit)) {
+        Ok(commit) => {
+            // The copy is good for this run whether or not it is recorded.
+            if let Err(err) = write_head(dir, &commit, started) {
+                warn!(
+                    "could not record the fresh copy of {}: {err}",
+                    module.display_repo()
+                );
+            }
+            settle(commit)
+        }
         Err(err) => match cached {
             Some((commit, _)) => {
                 warn!(
@@ -399,7 +419,11 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
                 );
                 settle(commit)
             }
-            None => Err(err),
+            // Another hk may have published a copy while this fetch failed.
+            None => match read_head(dir) {
+                Some((commit, _)) => settle(commit),
+                None => Err(err),
+            },
         },
     }
 }
