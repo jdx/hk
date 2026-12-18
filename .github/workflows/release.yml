@@ -187,7 +187,7 @@ jobs:
         env:
           BINARY: target/${{ matrix.target }}/${{ matrix.optimized && 'serious-pgo' || 'serious' }}/hk
         run: |
-          if ! readelf -h "$BINARY" | grep -q 'Type:.*EXEC'; then
+          if ! grep -q 'Type:.*EXEC' <(readelf -h "$BINARY"); then
             echo "::error::$BINARY is not linked non-PIE; HK_NO_PIE did not reach build.rs"
             exit 1
           fi
@@ -448,7 +448,7 @@ jobs:
             bin/hk completion "$shell" > "hk.$shell"
             test -s "hk.$shell"
             grep -Fq '__complete_word__' "hk.$shell"
-            bin/hk __complete_word__ --shell "$shell" --line 'hk --ver' | grep -Fq -- '--verbose'
+            grep -Fq -- '--verbose' <(bin/hk __complete_word__ --shell "$shell" --line 'hk --ver')
           done
           bash -n hk.bash
           zsh -n hk.zsh

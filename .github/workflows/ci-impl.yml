@@ -339,7 +339,7 @@ jobs:
       - name: mise run lint
         run: mise run lint
         env:
-          JACTIONLINT_ONLINE: 1
+          ARBITRE_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
     # Its own cache tag: msrv builds with another Rust version, so its store

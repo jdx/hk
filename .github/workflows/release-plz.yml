@@ -31,7 +31,7 @@ jobs:
       # release-plz needs persisted credentials so the mise-tasks/release-plz
       # script's `git push --tags` / `git push origin release --force` can
       # authenticate.
-      # jactionlint ignore=artipacked
+      # arbitre ignore=artipacked
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

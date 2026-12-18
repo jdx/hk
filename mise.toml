@@ -4,24 +4,24 @@ min_version = "2026.11.1"
 _.path = ["test/bats/bin", "{{ env.CARGO_TARGET_DIR | default(value='target') }}/debug", "node_modules/.bin"]
 
 [tools]
-aube          = { version = "latest", minimum_release_age = "0s" }
-cargo-deny    = { version = "latest", lazy = true }
-cargo-msrv    = "latest"
-cargo-release = "latest"
-communique    = { version = "latest", minimum_release_age = "0s" }
-git-cliff     = "latest"
-jactionlint   = "latest"
-mr-boxington  = { version = "latest", minimum_release_age = "0s" }
-node          = "latest"
-oxfmt         = "latest"
-pkl           = "latest"
-prettier      = "latest"
-ripgrep       = "latest"
-rush          = "latest"
-tak           = { version = "latest", minimum_release_age = "0s" }
-taplo         = "latest"
-uv            = "latest"
-vhs           = "latest"
+aube                 = { version = "latest", minimum_release_age = "0s" }
+cargo-deny           = { version = "latest", lazy = true }
+cargo-msrv           = "latest"
+cargo-release        = "latest"
+communique           = { version = "latest", minimum_release_age = "0s" }
+git-cliff            = "latest"
+"github:jdx/arbitre" = "latest"
+mr-boxington         = { version = "latest", minimum_release_age = "0s" }
+node                 = "latest"
+oxfmt                = "latest"
+pkl                  = "latest"
+prettier             = "latest"
+ripgrep              = "latest"
+rush                 = "latest"
+tak                  = { version = "latest", minimum_release_age = "0s" }
+taplo                = "latest"
+uv                   = "latest"
+vhs                  = "latest"
 
 [wrappers.cargo]
 command = "mbx"

@@ -4,7 +4,7 @@ name: notify-release-failure
 # check: a failed job (a crate that never reached crates.io, a missing binary)
 # is silent. Email on failure instead of waiting for a user to report it.
 # no permissions, no checkout, and it only fires for completed release runs
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   workflow_run:
     workflows: [release]
