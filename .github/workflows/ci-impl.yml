@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: false
       - name: Validate v2 fixtures with Apple Pkl
         run: |
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: false
       - name: Install JavaScript dependencies
         uses: jdx/workflows/retry@292d647ab33822f4f2f10b6704310f979ef80fb4 # v1.3.2
@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Mount the local mbx store on the Namespace cache volume
         if: inputs.trusted
@@ -113,7 +113,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
         with:
@@ -167,7 +167,7 @@ jobs:
           key: bats-mise-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.bats-python.outputs.id }}-${{ hashFiles('mise-tasks/test/bats/setup', 'test/builtin_tool_stubs*/**', 'mise.toml', 'mise.lock') }}
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -245,7 +245,7 @@ jobs:
           key: bats-mise-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.bats-python.outputs.id }}-${{ hashFiles('mise-tasks/test/bats/setup', 'test/builtin_tool_stubs*/**', 'mise.toml', 'mise.lock') }}
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -305,7 +305,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: false
       - name: Mount the local mbx store on the Namespace cache volume
         if: inputs.trusted
@@ -354,7 +354,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: false
       - name: Mount the local mbx store on the Namespace cache volume
         if: inputs.trusted
@@ -376,7 +376,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          min_version: 2026.12.0
+          min_version: 2026.12.11
           cache_save: false
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
         with:
