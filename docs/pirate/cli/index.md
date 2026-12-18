@@ -26,7 +26,7 @@ New aboard, sailor? Get under way with [getting started](/getting_started), a se
 
 **How to hail it:** `hk [FLAGS] <SUBCOMMAND>`
 
-**Version:** 2.18.0
+**Version:** 2.18.1
 
 ## Flags flown on every call {#global-flags}
 

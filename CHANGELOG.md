@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.18.1](https://github.com/jdx/hk/compare/v2.18.0..v2.18.1) - 2026-12-18
+
+### 🔍 Other Changes
+
+- set minimum_release_age = "0s" for arbitre by [@jdx](https://github.com/jdx) in [#2098](https://github.com/jdx/hk/pull/2098)
+
 ## [2.18.0](https://github.com/jdx/hk/compare/v2.17.0..v2.18.0) - 2026-12-18
 
 ### 🚀 Features
