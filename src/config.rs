@@ -515,7 +515,9 @@ impl Config {
                 tracing::event!(tracing::Level::INFO, "cache.imports_changed");
                 import_analysis = ImportAnalysis {
                     env_names: import_analysis.env_names,
-                    git_branches: import_analysis.git_branches,
+                    // Observations of the graph that changed are not a reason
+                    // to fetch; the next evaluation records the new ones.
+                    git_branches: BTreeSet::new(),
                     ..Self::analyze_imports(&path)?
                 };
                 if let Err(err) = imports_cache_mgr.write(&import_analysis) {

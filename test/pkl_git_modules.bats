@@ -13,7 +13,7 @@ setup() {
     _disable_test_cache
     export HK_CACHE_DIR="$TEST_TEMP_DIR/hk-cache"
     export HK_PKL_CACHE_DIR="$TEST_TEMP_DIR/pkl-cache"
-    unset HK_PKL_OFFLINE
+    unset HK_PKL_OFFLINE HK_PKL_GIT_BRANCH_TTL
 
     REMOTE_ROOT="$TEST_TEMP_DIR/remotes"
     REMOTE="$REMOTE_ROOT/acme/hk-config"

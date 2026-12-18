@@ -161,30 +161,36 @@ fn valid_segment(segment: &str) -> bool {
 }
 
 fn parse_rev(rev: &str) -> Result<Rev, String> {
+    // The `~` already selects branches, so a branch named like a SHA is fine.
     if let Some(branch) = rev.strip_prefix('~') {
-        return match parse_rev(branch) {
-            Ok(Rev::Tag(branch)) if !branch.is_empty() => Ok(Rev::Branch(branch)),
-            _ => Err(format!("`{rev}` is not a valid branch name")),
+        return if valid_ref_name(branch) {
+            Ok(Rev::Branch(branch.to_string()))
+        } else {
+            Err(format!("`{rev}` is not a valid branch name"))
         };
     }
     let is_hex = rev.chars().all(|c| c.is_ascii_hexdigit());
     if is_hex && (rev.len() == 40 || rev.len() == 64) {
         return Ok(Rev::Commit(rev.to_ascii_lowercase()));
     }
-    // What `git check-ref-format` refuses in one component of a ref name.
-    let invalid = rev.starts_with(['-', '.'])
-        || rev.ends_with('.')
-        || rev.ends_with(".lock")
-        || rev == "@"
-        || rev.contains("..")
-        || rev.contains("@{")
-        || rev
-            .chars()
-            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c));
-    if invalid {
+    if !valid_ref_name(rev) {
         return Err(format!("`{rev}` is not a valid tag name"));
     }
     Ok(Rev::Tag(rev.to_string()))
+}
+
+/// Whether `name` passes `git check-ref-format` as one component of a ref name.
+fn valid_ref_name(name: &str) -> bool {
+    !(name.is_empty()
+        || name.starts_with(['-', '.'])
+        || name.ends_with('.')
+        || name.ends_with(".lock")
+        || name == "@"
+        || name.contains("..")
+        || name.contains("@{")
+        || name
+            .chars()
+            .any(|c| c.is_ascii_control() || " ~^:?*[\\".contains(c)))
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -283,6 +289,13 @@ static BRANCHES_SETTLED: Mutex<Option<HashMap<PathBuf, (String, String)>>> = Mut
 /// is replaced or removed, so a process that settled on a commit keeps
 /// reading it while another refreshes the branch.
 fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
+    let (commit, age, _) = read_head_with_start(dir)?;
+    Some((commit, age))
+}
+
+/// [`read_head`], with when the fetch that wrote it began (milliseconds since
+/// the Unix epoch, `0` if unrecorded).
+fn read_head_with_start(dir: &Path) -> Option<(String, Option<Duration>, u128)> {
     let path = dir.join("head");
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
@@ -294,13 +307,30 @@ fn read_head(dir: &Path) -> Option<(String, Option<Duration>)> {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| SystemTime::now().duration_since(time).ok());
-    Some((commit, age))
+    let started = json["started_ms"].as_u64().unwrap_or(0) as u128;
+    Some((commit, age, started))
 }
 
-fn write_head(dir: &Path, commit: &str) -> Result<(), String> {
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// Point `head` at `commit`, fetched by a fetch that began at `started`. A
+/// fetch that began before the one that wrote `head` may have seen an older
+/// state of the branch, so it leaves `head` alone and its commit is used by
+/// this process only.
+fn write_head(dir: &Path, commit: &str, started: u128) -> Result<(), String> {
+    if read_head_with_start(dir).is_some_and(|(_, _, newer)| newer > started) {
+        return Ok(());
+    }
     let tmp = dir.join(format!(".head-{}-{commit}", std::process::id()));
-    std::fs::write(&tmp, serde_json::json!({ "commit": commit }).to_string())
-        .map_err(|e| format!("failed to write to {}: {e}", dir.display()))?;
+    std::fs::write(
+        &tmp,
+        serde_json::json!({ "commit": commit, "started_ms": started as u64 }).to_string(),
+    )
+    .map_err(|e| format!("failed to write to {}: {e}", dir.display()))?;
     // On Windows a scanner or another hk reading `head` can make the replace
     // fail for a moment.
     let mut result = std::fs::rename(&tmp, dir.join("head"));
@@ -355,8 +385,9 @@ fn branch_commit(module: &GitModule, dir: &Path) -> Result<String, String> {
             )),
         };
     }
+    let started = now_ms();
     match fetch(module, |commit| dir.join(commit)).and_then(|commit| {
-        write_head(dir, &commit)?;
+        write_head(dir, &commit, started)?;
         Ok(commit)
     }) {
         Ok(commit) => settle(commit),
@@ -901,18 +932,33 @@ mod tests {
         // `%7E` is the same `~`.
         let encoded = GitModule::parse("h.example/o/r@%7Emain/hk.pkl").unwrap();
         assert_eq!(encoded.rev, module.rev);
-        for bad in [
-            "~",
-            "~~main",
-            "~.x",
-            "~a..b",
-            "~0123456789abcdef0123456789abcdef01234567",
-        ] {
+        for bad in ["~", "~~main", "~a b", "~.x", "~a..b"] {
             assert!(
                 GitModule::parse(&format!("h.example/o/r@{bad}/hk.pkl")).is_err(),
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_branch_may_be_named_like_a_sha() {
+        let name = "0123456789abcdef0123456789abcdef01234567";
+        let module = GitModule::parse(&format!("h.example/o/r@~{name}/hk.pkl")).unwrap();
+        assert_eq!(module.rev, Rev::Branch(name.into()));
+    }
+
+    #[test]
+    fn an_older_fetch_does_not_replace_a_newer_head() {
+        let dir = tempfile::tempdir().unwrap();
+        for commit in ["aaa", "bbb"] {
+            std::fs::create_dir_all(dir.path().join(commit).join("tree")).unwrap();
+        }
+        write_head(dir.path(), "bbb", 200).unwrap();
+        // Began earlier, finished later, saw the older commit.
+        write_head(dir.path(), "aaa", 100).unwrap();
+        assert_eq!(read_head(dir.path()).unwrap().0, "bbb");
+        write_head(dir.path(), "aaa", 300).unwrap();
+        assert_eq!(read_head(dir.path()).unwrap().0, "aaa");
     }
 
     #[test]
