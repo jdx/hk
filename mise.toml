@@ -4,7 +4,7 @@ min_version = "2026.12.11"
 _.path = ["test/bats/bin", "{{ env.CARGO_TARGET_DIR | default(value='target') }}/debug", "node_modules/.bin"]
 
 [tools]
-arbitre       = "latest"
+arbitre       = { version = "latest", minimum_release_age = "0s" }
 aube          = { version = "latest", minimum_release_age = "0s" }
 cargo-deny    = { version = "latest", lazy = true }
 cargo-msrv    = "latest"
