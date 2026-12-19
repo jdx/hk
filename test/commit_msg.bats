@@ -163,7 +163,16 @@ PKL
     git commit -q --allow-empty --no-verify -m "fix: fourth"
     run hk run commit-msg --from-ref "$base"
     assert_failure
-    assert_output --partial "1 of 4 commits"
+    assert_output --partial "(3 of 4 in"
+    assert_output --partial "failed the commit-msg hook"
+
+    run hk run commit-msg --from-ref "$base" --sarif out.sarif
+    assert_failure
+    assert_output --partial "not supported"
+
+    run hk run commit-msg --pr
+    assert_success
+    assert_output --partial "no commits in main..HEAD"
 
     run hk run commit-msg
     assert_failure

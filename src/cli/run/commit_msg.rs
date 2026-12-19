@@ -2,15 +2,20 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::Result;
+use crate::config::Config;
 use crate::git_util;
 use crate::hook_options::HookOptions;
+use crate::settings::Settings;
+use crate::structured_output::OutputFormat;
 
 /// Run the commit-msg hook
 ///
 /// Pass the path of a commit message file, as Git does. Or pass `--from-ref`
-/// (and optionally `--to-ref`, default `HEAD`) instead of a file to run the
-/// hook once for the message of every commit in `from-ref..to-ref`, for
-/// example to validate the commits of a pull request in CI.
+/// (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run
+/// the hook once for the message of every commit in `from-ref..to-ref`, oldest
+/// first, stopping at the first commit that fails. Use it to validate the
+/// commits of a pull request in CI. Reports and structured output are not
+/// supported in this mode.
 #[derive(usage_rs::Args)]
 pub struct CommitMsg {
     /// The path to the file that contains the commit message
@@ -23,9 +28,9 @@ impl CommitMsg {
     pub async fn run(mut self) -> Result<()> {
         match self.commit_msg_file.take() {
             Some(file) => {
-                if self.hook.from_ref.is_some() || self.hook.to_ref.is_some() {
+                if self.hook.from_ref.is_some() || self.hook.to_ref.is_some() || self.hook.pr {
                     return Err(eyre::eyre!(
-                        "`--from-ref` and `--to-ref` run the hook for each commit in a range and cannot be combined with a commit message file"
+                        "`--from-ref`, `--to-ref` and `--pr` run the hook for each commit in a range and cannot be combined with a commit message file"
                     ));
                 }
                 run_for_file(self.hook, &file).await
@@ -35,44 +40,56 @@ impl CommitMsg {
     }
 
     async fn run_range(self) -> Result<()> {
-        let Some(from) = self.hook.from_ref.clone() else {
+        let hook = &self.hook;
+        // Each run rewrites reports and output logs, and structured output is
+        // one document per run, so a range could not keep them coherent.
+        if hook.sarif.is_some()
+            || hook.junit_xml.is_some()
+            || hook.gitlab_code_quality.is_some()
+            || hook.format.is_some()
+            || Settings::cli_output_format() != OutputFormat::Human
+        {
             return Err(eyre::eyre!(
-                "pass a commit message file, or `--from-ref` to run the hook for each commit in a range"
+                "`--sarif`, `--junit-xml`, `--gitlab-code-quality`, `--format` and `--json` are not supported when running commit-msg for a ref range"
             ));
+        }
+        let from = match (&hook.from_ref, hook.pr) {
+            (Some(from), _) => from.clone(),
+            (None, true) => HookOptions::pr_base_ref(&Config::get()?)?,
+            (None, false) => {
+                return Err(eyre::eyre!(
+                    "pass a commit message file, or `--from-ref` or `--pr` to run the hook for each commit in a range"
+                ));
+            }
         };
-        let to = self.hook.to_ref.clone().unwrap_or_else(|| "HEAD".into());
+        let to = hook.to_ref.clone().unwrap_or_else(|| "HEAD".into());
         let commits = commits_in_range(&from, &to)?;
         if commits.is_empty() {
             eprintln!("no commits in {from}..{to}");
             return Ok(());
         }
         let dir = tempfile::tempdir()?;
-        let mut failed = vec![];
         for (i, sha) in commits.iter().enumerate() {
             let file = dir.path().join(format!("COMMIT_EDITMSG-{i}"));
             std::fs::write(&file, commit_message(sha)?)?;
             let mut hook = self.hook.clone();
             hook.from_ref = None;
             hook.to_ref = None;
+            hook.pr = false;
+            // Stop at the first failing commit: the output log of a run is
+            // replaced by the next run, so continuing would let a later
+            // passing commit hide the failure.
             if let Err(err) = run_for_file(hook, &file).await {
-                eprintln!("commit {sha} failed the commit-msg hook: {err}");
-                failed.push(sha.clone());
+                eprintln!(
+                    "commit {} ({} of {} in {from}..{to}) failed the commit-msg hook",
+                    &sha[..sha.len().min(12)],
+                    i + 1,
+                    commits.len()
+                );
+                return Err(err);
             }
         }
-        if failed.is_empty() {
-            Ok(())
-        } else {
-            Err(eyre::eyre!(
-                "{} of {} commits in {from}..{to} failed the commit-msg hook: {}",
-                failed.len(),
-                commits.len(),
-                failed
-                    .iter()
-                    .map(|s| &s[..s.len().min(12)])
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        }
+        Ok(())
     }
 }
 
@@ -106,5 +123,5 @@ fn commits_in_range(from: &str, to: &str) -> Result<Vec<String>> {
 
 /// The raw message of a commit, as it would be in `COMMIT_EDITMSG`.
 fn commit_message(sha: &str) -> Result<String> {
-    git(&["show", "-s", "--format=%B", sha])
+    git(&["show", "-s", "--no-show-signature", "--format=%B", sha])
 }

@@ -1,7 +1,7 @@
 ---
 title: "hk run commit-msg"
 description: "The cargo it takes and the flags ye can fly with hk run commit-msg."
-sourceHash: 724a8d6f9d5a
+sourceHash: 702e3a75fffa
 pirateUntranslated: 5
 ---
 
@@ -14,7 +14,7 @@ pirateUntranslated: 5
 
 Run the commit-msg hook, the bosun's pipe that calls all hands to look over the name ye christen her with.
 
-Pass the path of a commit message file, as Git does. Or pass `--from-ref` (and optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, for example to validate the commits of a pull request in CI.
+Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Reports and structured output are not supported in this mode.
 
 ## Cargo it takes {#arguments}
 
