@@ -41,6 +41,11 @@ impl CommitMsg {
 
     async fn run_range(self) -> Result<()> {
         let hook = &self.hook;
+        if hook.from_ref.is_none() && !hook.pr {
+            return Err(eyre::eyre!(
+                "pass a commit message file, or `--from-ref` or `--pr` to run the hook for each commit in a range"
+            ));
+        }
         // Each run rewrites reports and output logs, and structured output is
         // one document per run, so a range could not keep them coherent.
         if hook.sarif.is_some()
@@ -53,14 +58,9 @@ impl CommitMsg {
                 "`--sarif`, `--junit-xml`, `--gitlab-code-quality`, `--format` and `--json` are not supported when running commit-msg for a ref range"
             ));
         }
-        let from = match (&hook.from_ref, hook.pr) {
-            (Some(from), _) => from.clone(),
-            (None, true) => HookOptions::pr_base_ref(&Config::get()?)?,
-            (None, false) => {
-                return Err(eyre::eyre!(
-                    "pass a commit message file, or `--from-ref` or `--pr` to run the hook for each commit in a range"
-                ));
-            }
+        let from = match &hook.from_ref {
+            Some(from) => from.clone(),
+            None => HookOptions::pr_base_ref(&Config::get()?)?,
         };
         let to = hook.to_ref.clone().unwrap_or_else(|| "HEAD".into());
         let commits = commits_in_range(&from, &to)?;

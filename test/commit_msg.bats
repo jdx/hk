@@ -177,6 +177,9 @@ PKL
     run hk run commit-msg
     assert_failure
     assert_output --partial "--from-ref"
+    run hk run commit-msg --sarif out.sarif
+    assert_failure
+    assert_output --partial "pass a commit message file"
 
     printf 'feat: x\n' > msg.txt
     run hk run commit-msg msg.txt --from-ref "$base"
