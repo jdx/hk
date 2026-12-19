@@ -136,3 +136,37 @@ EOF
     run git commit -m "feat: add test file"
     assert_success
 }
+
+@test "conventional commit builtin checks header length and blank line before body" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = (Builtins.check_conventional_commit) {
+        max_header_length = 20
+      }
+    }
+  }
+}
+PKL
+
+    printf 'fix: short title\n\nbody\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'Reapply "fix: a very long original title"\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'fix: this title is far too long\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+    assert_output --partial "Header is too long"
+
+    printf 'fix: title\ncontext\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+    assert_output --partial "one blank line after the description"
+}

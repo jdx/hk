@@ -243,6 +243,16 @@ To restrict scopes, configure the builtin with a `List<String>`:
 This accepts `fix(api): fix auth`, `feat(web): add dashboard`, and unscoped messages such as `fix: fix auth`. Other scopes are rejected with a list of allowed values.
 Omit `allowed_scopes` to accept any scope, or set `allowed_scopes = List()` to allow only unscoped commits. Each list entry must be a single scope without commas.
 
+The check also requires a blank line between the description and the body, as the specification does: `fix: title` followed directly by `context` is rejected. Git-generated titles such as `Merge ...`, `Revert "..."` and `Reapply "..."` are not validated.
+
+To limit the header length, set `max_header_length`. The limit counts the whole first line, including the type and scope:
+
+```pkl
+["conventional-commit"] = (Builtins.check_conventional_commit) {
+  max_header_length = 50
+}
+```
+
 ## Other Git events
 
 hk has dedicated handlers for these events:

@@ -6,10 +6,20 @@ class CheckConventionalCommitStep extends Config.Step {
   /// Commits without a scope are always allowed. Scopes cannot contain commas.
   hidden allowed_scopes: List<String>?
 
+  /// Maximum header length in characters, counting the whole first line (type and scope
+  /// included), or null for no limit.
+  hidden max_header_length: Int(isPositive)?
+
   check = new Config.CommandSpec {
     command = new Config.Command {
       argv =
         List("hk", "util", "check-conventional-commit", "{{commit_msg_file}}")
+          + (
+            if (max_header_length == null)
+              List()
+            else
+              List("--max-header-length=\(max_header_length)")
+          )
           + if (allowed_scopes == null)
             List()
           else if (allowed_scopes.any((scope) -> scope.contains(",")))
