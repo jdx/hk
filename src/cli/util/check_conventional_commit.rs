@@ -54,10 +54,18 @@ fn check_conventional_commit(
     comment: &str,
 ) -> Result<()> {
     let file = File::open(path)?;
+    // A comment marker that is a letter or digit cannot be told apart from message text
+    // (`core.commentChar=f` would swallow `fix: title`), so such lines are kept and the
+    // body separation, which needs to know the comments, is not checked.
+    let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
     let mut lines = BufReader::new(file)
         .lines()
         .map_while(StdResult::ok)
-        .filter(|line| !line.starts_with(comment));
+        // `git commit --verbose` appends a diff below a scissors line; git drops all of it.
+        .take_while(|line| {
+            !(line.starts_with(comment) && line.contains(" ------------------------ >8 "))
+        })
+        .filter(|line| marker_is_ambiguous || !line.starts_with(comment));
 
     let Some(title) = lines.next() else {
         return Err(eyre::eyre!("Empty commit message"));
@@ -78,7 +86,7 @@ fn check_conventional_commit(
     }
 
     // Per conventional commit spec: "The body MUST begin one blank line after the description."
-    if lines.next().is_some_and(|line| !line.trim().is_empty()) {
+    if !marker_is_ambiguous && lines.next().is_some_and(|line| !line.trim().is_empty()) {
         return Err(eyre::eyre!(
             "The body must begin one blank line after the description"
         ));
@@ -559,6 +567,27 @@ mod tests {
         assert!(check("fix: tïtle\n", Some(10)).is_ok());
         // Git-generated titles are not limited.
         assert!(check("Revert \"fix: a very long title indeed\"\n", Some(10)).is_ok());
+    }
+
+    #[test]
+    fn test_comment_marker_edge_cases() {
+        let f = |contents: &str, marker: &str| {
+            let f = NamedTempFile::new().unwrap();
+            fs::write(f.path(), contents).unwrap();
+            check_conventional_commit(
+                &f.path().to_path_buf(),
+                &["fix".to_string()],
+                None,
+                None,
+                marker,
+            )
+        };
+        // `git commit --verbose` appends a diff below the scissors line.
+        let scissors = "fix: title\n# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n";
+        assert!(f(scissors, "#").is_ok());
+        // A letter as the marker must not swallow the title.
+        assert!(f("fix: title\n", "f").is_ok());
+        assert!(f("fix: title\n\nbody\n", "f").is_ok());
     }
 
     #[test]
