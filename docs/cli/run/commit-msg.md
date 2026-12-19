@@ -7,14 +7,16 @@ description: "Arguments and options for hk run commit-msg."
 
 # `hk run commit-msg`
 
-- **Usage:** `hk run commit-msg [FLAGS] <COMMIT_MSG_FILE> [FILES]…`
+- **Usage:** `hk run commit-msg [FLAGS] [COMMIT_MSG_FILE] [FILES]…`
 - **Aliases:** `cm`
 
 Run the commit-msg hook
 
+Pass the path of a commit message file, as Git does. Or pass `--from-ref` (and optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, for example to validate the commits of a pull request in CI.
+
 ## Arguments
 
-- **`<COMMIT_MSG_FILE>`** — The path to the file that contains the commit message
+- **`[COMMIT_MSG_FILE]`** — The path to the file that contains the commit message
 - **`[FILES]…`** — Run on specific files
 
 ## Flags

@@ -136,3 +136,41 @@ EOF
     run git commit -m "feat: add test file"
     assert_success
 }
+
+@test "commit-msg runs for each commit in a ref range" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git add hk.pkl
+    git commit -q -m "chore: add hk config"
+    base=$(git rev-parse HEAD)
+    for title in "feat: first" "fix: second"; do
+        git commit -q --allow-empty --no-verify -m "$title"
+    done
+
+    run hk run commit-msg --from-ref "$base" --to-ref HEAD
+    assert_success
+
+    git commit -q --allow-empty --no-verify -m "bad message"
+    git commit -q --allow-empty --no-verify -m "fix: fourth"
+    run hk run commit-msg --from-ref "$base"
+    assert_failure
+    assert_output --partial "1 of 4 commits"
+
+    run hk run commit-msg
+    assert_failure
+    assert_output --partial "--from-ref"
+
+    printf 'feat: x\n' > msg.txt
+    run hk run commit-msg msg.txt --from-ref "$base"
+    assert_failure
+    assert_output --partial "cannot be combined"
+}

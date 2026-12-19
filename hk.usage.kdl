@@ -445,9 +445,14 @@ cmd run help="Run a hook" arg_required_else_help=#true {
     complete path type=path
     cmd commit-msg help="Run the commit-msg hook" {
         alias cm
+        long_help #"""
+Run the commit-msg hook
+
+Pass the path of a commit message file, as Git does. Or pass `--from-ref` (and optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, for example to validate the commits of a pull request in CI.
+"""#
         use hook-options
         flag "-h --help" help="Print help" action=help builtin=#true
-        arg <COMMIT_MSG_FILE> help="The path to the file that contains the commit message"
+        arg "[COMMIT_MSG_FILE]" help="The path to the file that contains the commit message"
         arg "[FILES]..." help="Run on specific files" {
             conflicts --all --files0-from --pr --staged --unstaged
         }

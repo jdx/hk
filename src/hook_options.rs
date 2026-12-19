@@ -1,7 +1,7 @@
 use crate::{Result, config::Config, git::Git, settings::Settings, tera::Context};
 use std::path::PathBuf;
 
-#[derive(usage_rs::Args)]
+#[derive(usage_rs::Args, Clone)]
 pub(crate) struct HookOptions {
     /// Run on specific files
     #[usage(
