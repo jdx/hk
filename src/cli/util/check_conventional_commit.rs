@@ -1,7 +1,6 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::result::Result as StdResult;
 use std::string::ToString;
 
 use crate::Result;
@@ -54,24 +53,35 @@ fn check_conventional_commit(
     comment: &str,
 ) -> Result<()> {
     let file = File::open(path)?;
-    // A comment marker that is a letter or digit cannot be reliably told apart from message
-    // text. Only lines that are the marker alone or the marker plus whitespace count as
-    // comments (`core.commentChar=f` must not swallow `fix: title`). A body line that
-    // happens to be `f text` is then mistaken for a comment, which only makes the body
-    // separation check more lenient.
-    let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
-    let mut lines = BufReader::new(file)
-        .lines()
-        .map_while(StdResult::ok)
-        // `git commit --verbose` appends a diff below a scissors line; git drops all of it.
-        .take_while(|line| {
-            !(line.starts_with(comment) && line.contains(" ------------------------ >8 "))
-        })
-        .filter(|line| !is_comment_line(line, comment, marker_is_ambiguous));
+    let mut reader = BufReader::new(file);
+    // Read lossily so a line that is not valid UTF-8 still reaches the checks below.
+    let raw_lines = std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                Some(String::from_utf8_lossy(&buf).into_owned())
+            }
+        }
+    });
+    // `git commit --verbose` appends a diff below a scissors line; git drops all of it.
+    let scissors = format!("{comment} ------------------------ >8 ------------------------");
+    let mut lines = raw_lines.take_while(|line| line.trim_end() != scissors);
 
-    let Some(title) = lines.next() else {
+    // The title is the first line that is not a template comment. A line that parses as a
+    // title is never treated as a comment, so a marker such as `core.commentChar=f` or
+    // `core.commentString=fix:` cannot swallow `fix: title`.
+    let title = lines.by_ref().find(|line| {
+        !is_comment_line(line, comment)
+            || parse_commit_title(line, allowed_types, allowed_scopes).is_ok()
+    });
+    let Some(title) = title else {
         return Err(eyre::eyre!("Empty commit message"));
     };
+    let mut lines = lines.filter(|line| !is_comment_line(line, comment));
 
     let skipped = parse_commit_title(&title, allowed_types, allowed_scopes)?;
     if skipped {
@@ -119,10 +129,11 @@ fn git_comment_prefix() -> String {
 
 /// Whether `line` is a git template comment. An alphanumeric marker only counts when it
 /// is followed by whitespace or ends the line, since git writes `<marker> text`.
-fn is_comment_line(line: &str, comment: &str, marker_is_ambiguous: bool) -> bool {
+fn is_comment_line(line: &str, comment: &str) -> bool {
     let Some(rest) = line.strip_prefix(comment) else {
         return false;
     };
+    let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
     !marker_is_ambiguous || rest.chars().next().is_none_or(char::is_whitespace)
 }
 
@@ -600,6 +611,30 @@ mod tests {
         assert!(f("fix: title\n", "f").is_ok());
         assert!(f("fix: title\n\nbody\n", "f").is_ok());
         assert!(f("fix: title\ncontext\n", "f").is_err());
+        // A multi-character marker must not swallow a title that starts with it.
+        assert!(f("fix: title\n", "fix:").is_ok());
+        // Only the complete scissors line ends the message.
+        assert!(f("fix: document ------------------------ >8 marker\n", "f").is_ok());
+        assert!(
+            f(
+                "fix: title\n# note ------------------------ >8 example\ncontext\n",
+                "#"
+            )
+            .is_err()
+        );
+        // A body line that is not valid UTF-8 is still a body.
+        let f2 = NamedTempFile::new().unwrap();
+        fs::write(f2.path(), b"fix: title\n\xff\xfe\n").unwrap();
+        assert!(
+            check_conventional_commit(
+                &f2.path().to_path_buf(),
+                &["fix".to_string()],
+                None,
+                None,
+                "#"
+            )
+            .is_err()
+        );
         assert!(f("fix: title\nf comment\n", "f").is_ok());
         // Template comments before the title are still skipped.
         assert!(f("x Write a title\nfix: title\n", "x").is_ok());
