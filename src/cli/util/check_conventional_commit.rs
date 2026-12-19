@@ -1,7 +1,6 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::result::Result as StdResult;
 use std::string::ToString;
 
 use crate::Result;
@@ -26,6 +25,12 @@ pub struct CheckConventionalCommit {
     /// By default, any scope is accepted. An empty list allows only unscoped commits.
     #[usage(long, delimiter = ',')]
     pub allowed_scopes: Option<Vec<String>>,
+
+    /// Maximum header length in characters, counting the whole first line (type and scope included)
+    ///
+    /// By default, the header length is not limited.
+    #[usage(long)]
+    pub max_header_length: Option<usize>,
 }
 
 impl CheckConventionalCommit {
@@ -34,6 +39,8 @@ impl CheckConventionalCommit {
             &self.commit_msg_file,
             &self.allowed_types,
             self.allowed_scopes.as_deref(),
+            self.max_header_length,
+            &git_comment_prefix(),
         )
     }
 }
@@ -42,20 +49,92 @@ fn check_conventional_commit(
     path: &PathBuf,
     allowed_types: &[String],
     allowed_scopes: Option<&[String]>,
+    max_header_length: Option<usize>,
+    comment: &str,
 ) -> Result<()> {
     let file = File::open(path)?;
-    let mut lines = BufReader::new(file)
-        .lines()
-        .map_while(StdResult::ok)
-        .filter(|line| !line.starts_with('#'));
+    let mut reader = BufReader::new(file);
+    // Read lossily so a line that is not valid UTF-8 still reaches the checks below.
+    let raw_lines = std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                Some(String::from_utf8_lossy(&buf).into_owned())
+            }
+        }
+    });
+    // `git commit --verbose` appends a diff below a scissors line; git drops all of it.
+    let scissors = format!("{comment} ------------------------ >8 ------------------------");
+    let mut lines = raw_lines.take_while(|line| line.trim_end() != scissors);
 
-    let Some(title) = lines.next() else {
+    // The title is the first line that is not a template comment. A line that parses as a
+    // title is never treated as a comment, so a marker such as `core.commentChar=f` or
+    // `core.commentString=fix:` cannot swallow `fix: title`.
+    let title = lines.by_ref().find(|line| {
+        !is_comment_line(line, comment)
+            || parse_commit_title(line, allowed_types, allowed_scopes).is_ok()
+    });
+    let Some(title) = title else {
         return Err(eyre::eyre!("Empty commit message"));
     };
+    let mut lines = lines.filter(|line| !is_comment_line(line, comment));
 
-    parse_commit_title(&title, allowed_types, allowed_scopes)?;
+    let skipped = parse_commit_title(&title, allowed_types, allowed_scopes)?;
+    if skipped {
+        return Ok(());
+    }
+
+    if let Some(max) = max_header_length {
+        let len = title.chars().count();
+        if len > max {
+            return Err(eyre::eyre!(
+                "Header is too long: {len} characters, but the maximum is {max}"
+            ));
+        }
+    }
+
+    // Per conventional commit spec: "The body MUST begin one blank line after the description."
+    if lines.next().is_some_and(|line| !line.trim().is_empty()) {
+        return Err(eyre::eyre!(
+            "The body must begin one blank line after the description"
+        ));
+    }
 
     Ok(())
+}
+
+/// The string git uses to mark comment lines in commit message templates:
+/// the last value set for `core.commentString` or `core.commentChar` (git treats them
+/// as aliases and the last one in config order wins), else `#`. The `auto` value
+/// picks a character git chooses per message, so it falls back to `#`.
+fn git_comment_prefix() -> String {
+    std::process::Command::new("git")
+        .args(["config", "--get-regexp", "^core\\.comment(char|string)$"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|out| {
+            let last = out.lines().last()?;
+            let (_, value) = last.split_once(' ')?;
+            Some(value.to_string())
+        })
+        .filter(|v| !v.is_empty() && v != "auto")
+        .unwrap_or_else(|| "#".to_string())
+}
+
+/// Whether `line` is a git template comment. An alphanumeric marker only counts when it
+/// is followed by whitespace or ends the line, since git writes `<marker> text`.
+fn is_comment_line(line: &str, comment: &str) -> bool {
+    let Some(rest) = line.strip_prefix(comment) else {
+        return false;
+    };
+    let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
+    !marker_is_ambiguous || rest.chars().next().is_none_or(char::is_whitespace)
 }
 
 fn parse_commit_title(
@@ -63,6 +142,8 @@ fn parse_commit_title(
     allowed_types: &[String],
     allowed_scopes: Option<&[String]>,
 ) -> Result<bool> {
+    // Returns true when the title was generated by git and skipped.
+    //
     // Git generates some titles itself. They never follow the conventional format and
     // are not written by the user, so skip validation for them:
     //
@@ -74,7 +155,8 @@ fn parse_commit_title(
     //   all of them quote the ref, so the quote is part of the prefix and user-written
     //   titles such as `Merge branches together` are still validated;
     //   GitHub merge commits use `Merge pull request #<n> from <ref>`.
-    // - `git revert` uses `Revert "<original title>"`.
+    // - `git revert` uses `Revert "<original title>"`, and `Reapply "<original title>"`
+    //   when reverting a revert (Git 2.43+).
     //
     // Each prefix includes its trailing separator so lookalikes such as `Merged stuff`,
     // `Merge: x` or `Reverted` are still validated.
@@ -91,6 +173,7 @@ fn parse_commit_title(
         "Merge remote-tracking branches '",
         "Merge pull request ",
         "Revert \"",
+        "Reapply \"",
     ]
     .iter()
     .any(|prefix| title.starts_with(prefix))
@@ -174,7 +257,7 @@ fn parse_commit_title(
         return Err(eyre::eyre!("Missing description"));
     }
 
-    Ok(true)
+    Ok(false)
 }
 
 fn check_commit_type(commit_type: &str, allowed_types: &[String]) -> bool {
@@ -231,7 +314,7 @@ mod tests {
     fn test_empty_commit_message() {
         let commit_msg_file = NamedTempFile::new().unwrap();
         let path = commit_msg_file.path().to_path_buf();
-        let result = check_conventional_commit(&path, &[], None);
+        let result = check_conventional_commit(&path, &[], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Empty commit message");
     }
@@ -242,7 +325,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b": test description").unwrap();
 
-        let result = check_conventional_commit(&path, &[], None);
+        let result = check_conventional_commit(&path, &[], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Missing commit type");
     }
@@ -253,7 +336,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test: ").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Missing description");
     }
@@ -264,7 +347,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"testing: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -278,10 +361,15 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"wip stuff").unwrap();
 
-        let message =
-            check_conventional_commit(&path, &["fix".to_string(), "feat".to_string()], None)
-                .unwrap_err()
-                .to_string();
+        let message = check_conventional_commit(
+            &path,
+            &["fix".to_string(), "feat".to_string()],
+            None,
+            None,
+            "#",
+        )
+        .unwrap_err()
+        .to_string();
         assert!(message.starts_with("Invalid commit type: 'wip stuff'."));
         assert!(message.contains("<type>(<scope>): <description>"));
         assert!(message.contains("for example 'fix: handle empty input'"));
@@ -294,7 +382,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -308,7 +396,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -318,7 +406,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -332,7 +420,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope)(x): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -347,7 +435,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope)!: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -357,7 +445,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup! chore: some description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -367,7 +455,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"squash! feat: something").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -377,7 +465,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"amend! fix: something").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -387,7 +475,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup! fixup! chore: deps").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -407,12 +495,18 @@ mod tests {
             "Merge branch 'a', tag 'v1' into main",
             "Merge pull request #123 from jdx/feature",
             "Revert \"feat: add thing\"",
+            "Reapply \"feat: add thing\"",
             "Revert \"Revert \"feat: add thing\"\"",
         ] {
             let f = NamedTempFile::new().unwrap();
             fs::write(f.path(), title).unwrap();
-            let result =
-                check_conventional_commit(&f.path().to_path_buf(), &["test".to_string()], None);
+            let result = check_conventional_commit(
+                &f.path().to_path_buf(),
+                &["test".to_string()],
+                None,
+                None,
+                "#",
+            );
             assert!(result.is_ok(), "{title} should be skipped");
         }
     }
@@ -437,12 +531,19 @@ mod tests {
             "Reverted something",
             "Revert something",
             "Revert: something",
+            "Reapply something",
+            "reapply \"feat: x\"",
             "revert \"feat: x\"",
         ] {
             let f = NamedTempFile::new().unwrap();
             fs::write(f.path(), title).unwrap();
-            let result =
-                check_conventional_commit(&f.path().to_path_buf(), &["test".to_string()], None);
+            let result = check_conventional_commit(
+                &f.path().to_path_buf(),
+                &["test".to_string()],
+                None,
+                None,
+                "#",
+            );
             assert!(result.is_err(), "{title} should be rejected");
         }
     }
@@ -453,13 +554,104 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup!chore: description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert!(
             result
                 .unwrap_err()
                 .to_string()
                 .starts_with("Invalid commit type")
+        );
+    }
+
+    fn check(contents: &str, max_header_length: Option<usize>) -> Result<()> {
+        let f = NamedTempFile::new().unwrap();
+        fs::write(f.path(), contents).unwrap();
+        check_conventional_commit(
+            &f.path().to_path_buf(),
+            &["fix".to_string()],
+            None,
+            max_header_length,
+            "#",
+        )
+    }
+
+    #[test]
+    fn test_max_header_length() {
+        // "fix: title" is 10 characters, counting the type.
+        assert!(check("fix: title\n", Some(10)).is_ok());
+        assert_eq!(
+            check("fix: title\n", Some(9)).unwrap_err().to_string(),
+            "Header is too long: 10 characters, but the maximum is 9"
+        );
+        assert!(check("fix: title\n", None).is_ok());
+        // Characters, not bytes.
+        assert!(check("fix: tïtle\n", Some(10)).is_ok());
+        // Git-generated titles are not limited.
+        assert!(check("Revert \"fix: a very long title indeed\"\n", Some(10)).is_ok());
+    }
+
+    #[test]
+    fn test_comment_marker_edge_cases() {
+        let f = |contents: &str, marker: &str| {
+            let f = NamedTempFile::new().unwrap();
+            fs::write(f.path(), contents).unwrap();
+            check_conventional_commit(
+                &f.path().to_path_buf(),
+                &["fix".to_string()],
+                None,
+                None,
+                marker,
+            )
+        };
+        // `git commit --verbose` appends a diff below the scissors line.
+        let scissors = "fix: title\n# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n";
+        assert!(f(scissors, "#").is_ok());
+        // A letter as the marker must not swallow the title.
+        assert!(f("fix: title\n", "f").is_ok());
+        assert!(f("fix: title\n\nbody\n", "f").is_ok());
+        assert!(f("fix: title\ncontext\n", "f").is_err());
+        // A multi-character marker must not swallow a title that starts with it.
+        assert!(f("fix: title\n", "fix:").is_ok());
+        // Only the complete scissors line ends the message.
+        assert!(f("fix: document ------------------------ >8 marker\n", "f").is_ok());
+        assert!(
+            f(
+                "fix: title\n# note ------------------------ >8 example\ncontext\n",
+                "#"
+            )
+            .is_err()
+        );
+        // A body line that is not valid UTF-8 is still a body.
+        let f2 = NamedTempFile::new().unwrap();
+        fs::write(f2.path(), b"fix: title\n\xff\xfe\n").unwrap();
+        assert!(
+            check_conventional_commit(
+                &f2.path().to_path_buf(),
+                &["fix".to_string()],
+                None,
+                None,
+                "#"
+            )
+            .is_err()
+        );
+        assert!(f("fix: title\nf comment\n", "f").is_ok());
+        // Template comments before the title are still skipped.
+        assert!(f("x Write a title\nfix: title\n", "x").is_ok());
+    }
+
+    #[test]
+    fn test_blank_line_before_body() {
+        assert!(check("fix: title\n\nbody\n", None).is_ok());
+        assert!(check("fix: title\n", None).is_ok());
+        assert!(check("fix: title\n\n", None).is_ok());
+        // Comment lines added by git are ignored.
+        assert!(check("fix: title\n# Please enter the commit message\n", None).is_ok());
+        assert_eq!(
+            check("fix: title\ncontext\n", None)
+                .unwrap_err()
+                .to_string(),
+            "The body must begin one blank line after the description"
         );
     }
 }

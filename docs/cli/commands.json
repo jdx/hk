@@ -7939,7 +7939,7 @@
           },
           "check-conventional-commit": {
             "full_cmd": ["util", "check-conventional-commit"],
-            "usage": "util check-conventional-commit [--allowed-types <ALLOWED_TYPES>] [--allowed-scopes <ALLOWED_SCOPES>] <COMMIT_MSG_FILE>",
+            "usage": "util check-conventional-commit [FLAGS] <COMMIT_MSG_FILE>",
             "subcommands": {},
             "args": [
               {
@@ -7992,6 +7992,24 @@
                   "required": true,
                   "double_dash": "Optional",
                   "delimiter": ",",
+                  "hide": false
+                }
+              },
+              {
+                "name": "max-header-length",
+                "usage": "--max-header-length <MAX_HEADER_LENGTH>",
+                "help": "Maximum header length in characters, counting the whole first line (type and scope included)",
+                "help_long": "Maximum header length in characters, counting the whole first line (type and scope included)\n\nBy default, the header length is not limited.",
+                "help_first_line": "Maximum header length in characters, counting the whole first line (type and scope included)",
+                "short": [],
+                "long": ["max-header-length"],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "MAX_HEADER_LENGTH",
+                  "usage": "<MAX_HEADER_LENGTH>",
+                  "required": true,
+                  "double_dash": "Optional",
                   "hide": false
                 }
               },

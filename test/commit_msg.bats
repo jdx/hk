@@ -137,6 +137,83 @@ EOF
     assert_success
 }
 
+@test "conventional commit builtin checks header length and blank line before body" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = (Builtins.check_conventional_commit) {
+        max_header_length = 20
+      }
+    }
+  }
+}
+PKL
+
+    printf 'fix: short title\n\nbody\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'Reapply "fix: a very long original title"\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'fix: this title is far too long\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+    assert_output --partial "Header is too long"
+
+    printf 'fix: title\ncontext\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+    assert_output --partial "one blank line after the description"
+}
+
+@test "conventional commit builtin ignores the configured git comment character" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git config core.commentChar ';'
+
+    printf 'fix: title\n; Please enter the commit message\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+}
+
+@test "conventional commit builtin uses the last of core.commentString and core.commentChar" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git config core.commentString ';'
+    git config --add core.commentChar '%'
+
+    printf 'fix: title\n%% Please enter the commit message\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'fix: title\n; not a comment\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+}
+
 @test "commit-msg runs for each commit in a ref range" {
     cat <<PKL > hk.pkl
 amends "$PKL_PATH/Config.pkl"

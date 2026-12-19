@@ -662,6 +662,14 @@ By default, any scope is accepted. An empty list allows only unscoped commits.
 """#
             arg <ALLOWED_SCOPES>
         }
+        flag --max-header-length help="Maximum header length in characters, counting the whole first line (type and scope included)" {
+            long_help #"""
+Maximum header length in characters, counting the whole first line (type and scope included)
+
+By default, the header length is not limited.
+"""#
+            arg <MAX_HEADER_LENGTH>
+        }
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <COMMIT_MSG_FILE> help="Commit message file to check"
     }
