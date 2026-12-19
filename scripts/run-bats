@@ -3,6 +3,10 @@
 #
 #   scripts/run-bats <with-git|without-git> [--filter-tags TAGS] [PATH...]
 #
+# BATS_SHARD=N/M (1 <= N <= M) runs only shard N of M. Files are dealt out
+# round-robin by size order so shards stay balanced; CI uses it to spread one
+# task across several runners.
+#
 # PATHs are .bats files or directories (default: test). The .bats files are
 # split between the tasks by whether they mention "git": with-git runs the files
 # that do, without-git the files that do not.
@@ -88,6 +92,39 @@ files=()
 while IFS= read -r file; do
   files+=("$file")
 done <<<"$selected"
+
+if [ -n "${BATS_SHARD:-}" ]; then
+  case "$BATS_SHARD" in
+    [1-9]*/[1-9]*) ;;
+    *)
+      echo "error: BATS_SHARD must look like N/M, got '$BATS_SHARD'" >&2
+      exit 2
+      ;;
+  esac
+  shard_n=${BATS_SHARD%/*}
+  shard_m=${BATS_SHARD#*/}
+  if [ "$shard_n" -gt "$shard_m" ]; then
+    echo "error: BATS_SHARD shard $shard_n is above the shard count $shard_m" >&2
+    exit 2
+  fi
+  # Largest files first, dealt round-robin, so the slow files spread out.
+  sorted=()
+  while IFS= read -r file; do
+    sorted+=("$file")
+  done < <(wc -c "${files[@]}" | grep -v ' total$' | sort -rn | sed -E 's/^ *[0-9]+ //')
+  files=()
+  i=0
+  for file in "${sorted[@]}"; do
+    if [ $((i % shard_m)) -eq $((shard_n - 1)) ]; then
+      files+=("$file")
+    fi
+    i=$((i + 1))
+  done
+  if [ ${#files[@]} -eq 0 ]; then
+    echo "note: shard $BATS_SHARD has no files; nothing to run" >&2
+    exit 0
+  fi
+fi
 
 report=$(mktemp -d)
 trap 'rm -rf "$report"' EXIT

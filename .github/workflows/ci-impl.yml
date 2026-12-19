@@ -125,7 +125,7 @@ jobs:
           name: hk-windows-latest
           path: target/debug/hk.exe
   ci-hosted-bats:
-    name: ci-hosted-bats (${{ matrix.os }})
+    name: ci-hosted-bats (${{ matrix.os }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     needs: build
     permissions:
       contents: read
@@ -133,9 +133,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The macOS libgit2 pass was the longest job (~9 minutes), so it is
+          # split across two runners; scripts/run-bats deals the .bats files
+          # out by size. The nogit pass runs on shard 1 only.
           - os: macos-latest
+            shard: 1/2
+          - os: macos-latest
+            shard: 2/2
           - os: ubuntu-latest
     runs-on: ${{ matrix.os }}
+    env:
+      BATS_SHARD: ${{ matrix.shard }}
     # Keep both configuration-specific retry budgets. On macOS that is two
     # 15-minute libgit2 attempts, two 10-minute nogit attempts, and setup.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || 50 }}
@@ -205,12 +213,13 @@ jobs:
       # Keep this step independent from libgit2 so one configuration's
       # failure still reports the other configuration before the job fails.
       - name: mise run test:bats:nogit
-        if: always()
+        if: always() && (matrix.shard == '' || matrix.shard == '1/2')
         uses: jdx/workflows/retry@292d647ab33822f4f2f10b6704310f979ef80fb4 # v1.3.2
         with:
           timeout_minutes: 10
           max_attempts: 2
-          command: scripts/ci_attempt_notice "bats (nogit)" mise run --skip-deps test:bats:nogit
+          # The nogit files are few; sharding them would only add setup cost.
+          command: BATS_SHARD= scripts/ci_attempt_notice "bats (nogit)" mise run --skip-deps test:bats:nogit
   ci-nolibgit2:
     name: ci-nolibgit2 (${{ matrix.os }})
     needs: build
