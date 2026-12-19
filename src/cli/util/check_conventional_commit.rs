@@ -51,11 +51,12 @@ fn check_conventional_commit(
     allowed_scopes: Option<&[String]>,
     max_header_length: Option<usize>,
 ) -> Result<()> {
+    let comment = git_comment_prefix();
     let file = File::open(path)?;
     let mut lines = BufReader::new(file)
         .lines()
         .map_while(StdResult::ok)
-        .filter(|line| !line.starts_with('#'));
+        .filter(|line| !line.starts_with(comment.as_str()));
 
     let Some(title) = lines.next() else {
         return Err(eyre::eyre!("Empty commit message"));
@@ -83,6 +84,28 @@ fn check_conventional_commit(
     }
 
     Ok(())
+}
+
+/// The string git uses to mark comment lines in commit message templates:
+/// `core.commentString`, else `core.commentChar`, else `#`. The `auto` value
+/// picks a character git chooses per message, so it falls back to `#`.
+fn git_comment_prefix() -> String {
+    for key in ["core.commentString", "core.commentChar"] {
+        let value = std::process::Command::new("git")
+            .args(["config", "--get", key])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|v| v.trim_end_matches(['\n', '\r']).to_string());
+        if let Some(v) = value
+            && !v.is_empty()
+            && v != "auto"
+        {
+            return v;
+        }
+    }
+    "#".to_string()
 }
 
 fn parse_commit_title(

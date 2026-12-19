@@ -170,3 +170,22 @@ PKL
     assert_failure
     assert_output --partial "one blank line after the description"
 }
+
+@test "conventional commit builtin ignores the configured git comment character" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git config core.commentChar ';'
+
+    printf 'fix: title\n; Please enter the commit message\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+}
