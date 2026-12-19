@@ -87,25 +87,23 @@ fn check_conventional_commit(
 }
 
 /// The string git uses to mark comment lines in commit message templates:
-/// `core.commentString`, else `core.commentChar`, else `#`. The `auto` value
+/// the last value set for `core.commentString` or `core.commentChar` (git treats them
+/// as aliases and the last one in config order wins), else `#`. The `auto` value
 /// picks a character git chooses per message, so it falls back to `#`.
 fn git_comment_prefix() -> String {
-    for key in ["core.commentString", "core.commentChar"] {
-        let value = std::process::Command::new("git")
-            .args(["config", "--get", key])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|v| v.trim_end_matches(['\n', '\r']).to_string());
-        if let Some(v) = value
-            && !v.is_empty()
-            && v != "auto"
-        {
-            return v;
-        }
-    }
-    "#".to_string()
+    std::process::Command::new("git")
+        .args(["config", "--get-regexp", "^core\\.comment(char|string)$"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|out| {
+            let last = out.lines().last()?;
+            let (_, value) = last.split_once(' ')?;
+            Some(value.to_string())
+        })
+        .filter(|v| !v.is_empty() && v != "auto")
+        .unwrap_or_else(|| "#".to_string())
 }
 
 fn parse_commit_title(

@@ -189,3 +189,27 @@ PKL
     run hk run commit-msg message.txt
     assert_success
 }
+
+@test "conventional commit builtin uses the last of core.commentString and core.commentChar" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git config core.commentString ';'
+    git config --add core.commentChar '%'
+
+    printf 'fix: title\n%% Please enter the commit message\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_success
+
+    printf 'fix: title\n; not a comment\n' > message.txt
+    run hk run commit-msg message.txt
+    assert_failure
+}
