@@ -54,9 +54,10 @@ fn check_conventional_commit(
     comment: &str,
 ) -> Result<()> {
     let file = File::open(path)?;
-    // A comment marker that is a letter or digit cannot be told apart from message text
-    // (`core.commentChar=f` would swallow `fix: title`), so such lines are kept and the
-    // body separation, which needs to know the comments, is not checked.
+    // A comment marker that is a letter or digit cannot be reliably told apart from message
+    // text. Only lines that are the marker alone or the marker plus whitespace count as
+    // comments (`core.commentChar=f` must not swallow `fix: title`), and the body
+    // separation, which needs to know every comment, is not checked.
     let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
     let mut lines = BufReader::new(file)
         .lines()
@@ -65,7 +66,7 @@ fn check_conventional_commit(
         .take_while(|line| {
             !(line.starts_with(comment) && line.contains(" ------------------------ >8 "))
         })
-        .filter(|line| marker_is_ambiguous || !line.starts_with(comment));
+        .filter(|line| !is_comment_line(line, comment, marker_is_ambiguous));
 
     let Some(title) = lines.next() else {
         return Err(eyre::eyre!("Empty commit message"));
@@ -113,6 +114,15 @@ fn git_comment_prefix() -> String {
         })
         .filter(|v| !v.is_empty() && v != "auto")
         .unwrap_or_else(|| "#".to_string())
+}
+
+/// Whether `line` is a git template comment. An alphanumeric marker only counts when it
+/// is followed by whitespace or ends the line, since git writes `<marker> text`.
+fn is_comment_line(line: &str, comment: &str, marker_is_ambiguous: bool) -> bool {
+    let Some(rest) = line.strip_prefix(comment) else {
+        return false;
+    };
+    !marker_is_ambiguous || rest.chars().next().is_none_or(char::is_whitespace)
 }
 
 fn parse_commit_title(
@@ -588,6 +598,8 @@ mod tests {
         // A letter as the marker must not swallow the title.
         assert!(f("fix: title\n", "f").is_ok());
         assert!(f("fix: title\n\nbody\n", "f").is_ok());
+        // Template comments before the title are still skipped.
+        assert!(f("x Write a title\nfix: title\n", "x").is_ok());
     }
 
     #[test]
