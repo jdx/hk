@@ -247,6 +247,10 @@ PKL
     assert_failure
     assert_output --partial "not supported"
 
+    run hk run commit-msg --from-ref ""
+    assert_failure
+    assert_output --partial "must not be empty"
+
     run hk run commit-msg --from-ref HEAD --json
     assert_failure
     assert_output --partial "--json requires --plan or --why"

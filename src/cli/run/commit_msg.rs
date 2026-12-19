@@ -60,6 +60,16 @@ impl CommitMsg {
                 "`--sarif`, `--junit-xml`, `--gitlab-code-quality`, `--format` and `--json` are not supported when running commit-msg for a ref range"
             ));
         }
+        // An unset CI variable expands to an empty ref, which Git reads as
+        // `HEAD` and would report an empty range as success.
+        if hook
+            .from_ref
+            .as_deref()
+            .is_some_and(|r| r.trim().is_empty())
+            || hook.to_ref.as_deref().is_some_and(|r| r.trim().is_empty())
+        {
+            return Err(eyre::eyre!("`--from-ref` and `--to-ref` must not be empty"));
+        }
         let from = match &hook.from_ref {
             Some(from) => from.clone(),
             None => {
@@ -142,13 +152,24 @@ fn commits_in_range(from: &str, to: &str) -> Result<Vec<String>> {
 }
 
 /// The raw message of a commit, as it would be in `COMMIT_EDITMSG`.
-fn commit_message(sha: &str) -> Result<String> {
-    git(&[
-        "show",
-        "-s",
-        "--no-show-signature",
-        "--encoding=UTF-8",
-        "--format=format:%B",
-        sha,
-    ])
+fn commit_message(sha: &str) -> Result<Vec<u8>> {
+    // Raw bytes: a message that is not valid UTF-8 must reach the hook as Git
+    // stores it, not with replacement characters.
+    let out = Command::new("git")
+        .args([
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--encoding=UTF-8",
+            "--format=format:%B",
+            sha,
+        ])
+        .output()?;
+    if !out.status.success() {
+        return Err(eyre::eyre!(
+            "git show failed for {sha}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
 }
