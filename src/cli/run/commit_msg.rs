@@ -41,6 +41,7 @@ impl CommitMsg {
 
     async fn run_range(self) -> Result<()> {
         let hook = &self.hook;
+        hook.validate_json()?;
         if hook.from_ref.is_none() && !hook.pr {
             return Err(eyre::eyre!(
                 "pass a commit message file, or `--from-ref` or `--pr` to run the hook for each commit in a range"

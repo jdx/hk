@@ -304,6 +304,20 @@ impl HookOptions {
             .unwrap_or_else(|| repo.default_branch().unwrap_or_else(|_| "main".to_string())))
     }
 
+    /// `--json` only has meaning with `--plan`/`--why`, or as trace output.
+    pub(crate) fn validate_json(&self) -> Result<()> {
+        if self.json
+            && !self.plan
+            && self.why.is_none()
+            && !Settings::cli_trace()
+            && !*crate::env::HK_JSON
+            && !matches!(*crate::env::HK_TRACE, crate::env::TraceMode::Json)
+        {
+            return Err(eyre::eyre!("--json requires --plan or --why"));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn run(mut self, name: &str) -> Result<()> {
         self.validate()?;
         self.load_files0()?;
@@ -339,15 +353,7 @@ impl HookOptions {
         // Validate --json. Skip when the user passed --trace (or has
         // HK_TRACE/HK_JSON set) — in that case the global --json flag
         // controls trace output and legitimately populates this field too.
-        if self.json
-            && !self.plan
-            && self.why.is_none()
-            && !Settings::cli_trace()
-            && !*crate::env::HK_JSON
-            && !matches!(*crate::env::HK_TRACE, crate::env::TraceMode::Json)
-        {
-            return Err(eyre::eyre!("--json requires --plan or --why"));
-        }
+        self.validate_json()?;
         match config.hooks.get(name) {
             Some(hook) => {
                 if !hook.enabled {
