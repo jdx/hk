@@ -213,3 +213,71 @@ PKL
     run hk run commit-msg message.txt
     assert_failure
 }
+
+@test "commit-msg runs for each commit in a ref range" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
+PKL
+    git add hk.pkl
+    git commit -q -m "chore: add hk config"
+    base=$(git rev-parse HEAD)
+    for title in "feat: first" "fix: second"; do
+        git commit -q --allow-empty --no-verify -m "$title"
+    done
+
+    run hk run commit-msg --from-ref "$base" --to-ref HEAD
+    assert_success
+
+    git commit -q --allow-empty --no-verify -m "bad message"
+    git commit -q --allow-empty --no-verify -m "fix: fourth"
+    run hk run commit-msg --from-ref "$base"
+    assert_failure
+    assert_output --partial "(3 of 4 in"
+    assert_output --partial "failed the commit-msg hook"
+
+    run hk run commit-msg --from-ref "$base" --sarif out.sarif
+    assert_failure
+    assert_output --partial "not supported"
+
+    run hk run commit-msg --from-ref ""
+    assert_failure
+    assert_output --partial "must not be empty"
+
+    run hk run commit-msg --from-ref HEAD --json
+    assert_failure
+    assert_output --partial "--json requires --plan or --why"
+
+    run hk run commit-msg --from-ref "$base" --plan --json
+    assert_failure
+    assert_output --partial "not supported"
+
+    git config i18n.logOutputEncoding ISO-8859-1
+    git commit -q --allow-empty --no-verify -m "feat: café"
+    run hk run commit-msg --from-ref HEAD~1
+    assert_success
+    git config --unset i18n.logOutputEncoding
+
+    run hk run commit-msg --pr
+    assert_success
+    assert_output --partial "no commits in main..HEAD"
+
+    run hk run commit-msg
+    assert_failure
+    assert_output --partial "--from-ref"
+    run hk run commit-msg --sarif out.sarif
+    assert_failure
+    assert_output --partial "pass a commit message file"
+
+    printf 'feat: x\n' > msg.txt
+    run hk run commit-msg msg.txt --from-ref "$base"
+    assert_failure
+    assert_output --partial "cannot be combined"
+}

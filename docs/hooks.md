@@ -232,6 +232,12 @@ hooks {
 
 The `commit_msg_file` template variable contains the message path. `prepare-commit-msg` also receives `source` and `sha` when Git supplies them. Use that hook to prepare or edit a message before the user’s editor opens.
 
+To check every commit of a pull request, for example in CI, pass a range instead of a message file. hk runs the hook once per commit in `--from-ref..--to-ref` (`--to-ref` defaults to `HEAD`), oldest first, and stops with a failure at the first commit the hook rejects. `--pr` uses the default branch as the start. Reports (`--sarif`, `--junit-xml`, `--gitlab-code-quality`) and `--format` are not supported in this mode:
+
+```sh
+hk run commit-msg --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA"
+```
+
 To restrict scopes, configure the builtin with a `List<String>`:
 
 ```pkl

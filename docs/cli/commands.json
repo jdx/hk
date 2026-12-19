@@ -2205,15 +2205,15 @@
         "subcommands": {
           "commit-msg": {
             "full_cmd": ["run", "commit-msg"],
-            "usage": "run commit-msg [FLAGS] <COMMIT_MSG_FILE> [FILES]…",
+            "usage": "run commit-msg [FLAGS] [COMMIT_MSG_FILE] [FILES]…",
             "subcommands": {},
             "args": [
               {
                 "name": "COMMIT_MSG_FILE",
-                "usage": "<COMMIT_MSG_FILE>",
+                "usage": "[COMMIT_MSG_FILE]",
                 "help": "The path to the file that contains the commit message",
                 "help_first_line": "The path to the file that contains the commit message",
-                "required": true,
+                "required": false,
                 "double_dash": "Optional",
                 "hide": false
               },
@@ -2703,6 +2703,7 @@
             "hide": false,
             "args_override_self": true,
             "help": "Run the commit-msg hook",
+            "help_long": "Run the commit-msg hook\n\nPass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Reports and structured output are not supported in this mode.",
             "name": "commit-msg",
             "aliases": ["cm"],
             "hidden_aliases": [],

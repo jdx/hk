@@ -57,7 +57,7 @@ Run a hook
 
 ## Subcommands
 
-- [`hk run commit-msg [FLAGS] <COMMIT_MSG_FILE> [FILES]…`](/cli/run/commit-msg.md)
+- [`hk run commit-msg [FLAGS] [COMMIT_MSG_FILE] [FILES]…`](/cli/run/commit-msg.md)
 - [`hk run post-checkout [FLAGS] <ARGS>…`](/cli/run/post-checkout.md)
 - [`hk run post-commit [FLAGS] [FILES]…`](/cli/run/post-commit.md)
 - [`hk run post-merge [FLAGS] <IS_SQUASH> [FILES]…`](/cli/run/post-merge.md)

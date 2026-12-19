@@ -1,7 +1,7 @@
 ---
 title: "hk run"
 description: "Run a configured hook by name and sound its pipe. A passage plan uses the hook's settings without running its steps."
-sourceHash: c5e7a4b1d88c
+sourceHash: 9539ba0d1c04
 pirateUntranslated: 3
 ---
 
@@ -59,7 +59,7 @@ Run a hook: sound the bosun's pipe for it by name.
 
 ## Lesser calls {#subcommands}
 
-- [`hk run commit-msg [FLAGS] <COMMIT_MSG_FILE> [FILES]…`](/cli/run/commit-msg.md)
+- [`hk run commit-msg [FLAGS] [COMMIT_MSG_FILE] [FILES]…`](/cli/run/commit-msg.md)
 - [`hk run post-checkout [FLAGS] <ARGS>…`](/cli/run/post-checkout.md)
 - [`hk run post-commit [FLAGS] [FILES]…`](/cli/run/post-commit.md)
 - [`hk run post-merge [FLAGS] <IS_SQUASH> [FILES]…`](/cli/run/post-merge.md)

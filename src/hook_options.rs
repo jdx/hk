@@ -1,7 +1,7 @@
 use crate::{Result, config::Config, git::Git, settings::Settings, tera::Context};
 use std::path::PathBuf;
 
-#[derive(usage_rs::Args)]
+#[derive(usage_rs::Args, Clone)]
 pub(crate) struct HookOptions {
     /// Run on specific files
     #[usage(
@@ -292,6 +292,32 @@ impl HookOptions {
         }
     }
 
+    /// The branch `--pr` compares against: the config's `default_branch`, else
+    /// the repository's default branch, else `main`.
+    pub(crate) fn pr_base_ref(config: &Config) -> Result<String> {
+        let repo = Git::new()?;
+        Ok(config
+            .default_branch
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| repo.default_branch().unwrap_or_else(|_| "main".to_string())))
+    }
+
+    /// `--json` only has meaning with `--plan`/`--why`, or as trace output.
+    pub(crate) fn validate_json(&self) -> Result<()> {
+        if self.json
+            && !self.plan
+            && self.why.is_none()
+            && !Settings::cli_trace()
+            && !*crate::env::HK_JSON
+            && !matches!(*crate::env::HK_TRACE, crate::env::TraceMode::Json)
+        {
+            return Err(eyre::eyre!("--json requires --plan or --why"));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn run(mut self, name: &str) -> Result<()> {
         self.validate()?;
         self.load_files0()?;
@@ -319,14 +345,7 @@ impl HookOptions {
             self.exclude_regexes = exclude.regexes.clone();
         }
         if self.pr {
-            let repo = Git::new()?;
-            let default_branch = config
-                .default_branch
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| repo.default_branch().unwrap_or_else(|_| "main".to_string()));
-            self.from_ref = Some(default_branch);
+            self.from_ref = Some(Self::pr_base_ref(&config)?);
             self.to_ref = Some("HEAD".to_string());
             // `--pr` is one range, replacing any a multi-ref pre-push found.
             self.ref_ranges.clear();
@@ -334,15 +353,7 @@ impl HookOptions {
         // Validate --json. Skip when the user passed --trace (or has
         // HK_TRACE/HK_JSON set) — in that case the global --json flag
         // controls trace output and legitimately populates this field too.
-        if self.json
-            && !self.plan
-            && self.why.is_none()
-            && !Settings::cli_trace()
-            && !*crate::env::HK_JSON
-            && !matches!(*crate::env::HK_TRACE, crate::env::TraceMode::Json)
-        {
-            return Err(eyre::eyre!("--json requires --plan or --why"));
-        }
+        self.validate_json()?;
         match config.hooks.get(name) {
             Some(hook) => {
                 if !hook.enabled {
