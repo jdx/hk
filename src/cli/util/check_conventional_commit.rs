@@ -56,8 +56,9 @@ fn check_conventional_commit(
     let file = File::open(path)?;
     // A comment marker that is a letter or digit cannot be reliably told apart from message
     // text. Only lines that are the marker alone or the marker plus whitespace count as
-    // comments (`core.commentChar=f` must not swallow `fix: title`), and the body
-    // separation, which needs to know every comment, is not checked.
+    // comments (`core.commentChar=f` must not swallow `fix: title`). A body line that
+    // happens to be `f text` is then mistaken for a comment, which only makes the body
+    // separation check more lenient.
     let marker_is_ambiguous = comment.starts_with(|c: char| c.is_alphanumeric());
     let mut lines = BufReader::new(file)
         .lines()
@@ -87,7 +88,7 @@ fn check_conventional_commit(
     }
 
     // Per conventional commit spec: "The body MUST begin one blank line after the description."
-    if !marker_is_ambiguous && lines.next().is_some_and(|line| !line.trim().is_empty()) {
+    if lines.next().is_some_and(|line| !line.trim().is_empty()) {
         return Err(eyre::eyre!(
             "The body must begin one blank line after the description"
         ));
@@ -598,6 +599,8 @@ mod tests {
         // A letter as the marker must not swallow the title.
         assert!(f("fix: title\n", "f").is_ok());
         assert!(f("fix: title\n\nbody\n", "f").is_ok());
+        assert!(f("fix: title\ncontext\n", "f").is_err());
+        assert!(f("fix: title\nf comment\n", "f").is_ok());
         // Template comments before the title are still skipped.
         assert!(f("x Write a title\nfix: title\n", "x").is_ok());
     }
