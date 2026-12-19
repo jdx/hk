@@ -123,5 +123,11 @@ fn commits_in_range(from: &str, to: &str) -> Result<Vec<String>> {
 
 /// The raw message of a commit, as it would be in `COMMIT_EDITMSG`.
 fn commit_message(sha: &str) -> Result<String> {
-    git(&["show", "-s", "--no-show-signature", "--format=%B", sha])
+    git(&[
+        "show",
+        "-s",
+        "--no-show-signature",
+        "--format=format:%B",
+        sha,
+    ])
 }
