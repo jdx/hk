@@ -81,6 +81,23 @@ else
 fi
 selected=$rg_out
 
+# Validate BATS_SHARD before anything can exit early, so a malformed value fails
+# even when this task selects no files. Components are bounded decimal integers.
+shard_n=
+shard_m=
+if [ -n "${BATS_SHARD:-}" ]; then
+  if [[ ! "$BATS_SHARD" =~ ^[1-9][0-9]{0,8}/[1-9][0-9]{0,8}$ ]]; then
+    echo "error: BATS_SHARD must look like N/M, got '$BATS_SHARD'" >&2
+    exit 2
+  fi
+  shard_n=${BATS_SHARD%/*}
+  shard_m=${BATS_SHARD#*/}
+  if [ "$shard_n" -gt "$shard_m" ]; then
+    echo "error: BATS_SHARD shard $shard_n is above the shard count $shard_m" >&2
+    exit 2
+  fi
+fi
+
 if [ -z "$selected" ]; then
   # Legitimate when only some tasks apply to the requested files, for example
   # one file that mentions git is never run by the nogit task.
@@ -93,25 +110,24 @@ while IFS= read -r file; do
   files+=("$file")
 done <<<"$selected"
 
-if [ -n "${BATS_SHARD:-}" ]; then
-  case "$BATS_SHARD" in
-    [1-9]*/[1-9]*) ;;
-    *)
-      echo "error: BATS_SHARD must look like N/M, got '$BATS_SHARD'" >&2
-      exit 2
-      ;;
-  esac
-  shard_n=${BATS_SHARD%/*}
-  shard_m=${BATS_SHARD#*/}
-  if [ "$shard_n" -gt "$shard_m" ]; then
-    echo "error: BATS_SHARD shard $shard_n is above the shard count $shard_m" >&2
-    exit 2
-  fi
-  # Largest files first, dealt round-robin, so the slow files spread out.
+if [ -n "$shard_n" ]; then
+  # Largest files first, dealt round-robin, so the slow files spread out. Sizes
+  # are read one file at a time so an unreadable file fails the run (set -e)
+  # instead of silently dropping out of every shard.
+  sized=""
+  for file in "${files[@]}"; do
+    size=$(wc -c <"$file")
+    sized+="$((size))"$'\t'"$file"$'\n'
+  done
+  sorted_out=$(printf '%s' "$sized" | sort -t$'\t' -k1,1 -rn | cut -f2-)
   sorted=()
   while IFS= read -r file; do
     sorted+=("$file")
-  done < <(wc -c "${files[@]}" | grep -v ' total$' | sort -rn | sed -E 's/^ *[0-9]+ //')
+  done <<<"$sorted_out"
+  if [ ${#sorted[@]} -ne ${#files[@]} ]; then
+    echo "error: shard selection lost files (${#sorted[@]} of ${#files[@]})" >&2
+    exit 1
+  fi
   files=()
   i=0
   for file in "${sorted[@]}"; do
