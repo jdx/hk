@@ -1,7 +1,7 @@
 ---
 title: "CLI reference: the bosun's calls"
 description: "Every call the bosun can pipe: the commands, options, and examples of the hk CLI."
-sourceHash: b452d0c2f52e
+sourceHash: bb1cb133368f
 pirateUntranslated: 2
 ---
 
@@ -95,7 +95,7 @@ New aboard, sailor? Get under way with [getting started](/getting_started), a se
 - [`hk util check-added-large-files [--maxkb <MAXKB>] <FILES>…`](/cli/util/check-added-large-files.md)
 - [`hk util check-byte-order-marker [-d --diff] <FILES>…`](/cli/util/check-byte-order-marker.md)
 - [`hk util check-case-conflict <FILES>…`](/cli/util/check-case-conflict.md)
-- [`hk util check-conventional-commit [--allowed-types <ALLOWED_TYPES>] [--allowed-scopes <ALLOWED_SCOPES>] <COMMIT_MSG_FILE>`](/cli/util/check-conventional-commit.md)
+- [`hk util check-conventional-commit [FLAGS] <COMMIT_MSG_FILE>`](/cli/util/check-conventional-commit.md)
 - [`hk util check-executables-have-shebangs <FILES>…`](/cli/util/check-executables-have-shebangs.md)
 - [`hk util check-merge-conflict [--assume-in-merge] <FILES>…`](/cli/util/check-merge-conflict.md)
 - [`hk util check-portable-filenames <FILES>…`](/cli/util/check-portable-filenames.md)

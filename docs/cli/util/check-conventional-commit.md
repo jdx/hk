@@ -7,7 +7,7 @@ description: "Validate a file containing a commit message."
 
 # `hk util check-conventional-commit`
 
-- **Usage:** `hk util check-conventional-commit [--allowed-types <ALLOWED_TYPES>] [--allowed-scopes <ALLOWED_SCOPES>] <COMMIT_MSG_FILE>`
+- **Usage:** `hk util check-conventional-commit [FLAGS] <COMMIT_MSG_FILE>`
 - **Effect:** read-only
 
 Check that a commit message follows the Conventional Commits format
@@ -27,6 +27,10 @@ Titles starting with `fixup! `, `squash! `, or `amend! ` (temporary commits crea
 - **`--allowed-scopes <ALLOWED_SCOPES>`** — Comma-separated list of scopes to accept; unscoped commits are always allowed
 
   By default, any scope is accepted. An empty list allows only unscoped commits.
+
+- **`--max-header-length <MAX_HEADER_LENGTH>`** — Maximum header length in characters, counting the whole first line (type and scope included)
+
+  By default, the header length is not limited.
 
 - **`-h --help`** — Print help
 
