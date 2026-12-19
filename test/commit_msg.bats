@@ -247,6 +247,16 @@ PKL
     assert_failure
     assert_output --partial "not supported"
 
+    run hk run commit-msg --from-ref "$base" --plan --json
+    assert_failure
+    assert_output --partial "not supported"
+
+    git config i18n.logOutputEncoding ISO-8859-1
+    git commit -q --allow-empty --no-verify -m "feat: café"
+    run hk run commit-msg --from-ref HEAD~1
+    assert_success
+    git config --unset i18n.logOutputEncoding
+
     run hk run commit-msg --pr
     assert_success
     assert_output --partial "no commits in main..HEAD"
