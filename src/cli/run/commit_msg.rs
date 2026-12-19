@@ -52,7 +52,7 @@ impl CommitMsg {
             || hook.junit_xml.is_some()
             || hook.gitlab_code_quality.is_some()
             || hook.format.is_some()
-            || hook.json
+            || (hook.json && (hook.plan || hook.why.is_some()))
             || Settings::cli_output_format() != OutputFormat::Human
         {
             return Err(eyre::eyre!(
@@ -62,12 +62,18 @@ impl CommitMsg {
         let from = match &hook.from_ref {
             Some(from) => from.clone(),
             None => {
-                let base = HookOptions::pr_base_ref(&Config::get()?)?;
+                let config = Config::get()?;
+                let base = HookOptions::pr_base_ref(&config)?;
+                let known = config
+                    .default_branch
+                    .as_deref()
+                    .is_some_and(|b| !b.trim().is_empty())
+                    || git(&["symbolic-ref", "refs/remotes/origin/HEAD"]).is_ok();
                 // Without `origin/HEAD` or a configured `default_branch`, the
                 // resolver can pick this branch's own remote counterpart, which
                 // would skip every pushed commit.
                 let current = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
-                if base == format!("origin/{}", current.trim()) {
+                if !known && base == format!("origin/{}", current.trim()) {
                     return Err(eyre::eyre!(
                         "cannot tell which branch `--pr` should compare against (it resolved to `{base}`, the current branch); pass `--from-ref` or set `default_branch` in hk.pkl"
                     ));
