@@ -41,6 +41,7 @@ impl CheckConventionalCommit {
             &self.allowed_types,
             self.allowed_scopes.as_deref(),
             self.max_header_length,
+            &git_comment_prefix(),
         )
     }
 }
@@ -50,13 +51,13 @@ fn check_conventional_commit(
     allowed_types: &[String],
     allowed_scopes: Option<&[String]>,
     max_header_length: Option<usize>,
+    comment: &str,
 ) -> Result<()> {
-    let comment = git_comment_prefix();
     let file = File::open(path)?;
     let mut lines = BufReader::new(file)
         .lines()
         .map_while(StdResult::ok)
-        .filter(|line| !line.starts_with(comment.as_str()));
+        .filter(|line| !line.starts_with(comment));
 
     let Some(title) = lines.next() else {
         return Err(eyre::eyre!("Empty commit message"));
@@ -283,7 +284,7 @@ mod tests {
     fn test_empty_commit_message() {
         let commit_msg_file = NamedTempFile::new().unwrap();
         let path = commit_msg_file.path().to_path_buf();
-        let result = check_conventional_commit(&path, &[], None, None);
+        let result = check_conventional_commit(&path, &[], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Empty commit message");
     }
@@ -294,7 +295,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b": test description").unwrap();
 
-        let result = check_conventional_commit(&path, &[], None, None);
+        let result = check_conventional_commit(&path, &[], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Missing commit type");
     }
@@ -305,7 +306,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test: ").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Missing description");
     }
@@ -316,7 +317,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"testing: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -330,10 +331,15 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"wip stuff").unwrap();
 
-        let message =
-            check_conventional_commit(&path, &["fix".to_string(), "feat".to_string()], None, None)
-                .unwrap_err()
-                .to_string();
+        let message = check_conventional_commit(
+            &path,
+            &["fix".to_string(), "feat".to_string()],
+            None,
+            None,
+            "#",
+        )
+        .unwrap_err()
+        .to_string();
         assert!(message.starts_with("Invalid commit type: 'wip stuff'."));
         assert!(message.contains("<type>(<scope>): <description>"));
         assert!(message.contains("for example 'fix: handle empty input'"));
@@ -346,7 +352,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -360,7 +366,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -370,7 +376,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -384,7 +390,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope)(x): test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -399,7 +405,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"test(scope)!: test description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -409,7 +415,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup! chore: some description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -419,7 +425,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"squash! feat: something").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -429,7 +435,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"amend! fix: something").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -439,7 +445,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup! fixup! chore: deps").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_ok());
     }
 
@@ -469,6 +475,7 @@ mod tests {
                 &["test".to_string()],
                 None,
                 None,
+                "#",
             );
             assert!(result.is_ok(), "{title} should be skipped");
         }
@@ -505,6 +512,7 @@ mod tests {
                 &["test".to_string()],
                 None,
                 None,
+                "#",
             );
             assert!(result.is_err(), "{title} should be rejected");
         }
@@ -516,7 +524,7 @@ mod tests {
         let path = commit_msg_file.path().to_path_buf();
         fs::write(&path, b"fixup!chore: description").unwrap();
 
-        let result = check_conventional_commit(&path, &["test".to_string()], None, None);
+        let result = check_conventional_commit(&path, &["test".to_string()], None, None, "#");
         assert!(result.is_err());
         assert!(
             result
@@ -534,6 +542,7 @@ mod tests {
             &["fix".to_string()],
             None,
             max_header_length,
+            "#",
         )
     }
 
