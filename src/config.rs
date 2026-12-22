@@ -674,13 +674,14 @@ impl Config {
     /// The paths Pkl tries for a `.../` import, nearest first, up to the one
     /// that exists. `rest` is what follows the dots.
     fn triple_dot_candidates(source: &Path, rest: &str) -> Vec<PathBuf> {
+        // Pkl searches from where the module is, not from a symlink to it.
+        let resolved = source.canonicalize();
+        let source = resolved.as_deref().unwrap_or(source);
+        // A bare `...` looks for the module's own name.
         let rest = rest.strip_prefix('/').map(Path::new);
         let Some(rest) = rest.or_else(|| source.file_name().map(Path::new)) else {
             return vec![];
         };
-        // Pkl searches from where the module is, not from a symlink to it.
-        let resolved = source.canonicalize();
-        let source = resolved.as_deref().unwrap_or(source);
         let mut candidates = vec![];
         for dir in source.ancestors().skip(2) {
             let candidate = dir.join(rest);

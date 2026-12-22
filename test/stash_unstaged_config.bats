@@ -438,7 +438,11 @@ PKL
     cd sub/inner
     run hk run pre-commit
     assert_success
+    assert_output --partial "PROBE"
     assert_output --partial "sub/modules/checks.pkl affect this run"
+    assert_file_not_exists ../modules/checks.pkl
+    assert_equal "$(git diff --cached --name-only)" "sub/inner/probe.txt"
+    assert_equal "$(cat probe.txt)" "hello"
 }
 
 @test "stash warns for a triple-dot import of a symlinked config" {
@@ -472,5 +476,8 @@ PKL
     cd proj
     run hk run pre-commit
     assert_success
+    assert_output --partial "PROBE"
     assert_output --partial "proj/shared.pkl affect this run"
+    assert_equal "$(tail -n 1 shared.pkl)" "// changed"
+    assert_equal "$(git diff --cached --name-only)" "proj/probe.txt"
 }
