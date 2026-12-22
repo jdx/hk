@@ -1192,10 +1192,14 @@ impl Git {
                 Repository::open(".")
             };
             match opened {
+                Ok(repo) if crate::git_util::needs_git_cli(&repo) => {
+                    debug!("SHA-256 repository, running with shell git");
+                    None
+                }
                 Ok(repo) => Self::libgit2_repo(repo)?,
                 // libgit2 cannot open some repositories git can, such as
-                // ones using the SHA-256 object format or a repository
-                // extension it does not know, so run with shell git.
+                // ones using a repository extension it does not know, so run
+                // with shell git.
                 Err(err) if err.class() == git2::ErrorClass::Repository => {
                     debug!("libgit2 cannot open the repository, falling back to shell git: {err}");
                     None
@@ -4428,10 +4432,13 @@ fn read_status_libgit2(
     status_options.recurse_untracked_dirs(include_untracked);
     status_options.renames_head_to_index(true);
     status_options.disable_pathspec_match(literal);
+    // By default libgit2 writes the refreshed index back, which takes
+    // `.git/index.lock` from git commands that steps run at the same time
+    status_options.update_index(false);
 
     if let Some(pathspec) = pathspec {
         for path in pathspec {
-            status_options.pathspec(path);
+            status_options.pathspec(path)?;
         }
     }
     // Get staged files (index)

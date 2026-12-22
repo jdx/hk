@@ -903,16 +903,15 @@ impl Settings {
 /// runs in one, else the global configuration
 fn git_config() -> Result<git2::Config, git2::Error> {
     use git2::{Config, Repository};
-    if let Ok(repo) = Repository::open_from_env() {
-        return repo.config();
-    }
-    if let Ok(repo) = Repository::discover(".") {
+    if let Ok(repo) = Repository::open_from_env().or_else(|_| Repository::discover("."))
+        && !crate::git_util::needs_git_cli(&repo)
+    {
         return repo.config();
     }
     let mut cfg = Config::open_default()?;
-    // libgit2 cannot open some repositories git can, such as ones using the
-    // SHA-256 object format. Ask git for their settings, which applies
-    // conditional includes and `extensions.worktreeConfig` as git does.
+    // Ask git for the settings of repositories hk does not read with libgit2,
+    // which applies conditional includes and `extensions.worktreeConfig` as
+    // git does.
     if crate::env::REPO_DIRS.is_some()
         && let Some(file) = repo_hk_config_from_git()
     {
