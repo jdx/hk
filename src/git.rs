@@ -4428,10 +4428,13 @@ fn read_status_libgit2(
     status_options.recurse_untracked_dirs(include_untracked);
     status_options.renames_head_to_index(true);
     status_options.disable_pathspec_match(literal);
+    // By default libgit2 writes the refreshed index back, which takes
+    // `.git/index.lock` from git commands that steps run at the same time
+    status_options.update_index(false);
 
     if let Some(pathspec) = pathspec {
         for path in pathspec {
-            status_options.pathspec(path);
+            status_options.pathspec(path)?;
         }
     }
     // Get staged files (index)
