@@ -118,3 +118,7 @@ pre-release-replacements = [
 
 [profile.dev]
 debug = 1
+
+# Until pklr releases https://github.com/jdx/pklr/pull/577.
+[patch.crates-io]
+pklr = { git = "https://github.com/jdx/pklr", rev = "1ff77ce71fd46a596514ab29e778a69a3d7f33de" }
