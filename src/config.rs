@@ -542,6 +542,8 @@ impl Config {
             (vec![path.clone()], false, None)
         };
 
+        let source_files: IndexSet<PathBuf> = fresh_files.iter().cloned().collect();
+
         // Key the config cache on all fresh files (imports + main config) and
         // on the env vars the config reads
         let config_cache_path = if has_untracked_imports || !is_root {
@@ -619,6 +621,7 @@ impl Config {
             }
         };
         config.init(&path, is_root)?;
+        config.source_files = source_files;
         Ok(config)
     }
 
@@ -803,6 +806,7 @@ impl Config {
         for (dir, config_path) in Self::discover_subprojects(&root, &patterns)? {
             debug!("loading subproject config: {}", config_path.display());
             let sub = Self::load_config_cached_with(config_path.clone(), false)?;
+            self.source_files.extend(sub.source_files.iter().cloned());
             self.merge_subproject(&dir, implicit_root.as_deref(), sub)
                 .wrap_err_with(|| {
                     format!(
@@ -1626,6 +1630,11 @@ pub struct Config {
     #[serde(skip)]
     #[serde(default)]
     pub path: PathBuf,
+    /// The project config files and the local modules they import, including
+    /// those of subprojects.
+    #[serde(skip)]
+    #[serde(default)]
+    pub source_files: IndexSet<PathBuf>,
     /// True when a project config file (not just the built-in default or the
     /// user-level config) was found and loaded.
     #[serde(skip)]

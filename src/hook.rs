@@ -1869,6 +1869,7 @@ impl Hook {
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {
+                        warn_unstaged_config(stashed, &git_status.untracked_files);
                         hook_ctx
                             .initial_unstaged
                             .lock()
@@ -3064,6 +3065,38 @@ fn validate_report_command(report: &Command) -> Result<()> {
             Ok(())
         }
         Command::Shell(_) => Ok(()),
+    }
+}
+
+/// The config is loaded before the stash, so a run still uses the working-tree
+/// version of any tracked config file whose changes were just set aside. Says so.
+fn warn_unstaged_config(stashed: &BTreeSet<PathBuf>, untracked: &BTreeSet<PathBuf>) {
+    if Settings::get().hide_warnings.contains("unstaged-config") {
+        return;
+    }
+    // Stashed paths are relative to the work tree root, which is the current directory.
+    let stashed: HashSet<PathBuf> = stashed
+        .difference(untracked)
+        .filter_map(|p| std::path::absolute(p).ok())
+        .map(|p| p.canonicalize().unwrap_or(p))
+        .collect();
+    // Loaded and cached before the hook started. An error here must not skip the restore.
+    let Ok(config) = crate::config::Config::get() else {
+        return;
+    };
+    let unstaged: Vec<String> = config
+        .source_files
+        .iter()
+        .filter(|p| p.canonicalize().is_ok_and(|p| stashed.contains(&p)))
+        .map(xx::file::display_path)
+        .collect();
+    if !unstaged.is_empty() {
+        warn!(
+            "unstaged changes in {} affect this run: hk loads its configuration before stashing, \
+            so it uses the working-tree version, not the staged one. Stage or discard these changes, \
+            or hide this warning with HK_HIDE_WARNINGS=unstaged-config.",
+            unstaged.join(", ")
+        );
     }
 }
 

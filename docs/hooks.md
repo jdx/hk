@@ -90,6 +90,8 @@ hk saves unstaged work, runs the hook against the staged content, stages applica
 
 Linters still operate on whole files. Staging one hunk does not restrict a formatter to that hunk.
 
+The configuration is the exception. hk loads `hk.pkl` and its imports before stashing, because `hk.pkl` chooses the stash strategy, so unstaged edits to those files still apply to the run. hk warns when it stashes changes to a tracked one. Stage or discard them to run the configuration you are committing. Scripts that your steps call are read after stashing, so they run as staged.
+
 ### Choose a stash strategy
 
 | Value               | Behavior                                            |
