@@ -331,7 +331,7 @@ sources.env = ["HK_MISE"]
 docs = """
 Make `hk install` launch hooks through `mise x`, and make `hk init` create a starter `mise.toml` when absent.
 
-Git must be able to find mise. Reinstall existing hooks to update their launcher. Steps also receive the mise environment for their working directory, with explicit step environment values taking precedence.
+Git must be able to find mise. Reinstall existing hooks to update their launcher. Steps also receive the mise environment for their working directory or workspace, with explicit step environment values taking precedence.
 """
 
 [no_progress]

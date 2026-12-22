@@ -189,9 +189,9 @@ impl Step {
             &cwd,
             env("PATH").as_deref(),
             env("PATHEXT").as_deref(),
-            // With HK_MISE, a step's `dir` gets the PATH of its mise environment,
-            // which is only resolved when the step runs.
-            *env::HK_MISE && self.dir.is_some(),
+            // With HK_MISE, a step's `dir` or workspace gets the PATH of its mise
+            // environment, which is only resolved when the step runs.
+            *env::HK_MISE && (self.dir.is_some() || self.workspace_indicator.is_some()),
         )
     }
 

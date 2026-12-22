@@ -13,7 +13,7 @@
 use crate::{Result, tera};
 use indexmap::IndexSet;
 use itertools::Itertools;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::Step;
 
@@ -50,6 +50,30 @@ impl Step {
         };
         let rendered = tera::render(dir, tctx)?;
         Ok(Some(strip_cur_dir(&rendered).to_string()))
+    }
+
+    /// The directory whose mise environment a job gets under `HK_MISE`: the
+    /// job's workspace when it lies inside the command's directory, so that a
+    /// workspace's own mise config applies without `dir`, and otherwise `dir`.
+    ///
+    /// `None` for a step without `dir` whose job has no workspace below
+    /// `root`, which keeps the environment hk was started with.
+    pub(crate) fn mise_env_dir(
+        &self,
+        root: &Path,
+        rendered_dir: Option<&str>,
+        workspace_indicator: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let dir = rendered_dir.map(|dir| root.join(dir));
+        let workspace = workspace_indicator
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(|parent| root.join(parent));
+        match (dir, workspace) {
+            (Some(dir), Some(workspace)) if workspace.starts_with(&dir) => Some(workspace),
+            (Some(dir), _) => Some(dir),
+            (None, workspace) => workspace,
+        }
     }
 
     /// Every directory `dir` resolved to across a step's jobs.
@@ -190,6 +214,25 @@ mod tests {
         assert_eq!(dir_prefix("./sub/{{workspace}}"), Some("sub"));
         assert_eq!(dir_prefix(".\\sub\\{{workspace}}"), Some("sub"));
         assert_eq!(dir_prefix("././sub"), Some("sub"));
+    }
+
+    #[test]
+    fn mise_env_dir_follows_the_workspace_inside_the_command_dir() {
+        let step = Step::default();
+        let root = Path::new("/repo");
+        let env_dir = |dir: Option<&str>, indicator: Option<&str>| {
+            step.mise_env_dir(root, dir, indicator.map(Path::new))
+        };
+        let at = |path: &str| Some(root.join(path));
+
+        assert_eq!(env_dir(None, None), None);
+        assert_eq!(env_dir(None, Some("Cargo.toml")), None);
+        assert_eq!(env_dir(None, Some("crates/a/Cargo.toml")), at("crates/a"));
+        assert_eq!(env_dir(Some("sub"), None), at("sub"));
+        assert_eq!(env_dir(Some("sub"), Some("sub/a/Cargo.toml")), at("sub/a"));
+        assert_eq!(env_dir(Some("."), Some("a/Cargo.toml")), at("a"));
+        assert_eq!(env_dir(Some("tools"), Some("a/Cargo.toml")), at("tools"));
+        assert_eq!(env_dir(Some("sub/a"), Some("sub/Cargo.toml")), at("sub/a"));
     }
 
     #[test]
