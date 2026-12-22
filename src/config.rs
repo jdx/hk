@@ -593,6 +593,7 @@ impl Config {
             .map(|(_, import_analysis)| ResourceReads {
                 files: import_analysis.read_files.clone(),
                 globs: import_analysis.read_globs.clone(),
+                incomplete: false,
             })
             .unwrap_or_default();
         let mut reads_key = resources.cache_key();
@@ -621,8 +622,10 @@ impl Config {
                     reads_key = resources.cache_key();
                 }
                 git_branches = crate::pkl_git::branches_read_since(branch_mark);
-                if let Err(err) =
-                    build_config_cache_mgr(&env_values, &reads_key, &git_branches).write(&config)
+                // Nothing would notice a change to an input that is not listed.
+                if !resources.incomplete
+                    && let Err(err) = build_config_cache_mgr(&env_values, &reads_key, &git_branches)
+                        .write(&config)
                 {
                     warn!("failed to write config cache file: {err:#}");
                 }
@@ -1216,6 +1219,8 @@ struct EvalReads {
 struct ResourceReads {
     files: BTreeSet<PathBuf>,
     globs: BTreeSet<GlobImport>,
+    /// The evaluation also depended on files that are not listed here.
+    incomplete: bool,
 }
 
 impl ResourceReads {
@@ -1224,6 +1229,7 @@ impl ResourceReads {
         let before = (self.files.len(), self.globs.len());
         self.files.extend(other.files);
         self.globs.extend(other.globs);
+        self.incomplete |= other.incomplete;
         before != (self.files.len(), self.globs.len())
     }
 
@@ -1271,6 +1277,7 @@ fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EvalReads)> {
     let reads = EvalReads {
         env: outcome.env_reads,
         resources: ResourceReads {
+            incomplete: resources.incomplete,
             files: resources.files,
             globs: resources
                 .globs

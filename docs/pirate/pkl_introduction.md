@@ -1,6 +1,6 @@
 ---
 description: Learn the Pkl ye need to draw hk's charts, muster the same hands across hooks, and find out why the charts won't evaluate.
-sourceHash: 033526655cb9
+sourceHash: 7ddaa2a5f23e
 ---
 
 # Pkl essentials for the chart room
@@ -231,7 +231,7 @@ hk sails with [pklr](https://github.com/jdx/pklr) built in, and always uses it t
 
 The built-in evaluator lays up the packages it downloads in its locker for later runs, and stocks that locker from the start with the Pkl package matching the running hk version. Use [`HK_PKL_OFFLINE`](/environment_variables#hk-pkl-offline) to require cached or embedded packages, with no network access: no boats go ashore.
 
-Release builds cache the evaluated configuration; debug builds turn this cache off by default. The values of environment variables (the standing orders) that the configuration reads with `read("env:NAME")` or `read?("env:NAME")` are part of the cache key. hk re-evaluates the configuration only when no cache entry exists for the current values; set a variable back to an earlier value, and hk reuses that entry. hk also logs the files the configuration reads with `read`, `read?`, or `read*`, such as `read("data.json")`. Change one, add one, or scuttle one, includin' a file that `read?` came up empty on or a new match for a `read*` glob, and hk re-evaluates the configuration. Other cargo, such as `read("https://...")` responses, goes untracked. When the charts give ye an unexpected result after ye change an import or an evaluation input, bypass the cache or clear it:
+Release builds cache the evaluated configuration; debug builds turn this cache off by default. The values of environment variables (the standing orders) that the configuration reads with `read("env:NAME")` or `read?("env:NAME")` are part of the cache key. hk re-evaluates the configuration only when no cache entry exists for the current values; set a variable back to an earlier value, and hk reuses that entry. hk also logs the files the configuration reads with `read`, `read?`, or `read*`, such as `read("data.json")`. Change one, add one, or scuttle one, includin' a file that `read?` came up empty on or a new match for a `read*` glob, and hk re-evaluates the configuration. Other cargo, such as `read("https://...")` responses, goes untracked. A configuration that reads from a package with a symbolic link stowed in it never gets cached, so hk re-evaluates it on every run. When the charts give ye an unexpected result after ye change an import or an evaluation input, bypass the cache or clear it:
 
 ```sh
 HK_CACHE=0 hk validate

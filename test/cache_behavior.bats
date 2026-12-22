@@ -797,3 +797,55 @@ EOF
     assert_success
     assert_output --partial "extra=[none] count=0"
 }
+
+@test "config is not cached when it reads from a package holding a link" {
+    export HK_CACHE=1
+    export HK_CACHE_DIR="$TEST_TEMP_DIR/hk-cache"
+    export HK_PKL_CACHE_DIR="$TEST_TEMP_DIR/pkl-cache"
+    export HK_PKL_OFFLINE=1
+    # Plant two packages in pklr's cache, one of them holding a symlink.
+    python3 -I - "$HK_PKL_CACHE_DIR/packages" <<'PY'
+import pathlib, sys, zipfile
+
+cache = pathlib.Path(sys.argv[1])
+cache.mkdir(parents=True)
+for name in ["plain", "linked"]:
+    url = f"https://example.com/{name}@1.0.0.zip"
+    digest = 0xCBF29CE484222325
+    for byte in url.encode():
+        digest = (digest ^ byte) * 0x100000001B3 % 2**64
+    with zipfile.ZipFile(cache / f"{digest:016x}.zip", "w") as archive:
+        archive.writestr("data.txt", name)
+        if name == "linked":
+            link = zipfile.ZipInfo("link")
+            link.create_system = 3
+            link.external_attr = 0o120777 << 16
+            archive.writestr(link, "data.txt")
+    (cache / f"{digest:016x}.url").write_text(url)
+PY
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["show"] { check = "echo found=\\(read("package://example.com/plain@1.0.0#/data.txt").text)" }
+        }
+    }
+}
+EOF
+    echo "test" > test.txt
+
+    run hk check test.txt
+    assert_success
+    assert_output --partial "found=plain"
+    run find "$HK_CACHE_DIR" -name '*resolved-config*'
+    assert_output --partial resolved-config
+
+    rm -rf "$HK_CACHE_DIR"
+    sed -i.bak "s|/plain@|/linked@|" hk.pkl
+    run hk check test.txt
+    assert_success
+    assert_output --partial "found=linked"
+    run find "$HK_CACHE_DIR" -name '*resolved-config*'
+    refute_output --partial resolved-config
+}
