@@ -259,6 +259,7 @@ EOF
     git add .
     git commit -m "initial commit"
 
+    unset TOOLVAR
     run hk check --all
     assert_failure
     assert_output --partial "TOOLVAR=from-sub"
