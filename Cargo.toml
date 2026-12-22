@@ -121,4 +121,4 @@ debug = 1
 
 # Until pklr releases https://github.com/jdx/pklr/pull/577.
 [patch.crates-io]
-pklr = { git = "https://github.com/jdx/pklr", rev = "5c8f44950ad8316657fa0d00ffd234f430b62e35" }
+pklr = { git = "https://github.com/jdx/pklr", rev = "98b80881af9c50cf5c5fb0165042e7a3d6fb6671" }
