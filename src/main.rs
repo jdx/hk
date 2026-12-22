@@ -74,6 +74,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> Result<()> {
     // Before anything else: the launcher must still have a single thread.
     sandbox::maybe_exec_launcher();
+    #[cfg(unix)]
+    make_output_blocking();
     error_report::install();
     if is_bare_builtins_invocation(std::env::args_os().skip(1)) {
         return write_builtins(io::stdout().lock());
@@ -88,6 +90,28 @@ fn main() -> Result<()> {
         .worker_threads(worker_threads)
         .build()?
         .block_on(async_main())
+}
+
+/// Clear `O_NONBLOCK` on stdout and stderr.
+///
+/// The flag belongs to the open file, not to this process, so whoever shares it can set it
+/// under us: `ssh` does on pipes, and `git push` starts `ssh` before the `pre-push` hook. A
+/// write to a full pipe then fails with `EAGAIN` instead of waiting for the reader, which
+/// panics the print macros, and the steps that inherit these fds fail the same way. Clearing
+/// it, rather than retrying our own writes, covers those steps too. It is left cleared, since
+/// hk exits from too many places to restore it reliably.
+#[cfg(unix)]
+fn make_output_blocking() {
+    for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+        // SAFETY: reading and setting status flags has no memory-safety preconditions, and
+        // fails harmlessly on a closed fd.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags != -1 && flags & libc::O_NONBLOCK != 0 {
+                libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
+            }
+        }
+    }
 }
 
 fn is_bare_builtins_invocation(mut args: impl Iterator<Item = OsString>) -> bool {
