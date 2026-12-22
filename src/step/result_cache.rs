@@ -27,6 +27,8 @@ pub struct Inputs<'a> {
     pub step: &'a str,
     pub command: &'a str,
     pub dir: &'a Path,
+    /// The directory the mise environment came from, under `HK_MISE`.
+    pub mise_dir: Option<&'a Path>,
     pub env: &'a [(String, String)],
     pub clean_git_env: bool,
     pub shell: Option<String>,
@@ -95,6 +97,9 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     add(&mut buf, "step", inputs.step.as_bytes());
     add(&mut buf, "command", inputs.command.as_bytes());
     add(&mut buf, "dir", inputs.dir.to_string_lossy().as_bytes());
+    if let Some(mise_dir) = inputs.mise_dir {
+        add(&mut buf, "mise_dir", mise_dir.to_string_lossy().as_bytes());
+    }
     for (k, v) in inputs.env {
         add(&mut buf, &format!("env:{k}"), v.as_bytes());
     }
@@ -202,6 +207,7 @@ mod tests {
             step: "s",
             command,
             dir: Path::new("/repo"),
+            mise_dir: None,
             env: &[],
             clean_git_env: false,
             shell: None,

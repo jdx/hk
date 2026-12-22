@@ -168,4 +168,11 @@ hooks {
 }
 ```
 
+A step with [`workspace_indicator`](/configuration#workspaces) does
+not need `dir`. Each job gets the mise environment of its workspace, so
+`Builtins.cargo_fmt` and `Builtins.cargo_clippy` run each crate with the Rust that
+crate's mise config pins. The command still runs from the same directory. A step
+that also sets `dir` uses the workspace's environment when the workspace is inside
+`dir`, and the environment of `dir` otherwise.
+
 Explicit step `env` values always win over the mise-provided environment.

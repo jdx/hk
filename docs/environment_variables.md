@@ -143,7 +143,7 @@ Choose a separate verbosity for file logs. Example: `HK_LOG_FILE_LEVEL=trace hk 
 
 **Type:** boolean · **Default:** false
 
-Make `hk install` use `mise x` in hook launchers and make `hk init` create a starter `mise.toml` when absent. Reinstall hooks to update an existing launcher. See [mise integration](/mise_integration). Steps also receive the mise environment for their working directory; explicit step environment values take precedence. See [per-directory environments](/mise_integration#per-directory-environments-monorepos).
+Make `hk install` use `mise x` in hook launchers and make `hk init` create a starter `mise.toml` when absent. Reinstall hooks to update an existing launcher. See [mise integration](/mise_integration). Steps also receive the mise environment for their working directory or workspace; explicit step environment values take precedence. See [per-directory environments](/mise_integration#per-directory-environments-monorepos).
 
 ## `HK_OUTPUT_FILE` {#hk-output-file}
 
