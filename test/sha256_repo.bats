@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
-# libgit2 cannot open a repository that uses the SHA-256 object format, so hk
-# runs with git instead.
+# libgit2 reads repositories that use the SHA-256 object format since 2.0, but
+# hk still asks git for their settings.
 
 setup() {
   load 'test_helper/common_setup'
@@ -73,6 +73,18 @@ teardown() {
 }
 
 @test "hk reads settings from conditional includes in a SHA-256 repository" {
+  printf '[hk]\n\texclude = a.txt\n' > "$BATS_TEST_TMPDIR/hk.gitconfig"
+  git config "includeIf.gitdir:$PWD/.git.path" "$BATS_TEST_TMPDIR/hk.gitconfig"
+  printf 'broken\n' > a.txt
+  run hk check --all
+  assert_success
+}
+
+# git matches the path as written and with symlinks resolved, libgit2 only the
+# resolved one. On macOS every temporary directory is behind a symlink.
+@test "hk reads settings from a conditional include through a symlink in a SHA-256 repository" {
+  ln -s "$PWD" "$BATS_TEST_TMPDIR/link"
+  cd "$BATS_TEST_TMPDIR/link"
   printf '[hk]\n\texclude = a.txt\n' > "$BATS_TEST_TMPDIR/hk.gitconfig"
   git config "includeIf.gitdir:$PWD/.git.path" "$BATS_TEST_TMPDIR/hk.gitconfig"
   printf 'broken\n' > a.txt

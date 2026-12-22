@@ -34,7 +34,7 @@ pub static REPO_DIRS: LazyLock<Option<RepoDirs>> = LazyLock::new(|| {
     let repo = match opened {
         Ok(repo) => repo,
         // libgit2 cannot open some repositories git can, such as ones using
-        // the SHA-256 object format, so ask git
+        // a repository extension it does not know, so ask git
         Err(err) if err.class() == git2::ErrorClass::Repository => return repo_dirs_from_git(),
         Err(_) => return None,
     };

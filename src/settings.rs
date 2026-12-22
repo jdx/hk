@@ -902,17 +902,18 @@ impl Settings {
 /// The git configuration hk reads settings from: the repository's when hk
 /// runs in one, else the global configuration
 fn git_config() -> Result<git2::Config, git2::Error> {
-    use git2::{Config, Repository};
-    if let Ok(repo) = Repository::open_from_env() {
-        return repo.config();
-    }
-    if let Ok(repo) = Repository::discover(".") {
+    use git2::{Config, ObjectFormat, Repository};
+    if let Ok(repo) = Repository::open_from_env().or_else(|_| Repository::discover("."))
+        && repo.object_format() == ObjectFormat::Sha1
+    {
         return repo.config();
     }
     let mut cfg = Config::open_default()?;
-    // libgit2 cannot open some repositories git can, such as ones using the
-    // SHA-256 object format. Ask git for their settings, which applies
-    // conditional includes and `extensions.worktreeConfig` as git does.
+    // libgit2 cannot open some repositories git can. Ask git for their
+    // settings, which applies conditional includes and
+    // `extensions.worktreeConfig` as git does. SHA-256 repositories, which
+    // libgit2 opens since 2.0, stay on this path because libgit2 misses a
+    // `gitdir:` include whose path goes through a symlink.
     if crate::env::REPO_DIRS.is_some()
         && let Some(file) = repo_hk_config_from_git()
     {

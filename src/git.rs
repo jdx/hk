@@ -1194,8 +1194,8 @@ impl Git {
             match opened {
                 Ok(repo) => Self::libgit2_repo(repo)?,
                 // libgit2 cannot open some repositories git can, such as
-                // ones using the SHA-256 object format or a repository
-                // extension it does not know, so run with shell git.
+                // ones using a repository extension it does not know, so run
+                // with shell git.
                 Err(err) if err.class() == git2::ErrorClass::Repository => {
                     debug!("libgit2 cannot open the repository, falling back to shell git: {err}");
                     None
