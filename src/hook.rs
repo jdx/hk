@@ -3118,14 +3118,11 @@ fn warn_unstaged_config(
     if Settings::get().hide_warnings.contains("unstaged-config") {
         return;
     }
-    // A file deleted from the worktree that an `import*` matches was not loaded,
-    // but the stash has just brought it back.
-    // Neither was a config file that would have been picked over the loaded one.
+    // A file deleted from the worktree was not loaded, but the stash has just
+    // brought it back: an `import*` match, or a config that discovery prefers.
     if let Ok(config) = crate::config::Config::get() {
-        let selected = config.path.parent().and_then(|dir| {
-            crate::config::Config::project_config_and_root_from(dir).map(|(path, _)| path)
-        });
-        for p in config.glob_source_files().into_iter().chain(selected) {
+        let restored = config.glob_source_files().into_iter();
+        for p in restored.chain(config.selected_config_files()) {
             config_files.extend(config_file_keys(&p));
         }
     }

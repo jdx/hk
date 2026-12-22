@@ -253,3 +253,75 @@ PKL
     assert_output --partial "hk.local.pkl affect this run"
     assert_file_not_exists hk.local.pkl
 }
+
+# A config that runs a probe, committed at the given path.
+_commit_probe_config() {
+    mkdir -p "$(dirname "$1")"
+    cat <<PKL >"$1"
+amends "$PKL_PATH/Config.pkl"
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = "**/*.txt"
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    git add "$1"
+}
+
+@test "stash warns when a root override of a .config config is deleted unstaged" {
+    _commit_probe_config .config/hk.pkl
+    _commit_probe_config hk.local.pkl
+    git commit -m init
+    rm hk.local.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "hk.local.pkl affect this run"
+}
+
+@test "stash warns when a subdirectory's config is deleted unstaged" {
+    _commit_probe_config hk.pkl
+    _commit_probe_config sub/hk.pkl
+    git commit -m init
+    rm sub/hk.pkl
+    echo hello >sub/probe.txt
+    git add sub/probe.txt
+
+    cd sub
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "sub/hk.pkl affect this run"
+}
+
+@test "stash warns when a subproject's config override is deleted unstaged" {
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+subprojects = List("sub")
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+    }
+}
+PKL
+    git add hk.pkl
+    _commit_probe_config sub/hk.pkl
+    _commit_probe_config sub/hk.local.pkl
+    git commit -m init
+    rm sub/hk.local.pkl
+    echo hello >sub/probe.txt
+    git add sub/probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "sub/hk.local.pkl affect this run"
+}
