@@ -116,7 +116,7 @@ hooks {
             ["toolvar"] {
                 glob = "**/*.txt"
                 workspace_indicator = "marker"
-                check = "echo {{workspace}} TOOLVAR=\$TOOLVAR cwd=\$(basename \$PWD); exit 1"
+                check = "echo {{workspace}} TOOLVAR=\$TOOLVAR cwd=\$(pwd -P); exit 1"
             }
         }
     }
@@ -133,11 +133,10 @@ EOF
 
     run hk check --all --no-fail-fast
     assert_failure
-    assert_output --partial "crates/a TOOLVAR=from-a"
-    assert_output --partial "crates/b TOOLVAR=from-b"
     # the command still runs from the repo root
-    refute_output --partial "cwd=a"
-    refute_output --partial "cwd=b"
+    assert_line --partial "crates/a TOOLVAR=from-a cwd=$(pwd -P)"
+    assert_line --partial "crates/b TOOLVAR=from-b cwd=$(pwd -P)"
+    refute_output --partial "cwd=$(pwd -P)/"
 }
 
 @test "HK_MISE prefers a workspace nested under the step dir" {
