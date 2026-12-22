@@ -148,3 +148,35 @@ PKL
     assert_output --partial "extra.pkl affect this run"
     assert_file_not_exists extra.pkl
 }
+
+@test "stash does not warn when an unrelated symlink's unstaged target is a config module" {
+    _commit_config
+    echo other >other.txt
+    ln -s checks.pkl link
+    git add other.txt link
+    git commit -m link
+    ln -sfn other.txt link
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    refute_output --partial "affect this run"
+}
+
+@test "stash warns when a config module symlink is retargeted unstaged" {
+    _commit_config
+    mv checks.pkl staged.pkl
+    cp staged.pkl local.pkl
+    echo '// local' >>local.pkl
+    ln -s staged.pkl checks.pkl
+    git add checks.pkl staged.pkl local.pkl
+    git commit -m link
+    ln -sfn local.pkl checks.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "checks.pkl affect this run"
+}

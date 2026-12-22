@@ -1,6 +1,6 @@
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressOutput, ProgressStatus};
 use eyre::WrapErr;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
@@ -3070,7 +3070,17 @@ fn validate_report_command(report: &Command) -> Result<()> {
     }
 }
 
-/// The loaded config files, keyed by canonical path.
+/// The paths by which a change to a config file can be stashed: the file itself,
+/// which may be a symlink, and what it resolves to.
+fn config_file_keys(path: &Path) -> Vec<PathBuf> {
+    let entry = std::path::absolute(path).ok().and_then(|p| {
+        let parent = p.parent()?.canonicalize().ok()?;
+        Some(parent.join(p.file_name()?))
+    });
+    entry.into_iter().chain(path.canonicalize().ok()).collect()
+}
+
+/// The loaded config files, keyed as [`config_file_keys`] describes.
 fn canonical_config_files() -> IndexMap<PathBuf, PathBuf> {
     // Loaded and cached before the hook started. An error here must not stop the run.
     let Ok(config) = crate::config::Config::get() else {
@@ -3079,7 +3089,11 @@ fn canonical_config_files() -> IndexMap<PathBuf, PathBuf> {
     config
         .source_files
         .into_iter()
-        .filter_map(|p| Some((p.canonicalize().ok()?, p)))
+        .flat_map(|p| {
+            config_file_keys(&p)
+                .into_iter()
+                .map(move |key| (key, p.clone()))
+        })
         .collect()
 }
 
@@ -3097,8 +3111,8 @@ fn warn_unstaged_config(
     // but the stash has just brought it back.
     if let Ok(config) = crate::config::Config::get() {
         for p in config.glob_source_files() {
-            if let Ok(canonical) = p.canonicalize() {
-                config_files.entry(canonical).or_insert(p);
+            for key in config_file_keys(&p) {
+                config_files.entry(key).or_insert_with(|| p.clone());
             }
         }
     }
@@ -3111,9 +3125,9 @@ fn warn_unstaged_config(
         .difference(untracked)
         .map(|p| root.join(p))
         .collect();
-    let unstaged: Vec<String> = config_files
+    let unstaged: IndexSet<String> = config_files
         .iter()
-        .filter(|(canonical, _)| stashed.contains(*canonical))
+        .filter(|(key, _)| stashed.contains(*key))
         .map(|(_, p)| xx::file::display_path(p))
         .collect();
     if !unstaged.is_empty() {
@@ -3121,7 +3135,7 @@ fn warn_unstaged_config(
             "unstaged changes in {} affect this run: hk loads its configuration before stashing, \
             so it uses the working-tree version, not the staged one. Stage or discard these changes, \
             or hide this warning with HK_HIDE_WARNINGS=unstaged-config.",
-            unstaged.join(", ")
+            unstaged.iter().join(", ")
         );
     }
 }
