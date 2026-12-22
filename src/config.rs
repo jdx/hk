@@ -325,9 +325,11 @@ impl Config {
             return Ok(config);
         }
         debug!("No config file found, using default");
-        let mut config = Config::default();
-        // A config deleted from the worktree may come back with a stash.
-        config.start_dir = std::env::current_dir()?;
+        let mut config = Config {
+            // A config deleted from the worktree may come back with a stash.
+            start_dir: std::env::current_dir()?,
+            ..Default::default()
+        };
         config.init(Path::new(&paths[0]), true)?;
         Ok(config)
     }
