@@ -28,7 +28,9 @@ hooks {
     }
 }
 PKL
-    echo 'patterns = List("*.txt")' >checks.pkl
+    cat <<PKL >checks.pkl
+patterns = List("*.txt")
+PKL
     git add hk.pkl checks.pkl
     git commit -m init
 }
@@ -80,4 +82,69 @@ PKL
     HK_HIDE_WARNINGS=unstaged-config run hk run pre-commit
     assert_success
     refute_output --partial "affect this run"
+}
+
+@test "stash warns when an intent-to-add config module is imported" {
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "checks.pkl" as checks
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = checks.patterns
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    git add hk.pkl
+    git commit -m init
+    cat <<PKL >checks.pkl
+patterns = List("*.txt")
+PKL
+    git add -N checks.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "checks.pkl affect this run"
+    assert_file_exists checks.pkl
+}
+
+@test "stash warns when a config module matched by import* is deleted unstaged" {
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import* "extra*.pkl" as extras
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = "*.txt"
+                check = if (extras.isEmpty) "echo NONE" else "echo SOME"
+            }
+        }
+    }
+}
+PKL
+    cat <<PKL >extra.pkl
+name = "extra"
+PKL
+    git add hk.pkl extra.pkl
+    git commit -m init
+    rm extra.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "NONE"
+    assert_output --partial "extra.pkl affect this run"
+    assert_file_not_exists extra.pkl
 }

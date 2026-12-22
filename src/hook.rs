@@ -1860,6 +1860,8 @@ impl Hook {
                 // Capture exact staged index entries for files under consideration so we can
                 // ensure index hunks survive formatting and stash apply.
                 let files_vec = hook_ctx.files();
+                // Read before stashing, which removes intent-to-add files.
+                let config_files = canonical_config_files();
                 {
                     let mut r = repo.lock().await;
                     r.capture_index(&files_vec)?;
@@ -1869,7 +1871,7 @@ impl Hook {
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {
-                        warn_unstaged_config(stashed, &git_status.untracked_files);
+                        warn_unstaged_config(config_files, stashed, &git_status.untracked_files);
                         hook_ctx
                             .initial_unstaged
                             .lock()
@@ -3068,27 +3070,51 @@ fn validate_report_command(report: &Command) -> Result<()> {
     }
 }
 
+/// The loaded config files, keyed by canonical path.
+fn canonical_config_files() -> IndexMap<PathBuf, PathBuf> {
+    // Loaded and cached before the hook started. An error here must not stop the run.
+    let Ok(config) = crate::config::Config::get() else {
+        return IndexMap::new();
+    };
+    config
+        .source_files
+        .into_iter()
+        .filter_map(|p| Some((p.canonicalize().ok()?, p)))
+        .collect()
+}
+
 /// The config is loaded before the stash, so a run still uses the working-tree
 /// version of any tracked config file whose changes were just set aside. Says so.
-fn warn_unstaged_config(stashed: &BTreeSet<PathBuf>, untracked: &BTreeSet<PathBuf>) {
+fn warn_unstaged_config(
+    mut config_files: IndexMap<PathBuf, PathBuf>,
+    stashed: &BTreeSet<PathBuf>,
+    untracked: &BTreeSet<PathBuf>,
+) {
     if Settings::get().hide_warnings.contains("unstaged-config") {
         return;
     }
-    // Stashed paths are relative to the work tree root, which is the current directory.
-    let stashed: HashSet<PathBuf> = stashed
-        .difference(untracked)
-        .filter_map(|p| std::path::absolute(p).ok())
-        .map(|p| p.canonicalize().unwrap_or(p))
-        .collect();
-    // Loaded and cached before the hook started. An error here must not skip the restore.
-    let Ok(config) = crate::config::Config::get() else {
+    // A file deleted from the worktree that an `import*` matches was not loaded,
+    // but the stash has just brought it back.
+    if let Ok(config) = crate::config::Config::get() {
+        for p in config.glob_source_files() {
+            if let Ok(canonical) = p.canonicalize() {
+                config_files.entry(canonical).or_insert(p);
+            }
+        }
+    }
+    // Stashed paths are relative to the work tree root, which is the current
+    // directory. Some are gone from disk, so only the root is canonicalized.
+    let Ok(root) = std::env::current_dir().and_then(|d| d.canonicalize()) else {
         return;
     };
-    let unstaged: Vec<String> = config
-        .source_files
+    let stashed: HashSet<PathBuf> = stashed
+        .difference(untracked)
+        .map(|p| root.join(p))
+        .collect();
+    let unstaged: Vec<String> = config_files
         .iter()
-        .filter(|p| p.canonicalize().is_ok_and(|p| stashed.contains(&p)))
-        .map(xx::file::display_path)
+        .filter(|(canonical, _)| stashed.contains(*canonical))
+        .map(|(_, p)| xx::file::display_path(p))
         .collect();
     if !unstaged.is_empty() {
         warn!(

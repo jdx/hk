@@ -544,6 +544,11 @@ impl Config {
 
         let source_files: IndexSet<PathBuf> = fresh_files.iter().cloned().collect();
 
+        let source_globs = imports_cache
+            .as_ref()
+            .map(|(_, import_analysis)| import_analysis.glob_imports.clone())
+            .unwrap_or_default();
+
         // Key the config cache on all fresh files (imports + main config) and
         // on the env vars the config reads
         let config_cache_path = if has_untracked_imports || !is_root {
@@ -622,7 +627,13 @@ impl Config {
         };
         config.init(&path, is_root)?;
         config.source_files = source_files;
+        config.source_globs = source_globs;
         Ok(config)
+    }
+
+    /// What the config's `import*` patterns match on disk now.
+    pub fn glob_source_files(&self) -> Vec<PathBuf> {
+        Self::expand_glob_imports(&self.source_globs)
     }
 
     fn apply_hkrc(&mut self) -> Result<()> {
@@ -807,6 +818,7 @@ impl Config {
             debug!("loading subproject config: {}", config_path.display());
             let sub = Self::load_config_cached_with(config_path.clone(), false)?;
             self.source_files.extend(sub.source_files.iter().cloned());
+            self.source_globs.extend(sub.source_globs.iter().cloned());
             self.merge_subproject(&dir, implicit_root.as_deref(), sub)
                 .wrap_err_with(|| {
                     format!(
@@ -1635,6 +1647,10 @@ pub struct Config {
     #[serde(skip)]
     #[serde(default)]
     pub source_files: IndexSet<PathBuf>,
+    /// The `import*` patterns in those files.
+    #[serde(skip)]
+    #[serde(default)]
+    source_globs: Vec<GlobImport>,
     /// True when a project config file (not just the built-in default or the
     /// user-level config) was found and loaded.
     #[serde(skip)]
