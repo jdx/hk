@@ -6,9 +6,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::Result;
 
 /// Cache of `mise env` results, resolved at most once per directory per hk
-/// invocation. Keyed by the step's `dir` (relative to the repo root).
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<Option<EnvMap>>>>>> =
-    LazyLock::new(Default::default);
+/// invocation. Keyed by the directory: a step's `dir` or a job's workspace.
+static CACHE: LazyLock<Mutex<HashMap<PathBuf, Lookup>>> = LazyLock::new(Default::default);
+
+/// One directory's lookup; `None` inside once it has failed.
+type Lookup = Arc<tokio::sync::OnceCell<Option<EnvMap>>>;
 
 type EnvMap = Arc<IndexMap<String, String>>;
 
