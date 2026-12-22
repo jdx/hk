@@ -32,6 +32,7 @@ pub static REPO_DIRS: LazyLock<Option<RepoDirs>> = LazyLock::new(|| {
         git2::Repository::discover(".")
     };
     let repo = match opened {
+        Ok(repo) if crate::git_util::needs_git_cli(&repo) => return repo_dirs_from_git(),
         Ok(repo) => repo,
         // libgit2 cannot open some repositories git can, such as ones using
         // a repository extension it does not know, so ask git
@@ -54,7 +55,8 @@ pub static REPO_DIRS: LazyLock<Option<RepoDirs>> = LazyLock::new(|| {
 /// `HK_STATE_DIR` when set, otherwise the platform state directory.
 pub static HK_STATE_DIR: LazyLock<PathBuf> =
     LazyLock::new(|| var_path("HK_STATE_DIR").unwrap_or(platform_state_dir()));
-/// `REPO_DIRS` from the git CLI, for repositories libgit2 cannot open
+/// `REPO_DIRS` from the git CLI, for repositories hk does not read with
+/// libgit2
 fn repo_dirs_from_git() -> Option<RepoDirs> {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")

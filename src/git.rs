@@ -1192,6 +1192,10 @@ impl Git {
                 Repository::open(".")
             };
             match opened {
+                Ok(repo) if crate::git_util::needs_git_cli(&repo) => {
+                    debug!("SHA-256 repository, running with shell git");
+                    None
+                }
                 Ok(repo) => Self::libgit2_repo(repo)?,
                 // libgit2 cannot open some repositories git can, such as
                 // ones using a repository extension it does not know, so run
