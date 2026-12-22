@@ -1,6 +1,6 @@
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressOutput, ProgressStatus};
 use eyre::WrapErr;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
@@ -3071,36 +3071,47 @@ fn validate_report_command(report: &Command) -> Result<()> {
 }
 
 /// The paths by which a change to a config file can be stashed: the file itself,
-/// which may be a symlink, and what it resolves to.
+/// each symlink it leads through, and what that resolves to.
 fn config_file_keys(path: &Path) -> Vec<PathBuf> {
-    let entry = std::path::absolute(path).ok().and_then(|p| {
-        let parent = p.parent()?.canonicalize().ok()?;
-        Some(parent.join(p.file_name()?))
-    });
-    entry.into_iter().chain(path.canonicalize().ok()).collect()
+    let mut keys: Vec<PathBuf> = path.canonicalize().ok().into_iter().collect();
+    let mut next = std::path::absolute(path).ok();
+    // As many links as Linux follows, so that a cycle ends.
+    for _ in 0..40 {
+        let Some(path) = next else { break };
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            break;
+        };
+        let Ok(parent) = parent.canonicalize() else {
+            break;
+        };
+        let entry = parent.join(name);
+        next = std::fs::read_link(&entry)
+            .ok()
+            .map(|target| parent.join(target));
+        keys.push(entry);
+    }
+    keys
 }
 
-/// The loaded config files, keyed as [`config_file_keys`] describes.
-fn canonical_config_files() -> IndexMap<PathBuf, PathBuf> {
+/// The loaded config files, by every path [`config_file_keys`] gives for them.
+fn canonical_config_files() -> BTreeSet<PathBuf> {
     // Loaded and cached before the hook started. An error here must not stop the run.
     let Ok(config) = crate::config::Config::get() else {
-        return IndexMap::new();
+        return BTreeSet::new();
     };
+    let spellings = config.import_spellings();
     config
         .source_files
         .into_iter()
-        .flat_map(|p| {
-            config_file_keys(&p)
-                .into_iter()
-                .map(move |key| (key, p.clone()))
-        })
+        .chain(spellings)
+        .flat_map(|p| config_file_keys(&p))
         .collect()
 }
 
 /// The config is loaded before the stash, so a run still uses the working-tree
 /// version of any tracked config file whose changes were just set aside. Says so.
 fn warn_unstaged_config(
-    mut config_files: IndexMap<PathBuf, PathBuf>,
+    mut config_files: BTreeSet<PathBuf>,
     stashed: &BTreeSet<PathBuf>,
     untracked: &BTreeSet<PathBuf>,
 ) {
@@ -3109,11 +3120,13 @@ fn warn_unstaged_config(
     }
     // A file deleted from the worktree that an `import*` matches was not loaded,
     // but the stash has just brought it back.
+    // Neither was a config file that would have been picked over the loaded one.
     if let Ok(config) = crate::config::Config::get() {
-        for p in config.glob_source_files() {
-            for key in config_file_keys(&p) {
-                config_files.entry(key).or_insert_with(|| p.clone());
-            }
+        let selected = config.path.parent().and_then(|dir| {
+            crate::config::Config::project_config_and_root_from(dir).map(|(path, _)| path)
+        });
+        for p in config.glob_source_files().into_iter().chain(selected) {
+            config_files.extend(config_file_keys(&p));
         }
     }
     // Stashed paths are relative to the work tree root, which is the current
@@ -3125,17 +3138,18 @@ fn warn_unstaged_config(
         .difference(untracked)
         .map(|p| root.join(p))
         .collect();
-    let unstaged: IndexSet<String> = config_files
+    // Name what was stashed, which for a symlink may not be the path hk loaded.
+    let unstaged: Vec<String> = config_files
         .iter()
-        .filter(|(key, _)| stashed.contains(*key))
-        .map(|(_, p)| xx::file::display_path(p))
+        .filter(|p| stashed.contains(*p))
+        .map(xx::file::display_path)
         .collect();
     if !unstaged.is_empty() {
         warn!(
             "unstaged changes in {} affect this run: hk loads its configuration before stashing, \
             so it uses the working-tree version, not the staged one. Stage or discard these changes, \
             or hide this warning with HK_HIDE_WARNINGS=unstaged-config.",
-            unstaged.iter().join(", ")
+            unstaged.join(", ")
         );
     }
 }

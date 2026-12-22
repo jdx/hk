@@ -180,3 +180,76 @@ PKL
     assert_success
     assert_output --partial "checks.pkl affect this run"
 }
+
+@test "stash warns when a second symlink to a config module is retargeted unstaged" {
+    cat <<PKL >hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "a.pkl" as a
+import "b.pkl" as b
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = a.patterns + b.patterns
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    # Written under these names so the Apple Pkl check finds the imports.
+    cat <<PKL >a.pkl
+patterns = List("*.txt")
+PKL
+    cat <<PKL >b.pkl
+patterns = List("*.md")
+PKL
+    mv a.pkl shared.pkl
+    mv b.pkl other.pkl
+    ln -s shared.pkl a.pkl
+    ln -s other.pkl b.pkl
+    git add .
+    git commit -m init
+    ln -sfn shared.pkl b.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "b.pkl affect this run"
+}
+
+@test "stash warns when a link in the middle of a config symlink chain is retargeted unstaged" {
+    _commit_config
+    mv checks.pkl staged.pkl
+    cp staged.pkl local.pkl
+    echo '// local' >>local.pkl
+    ln -s staged.pkl middle.pkl
+    ln -s middle.pkl checks.pkl
+    git add .
+    git commit -m link
+    ln -sfn local.pkl middle.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "middle.pkl affect this run"
+}
+
+@test "stash warns when a local config override is deleted unstaged" {
+    _commit_config
+    cp hk.pkl hk.local.pkl
+    git add hk.local.pkl
+    git commit -m local
+    rm hk.local.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "hk.local.pkl affect this run"
+    assert_file_not_exists hk.local.pkl
+}

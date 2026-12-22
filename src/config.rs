@@ -631,6 +631,22 @@ impl Config {
         Ok(config)
     }
 
+    /// Every path the config's sources import a local module by. `source_files`
+    /// keeps one of the paths that lead to the same file, such as through a symlink.
+    pub fn import_spellings(&self) -> Vec<PathBuf> {
+        self.source_files
+            .iter()
+            .flat_map(|source| {
+                let base = source.parent().unwrap_or(Path::new("."));
+                Self::collect_import_uris(source)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|import| !import.glob && !import.uri.contains("://"))
+                    .map(|import| base.join(import.uri))
+            })
+            .collect()
+    }
+
     /// What the config's `import*` patterns match on disk now.
     pub fn glob_source_files(&self) -> Vec<PathBuf> {
         Self::expand_glob_imports(&self.source_globs)
