@@ -60,7 +60,7 @@ run_with_closed_reader() {
 
 # `ssh` sets O_NONBLOCK on the stderr pipe it shares with a `pre-push` hook, so
 # a write to a full pipe fails with EAGAIN unless hk clears the flag.
-@test "a non-blocking output pipe with a slow reader does not abort hk" {
+@test "a non-blocking stderr pipe with a slow reader does not abort hk" {
     cat <<EOF >hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
@@ -85,7 +85,9 @@ def slow_reader():
 
 t = threading.Thread(target=slow_reader)
 t.start()
-p = subprocess.run(["hk", "check", "--all"], stdin=subprocess.DEVNULL, stdout=w, stderr=w)
+p = subprocess.run(
+    ["hk", "check", "--all"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=w
+)
 os.close(w)
 t.join()
 print("status", p.returncode)
@@ -96,4 +98,23 @@ EOF
     assert_success
     assert_line "status 1"
     assert_line "last line printed True"
+}
+
+# Each stream gets its own pipe, since clearing the flag through one fd of a
+# shared pipe would clear it for the other too.
+@test "hk clears O_NONBLOCK on stdout and on stderr" {
+    cat <<'EOF' >flags.py
+import os, subprocess
+
+for stream in ("stdout", "stderr"):
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    streams = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, stream: w}
+    subprocess.run(["hk", "version"], check=True, **streams)
+    print(stream, "blocking", os.get_blocking(w))
+EOF
+    run python3 flags.py
+    assert_success
+    assert_line "stdout blocking True"
+    assert_line "stderr blocking True"
 }
