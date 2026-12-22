@@ -634,9 +634,12 @@ impl Config {
                 let new_reads = resources.extend(reads.resources);
                 git_branches = crate::pkl_git::branches_read_since(branch_mark);
                 // Nothing would notice a change to an input that is not listed.
+                // Something that changed during evaluation must not be stored
+                // under its earlier state, which it may return to.
                 if !new_reads
                     && !resources.incomplete
                     && !resources.has_special_file()
+                    && resources.cache_key() == reads_key
                     && let Err(err) = build_config_cache_mgr(&env_values, &reads_key, &git_branches)
                         .write(&config)
                 {
