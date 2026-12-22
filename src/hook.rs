@@ -3073,10 +3073,13 @@ fn validate_report_command(report: &Command) -> Result<()> {
 /// The paths by which a change to a config file can be stashed: each symlink,
 /// of a directory or a file, met on the way to it, and what that resolves to.
 fn config_file_keys(path: &Path) -> Vec<PathBuf> {
-    // An entry itself, in a canonical directory.
-    let entry = |path: &Path| match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => parent.canonicalize().ok().map(|p| p.join(name)),
-        _ => None,
+    // An entry itself, with its directories canonical. Stashing can have
+    // deleted some of them, so canonicalize the nearest one that exists.
+    let entry = |path: &Path| {
+        path.ancestors().skip(1).find_map(|dir| {
+            let rest = path.strip_prefix(dir).ok()?;
+            Some(dir.canonicalize().ok()?.join(rest))
+        })
     };
     let mut keys: Vec<PathBuf> = path.canonicalize().ok().into_iter().collect();
     let Ok(path) = std::path::absolute(path) else {

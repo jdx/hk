@@ -678,6 +678,9 @@ impl Config {
         let Some(rest) = rest.or_else(|| source.file_name().map(Path::new)) else {
             return vec![];
         };
+        // Pkl searches from where the module is, not from a symlink to it.
+        let resolved = source.canonicalize();
+        let source = resolved.as_deref().unwrap_or(source);
         let mut candidates = vec![];
         for dir in source.ancestors().skip(2) {
             let candidate = dir.join(rest);

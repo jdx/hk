@@ -404,3 +404,73 @@ PKL
     assert_output --partial "PROBE"
     refute_output --partial "affect this run"
 }
+
+@test "stash warns for a triple-dot import deleted along with its directory" {
+    mkdir -p modules sub/modules sub/inner
+    cat <<PKL >modules/checks.pkl
+message = "far"
+PKL
+    cat <<PKL >sub/modules/checks.pkl
+message = "near"
+PKL
+    cat <<PKL >sub/inner/hk.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["MESSAGE"] = import(".../modules/checks.pkl").message }
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = "**/*.txt"
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    git add modules sub
+    git commit -m init
+    rm -r sub/modules
+    echo hello >sub/inner/probe.txt
+    git add sub/inner/probe.txt
+
+    cd sub/inner
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "sub/modules/checks.pkl affect this run"
+}
+
+@test "stash warns for a triple-dot import of a symlinked config" {
+    mkdir -p proj/configs
+    cat <<PKL >proj/shared.pkl
+message = "shared"
+PKL
+    cat <<PKL >proj/configs/real.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["MESSAGE"] = import(".../shared.pkl").message }
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = "**/*.txt"
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    ln -s configs/real.pkl proj/hk.pkl
+    git add proj
+    git commit -m init
+    echo "// changed" >>proj/shared.pkl
+    echo hello >proj/probe.txt
+    git add proj/probe.txt
+
+    cd proj
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "proj/shared.pkl affect this run"
+}
