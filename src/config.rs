@@ -596,7 +596,7 @@ impl Config {
                 incomplete: false,
             })
             .unwrap_or_default();
-        let mut reads_key = resources.cache_key();
+        let reads_key = resources.cache_key();
 
         // Load from cache if fresh; otherwise read from disk. In both cases, run init
         // to apply side-effects (env vars, settings, warnings) that are not stored in cache.
@@ -616,14 +616,15 @@ impl Config {
                 // Keyed on every variable the evaluation read, so a later lookup
                 // hits only while all of them keep these values.
                 env_values.extend(reads.env);
-                // Keep the state taken before evaluation unless it read
-                // something new, so that a file edited meanwhile is a miss.
-                if resources.extend(reads.resources) {
-                    reads_key = resources.cache_key();
-                }
+                // The key holds the state from before evaluation, so that a
+                // file edited meanwhile is a miss. Something first read just
+                // now has no such state: remember it, and cache next time.
+                let new_reads = resources.extend(reads.resources);
                 git_branches = crate::pkl_git::branches_read_since(branch_mark);
                 // Nothing would notice a change to an input that is not listed.
-                if !resources.incomplete
+                if !new_reads
+                    && !resources.incomplete
+                    && !resources.has_special_file()
                     && let Err(err) = build_config_cache_mgr(&env_values, &reads_key, &git_branches)
                         .write(&config)
                 {
@@ -1233,6 +1234,12 @@ impl ResourceReads {
         before != (self.files.len(), self.globs.len())
     }
 
+    /// Whether a path is now something like a pipe or a device, which could
+    /// block or never end if it were opened again to see what it holds.
+    fn has_special_file(&self) -> bool {
+        self.files.iter().any(|path| is_special_file(path))
+    }
+
     /// What the reads would find now: each file's contents or absence, and
     /// what each glob matches.
     fn cache_key(&self) -> String {
@@ -1240,12 +1247,21 @@ impl ResourceReads {
             .globs
             .iter()
             .map(|glob| format!("{:?} {:?} {:?}", glob.base, glob.pattern, glob.expand()));
-        let files = self.files.iter().map(|path| match std::fs::read(path) {
-            Ok(contents) => format!("{path:?} {}", hash::hash_to_str(&contents)),
-            Err(err) => format!("{path:?} {:?}", err.kind()),
+        let files = self.files.iter().map(|path| {
+            if is_special_file(path) {
+                return format!("{path:?} special");
+            }
+            match std::fs::read(path) {
+                Ok(contents) => format!("{path:?} {}", hash::hash_to_str(&contents)),
+                Err(err) => format!("{path:?} {:?}", err.kind()),
+            }
         });
         globs.chain(files).collect::<Vec<_>>().join("\n")
     }
+}
+
+fn is_special_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
 
 fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EvalReads)> {
@@ -2137,6 +2153,19 @@ mod tests {
     use crate::hook::{Hook, StepOrGroup};
     use crate::step::Step;
     use crate::step_group::StepGroup;
+
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_not_opened_for_the_cache_key() {
+        let resources = ResourceReads {
+            files: BTreeSet::from([PathBuf::from("/dev/zero")]),
+            ..Default::default()
+        };
+
+        assert!(resources.has_special_file());
+        // Reading it would never end.
+        assert!(resources.cache_key().ends_with("special"));
+    }
 
     #[test]
     fn eval_error_for_an_unknown_hk_type_hints_at_missing_amends() {

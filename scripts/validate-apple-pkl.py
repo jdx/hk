@@ -70,6 +70,11 @@ EXPECTED_FAILURES = {
         "v2_migration_errors.bats",
         "removed fix byte-order-marker alias has migration guidance",
     ),
+    # Reads a package planted in pklr's cache, which Apple Pkl does not see.
+    (
+        "cache_behavior.bats",
+        "config is not cached when it reads from a package holding a link",
+    ),
 }
 
 

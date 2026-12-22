@@ -730,6 +730,7 @@ EOF
 
 @test "config cache is keyed on the files the config reads" {
     export HK_CACHE=1
+    export HK_CACHE_DIR="$TEST_TEMP_DIR/hk-cache"
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 local projects = read?("projects.txt")?.text ?? "none"
@@ -747,6 +748,10 @@ EOF
     run hk check test.txt
     assert_success
     assert_output --partial "projects=a"
+    # A file read for the first time may have changed since, so this
+    # evaluation is not cached.
+    run find "$HK_CACHE_DIR" -name '*resolved-config*'
+    refute_output --partial resolved-config
 
     echo a,b > projects.txt
     run hk check test.txt
@@ -828,7 +833,7 @@ amends "$PKL_PATH/Config.pkl"
 hooks {
     ["check"] {
         steps {
-            ["show"] { check = "echo found=\\(read("package://example.com/plain@1.0.0#/data.txt").text)" }
+            ["show"] { check = "echo found=\(read("package://example.com/plain@1.0.0#/data.txt").text)" }
         }
     }
 }
