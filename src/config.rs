@@ -316,6 +316,7 @@ impl Config {
             let mut config = Self::load_config_cached(path)?;
             config.apply_implicit_root_dir()?;
             config.project_config_loaded = true;
+            config.start_dir = std::env::current_dir()?;
             return Ok(config);
         }
         if env::HK_FILE.is_none()
@@ -326,7 +327,11 @@ impl Config {
             return Ok(config);
         }
         debug!("No config file found, using default");
-        let mut config = Config::default();
+        let mut config = Config {
+            // A config deleted from the worktree may come back with a stash.
+            start_dir: std::env::current_dir()?,
+            ..Default::default()
+        };
         config.init(Path::new(&paths[0]), true)?;
         Ok(config)
     }
@@ -544,6 +549,13 @@ impl Config {
             (vec![path.clone()], false, None)
         };
 
+        let source_files: IndexSet<PathBuf> = fresh_files.iter().cloned().collect();
+
+        let source_globs = imports_cache
+            .as_ref()
+            .map(|(_, import_analysis)| import_analysis.glob_imports.clone())
+            .unwrap_or_default();
+
         // Key the config cache on all fresh files (imports + main config) and
         // on the env vars and files the config reads
         let config_cache_path = if has_untracked_imports || !is_root {
@@ -648,7 +660,72 @@ impl Config {
             }
         };
         config.init(&path, is_root)?;
+        config.source_files = source_files;
+        config.source_globs = source_globs;
         Ok(config)
+    }
+
+    /// The config files that discovery picks now. Stashing brings back files
+    /// deleted from the worktree, which can change the answer.
+    pub fn selected_config_files(&self) -> Vec<PathBuf> {
+        let paths = Self::project_config_search_paths();
+        let mut selected: Vec<PathBuf> = Self::find_project_config_from(&self.start_dir, &paths)
+            .into_iter()
+            .collect();
+        if let Some(patterns) = &self.subprojects {
+            let root = Self::project_root_of(&self.path);
+            if let Ok(subprojects) = Self::discover_subprojects(&root, patterns, false) {
+                selected.extend(subprojects.into_iter().map(|(_, path)| path));
+            }
+        }
+        selected
+    }
+
+    /// Every path the config's sources import a local module by. `source_files`
+    /// keeps one of the paths that lead to the same file, such as through a symlink.
+    pub fn import_spellings(&self) -> Vec<PathBuf> {
+        self.source_files
+            .iter()
+            .flat_map(|source| {
+                let base = source.parent().unwrap_or(Path::new("."));
+                Self::collect_import_uris(source)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|import| !import.glob && !import.uri.contains("://"))
+                    .flat_map(|import| match import.uri.strip_prefix("...") {
+                        Some(rest) => Self::triple_dot_candidates(source, rest),
+                        None => vec![base.join(import.uri)],
+                    })
+            })
+            .collect()
+    }
+
+    /// The paths Pkl tries for a `.../` import, nearest first, up to the one
+    /// that exists. `rest` is what follows the dots.
+    fn triple_dot_candidates(source: &Path, rest: &str) -> Vec<PathBuf> {
+        // Pkl searches from where the module is, not from a symlink to it.
+        let resolved = source.canonicalize();
+        let source = resolved.as_deref().unwrap_or(source);
+        // A bare `...` looks for the module's own name.
+        let rest = rest.strip_prefix('/').map(Path::new);
+        let Some(rest) = rest.or_else(|| source.file_name().map(Path::new)) else {
+            return vec![];
+        };
+        let mut candidates = vec![];
+        for dir in source.ancestors().skip(2) {
+            let candidate = dir.join(rest);
+            let found = candidate != source && candidate.exists();
+            candidates.push(candidate);
+            if found {
+                break;
+            }
+        }
+        candidates
+    }
+
+    /// What the config's `import*` patterns match on disk now.
+    pub fn glob_source_files(&self) -> Vec<PathBuf> {
+        Self::expand_glob_imports(&self.source_globs)
     }
 
     fn apply_hkrc(&mut self) -> Result<()> {
@@ -829,9 +906,11 @@ impl Config {
         // `merge_subproject` can use the work tree root as the base path, not
         // this config's own directory.
         let implicit_root = Self::implicit_root_dir(&self.path);
-        for (dir, config_path) in Self::discover_subprojects(&root, &patterns)? {
+        for (dir, config_path) in Self::discover_subprojects(&root, &patterns, true)? {
             debug!("loading subproject config: {}", config_path.display());
             let sub = Self::load_config_cached_with(config_path.clone(), false)?;
+            self.source_files.extend(sub.source_files.iter().cloned());
+            self.source_globs.extend(sub.source_globs.iter().cloned());
             self.merge_subproject(&dir, implicit_root.as_deref(), sub)
                 .wrap_err_with(|| {
                     format!(
@@ -865,8 +944,12 @@ impl Config {
 
     /// Resolve `subprojects` entries to (relative dir, config file) pairs.
     /// Literal entries warn when missing; glob matches without a config file
-    /// are silently skipped.
-    fn discover_subprojects(root: &Path, patterns: &[String]) -> Result<Vec<(String, PathBuf)>> {
+    /// are silently skipped. `report` turns the warnings off for a second look.
+    fn discover_subprojects(
+        root: &Path,
+        patterns: &[String],
+        report: bool,
+    ) -> Result<Vec<(String, PathBuf)>> {
         let is_glob = |p: &str| p.chars().any(|c| matches!(c, '*' | '?' | '[' | '{'));
         let mut out: IndexMap<String, PathBuf> = IndexMap::new();
         // Walk the tree once (bounded by the deepest glob) if any globs are present
@@ -914,7 +997,9 @@ impl Config {
             } else {
                 let dir = pattern.trim_end_matches('/').to_string();
                 if !root.join(&dir).is_dir() {
-                    warn!("subprojects: directory not found: {dir}");
+                    if report {
+                        warn!("subprojects: directory not found: {dir}");
+                    }
                     continue;
                 }
                 if out.contains_key(&dir) {
@@ -924,7 +1009,8 @@ impl Config {
                     Some(config_path) => {
                         out.insert(dir, config_path);
                     }
-                    None => warn!("subprojects: no hk config found in {dir}"),
+                    None if report => warn!("subprojects: no hk config found in {dir}"),
+                    None => {}
                 }
             }
         }
@@ -1723,6 +1809,20 @@ pub struct Config {
     #[serde(skip)]
     #[serde(default)]
     pub path: PathBuf,
+    /// The project config files and the local modules they import, including
+    /// those of subprojects.
+    #[serde(skip)]
+    #[serde(default)]
+    pub source_files: IndexSet<PathBuf>,
+    /// The directory config discovery started in, before hk moved to the work
+    /// tree root.
+    #[serde(skip)]
+    #[serde(default)]
+    start_dir: PathBuf,
+    /// The `import*` patterns in those files.
+    #[serde(skip)]
+    #[serde(default)]
+    source_globs: Vec<GlobImport>,
     /// True when a project config file (not just the built-in default or the
     /// user-level config) was found and loaded.
     #[serde(skip)]
@@ -3122,9 +3222,12 @@ mod tests {
             std::fs::write(base.join(config), "").unwrap();
         }
 
-        let found =
-            Config::discover_subprojects(&base, &["sub".to_string(), "packages/*".to_string()])
-                .unwrap();
+        let found = Config::discover_subprojects(
+            &base,
+            &["sub".to_string(), "packages/*".to_string()],
+            true,
+        )
+        .unwrap();
         let dirs = found.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>();
         // packages/b has no config, hidden dirs and node_modules are skipped
         assert_eq!(dirs, vec!["sub", "packages/a"]);

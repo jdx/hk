@@ -120,7 +120,7 @@ argument list, by the name of the missing program. So `["format-shell"] =
 Builtins.shfmt`, whose commands are shell strings, gets no hint.
 
 With [`HK_MISE=1`](/mise_integration#per-directory-environments-monorepos), hk
-resolves the mise environment for the step's directory, so tools declared in a
+resolves the mise environment for the step's directory or workspace, so tools declared in a
 subproject's `mise.toml` are available without a prefix. For a Node tool installed
 locally by aube, prefix its builtin with `aube exec`:
 

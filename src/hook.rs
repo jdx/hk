@@ -5,7 +5,7 @@ use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::OsString,
     fmt,
     path::{Component, Path, PathBuf},
@@ -1860,6 +1860,8 @@ impl Hook {
                 // Capture exact staged index entries for files under consideration so we can
                 // ensure index hunks survive formatting and stash apply.
                 let files_vec = hook_ctx.files();
+                // Read before stashing, which removes intent-to-add files.
+                let config_files = canonical_config_files();
                 {
                     let mut r = repo.lock().await;
                     r.capture_index(&files_vec)?;
@@ -1869,6 +1871,7 @@ impl Hook {
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {
+                        warn_unstaged_config(config_files, stashed, &git_status.untracked_files);
                         hook_ctx
                             .initial_unstaged
                             .lock()
@@ -3064,6 +3067,104 @@ fn validate_report_command(report: &Command) -> Result<()> {
             Ok(())
         }
         Command::Shell(_) => Ok(()),
+    }
+}
+
+/// The paths by which a change to a config file can be stashed: each symlink,
+/// of a directory or a file, met on the way to it, and what that resolves to.
+fn config_file_keys(path: &Path) -> Vec<PathBuf> {
+    // An entry itself, with its directories canonical. Stashing can have
+    // deleted some of them, so canonicalize the nearest one that exists.
+    let entry = |path: &Path| {
+        path.ancestors().skip(1).find_map(|dir| {
+            let rest = path.strip_prefix(dir).ok()?;
+            Some(dir.canonicalize().ok()?.join(rest))
+        })
+    };
+    let mut keys: Vec<PathBuf> = path.canonicalize().ok().into_iter().collect();
+    let Ok(path) = std::path::absolute(path) else {
+        return keys;
+    };
+    let mut todo: VecDeque<OsString> = path.iter().map(OsString::from).collect();
+    let mut resolved = PathBuf::new();
+    // As many links as Linux follows, so that a cycle ends.
+    let mut links = 0;
+    while let Some(part) = todo.pop_front() {
+        if part == ".." {
+            resolved.pop();
+            continue;
+        }
+        resolved.push(part);
+        if links < 40
+            && let Ok(target) = std::fs::read_link(&resolved)
+        {
+            links += 1;
+            keys.extend(entry(&resolved));
+            resolved.pop();
+            for part in target.iter().rev() {
+                todo.push_front(part.into());
+            }
+        }
+    }
+    keys.extend(entry(&resolved));
+    keys
+}
+
+/// The loaded config files, by every path [`config_file_keys`] gives for them.
+fn canonical_config_files() -> BTreeSet<PathBuf> {
+    // Loaded and cached before the hook started. An error here must not stop the run.
+    let Ok(config) = crate::config::Config::get() else {
+        return BTreeSet::new();
+    };
+    let spellings = config.import_spellings();
+    config
+        .source_files
+        .into_iter()
+        .chain(spellings)
+        .flat_map(|p| config_file_keys(&p))
+        .collect()
+}
+
+/// The config is loaded before the stash, so a run still uses the working-tree
+/// version of any tracked config file whose changes were just set aside. Says so.
+fn warn_unstaged_config(
+    mut config_files: BTreeSet<PathBuf>,
+    stashed: &BTreeSet<PathBuf>,
+    untracked: &BTreeSet<PathBuf>,
+) {
+    if Settings::get().hide_warnings.contains("unstaged-config") {
+        return;
+    }
+    // A file deleted from the worktree was not loaded, but the stash has just
+    // brought it back: an `import*` match, or a config that discovery prefers.
+    if let Ok(config) = crate::config::Config::get() {
+        let restored = config.glob_source_files().into_iter();
+        for p in restored.chain(config.selected_config_files()) {
+            config_files.extend(config_file_keys(&p));
+        }
+    }
+    // Stashed paths are relative to the work tree root, which is the current
+    // directory. Some are gone from disk, so only the root is canonicalized.
+    let Ok(root) = std::env::current_dir().and_then(|d| d.canonicalize()) else {
+        return;
+    };
+    let stashed: HashSet<PathBuf> = stashed
+        .difference(untracked)
+        .map(|p| root.join(p))
+        .collect();
+    // Name what was stashed, which for a symlink may not be the path hk loaded.
+    let unstaged: Vec<String> = config_files
+        .iter()
+        .filter(|p| stashed.contains(*p))
+        .map(xx::file::display_path)
+        .collect();
+    if !unstaged.is_empty() {
+        warn!(
+            "unstaged changes in {} affect this run: hk loads its configuration before stashing, \
+            so it uses the working-tree version, not the staged one. Stage or discard these changes, \
+            or hide this warning with HK_HIDE_WARNINGS=unstaged-config.",
+            unstaged.join(", ")
+        );
     }
 }
 
