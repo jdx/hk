@@ -1846,7 +1846,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "pklr"
 version = "7.0.2"
-source = "git+https://github.com/jdx/pklr?rev=1ff77ce71fd46a596514ab29e778a69a3d7f33de#1ff77ce71fd46a596514ab29e778a69a3d7f33de"
+source = "git+https://github.com/jdx/pklr?rev=8bd3b91c23b2dafc44145e614809633fbac17a41#8bd3b91c23b2dafc44145e614809633fbac17a41"
 dependencies = [
  "fancy-regex",
  "indexmap 2.15.0",
