@@ -411,14 +411,18 @@ impl Step {
         }
         let mise_dir = mise_dir.filter(|_| *env::HK_MISE);
         let mise_env = if let Some(mise_dir) = &mise_dir {
+            // Keeps the directory the environment came from with it: the result
+            // cache is keyed on where it came from, not where it was asked for.
             let lookup = async {
-                match crate::mise_env::mise_env_for_dir(mise_dir).await {
-                    // A workspace whose lookup fails still gets `dir`'s environment.
-                    None if rendered_dir.is_some() && *mise_dir != command_dir => {
-                        crate::mise_env::mise_env_for_dir(&command_dir).await
-                    }
-                    env => env,
+                if let Some(env) = crate::mise_env::mise_env_for_dir(mise_dir).await {
+                    return Some((mise_dir.clone(), env));
                 }
+                // A workspace whose lookup fails still gets `dir`'s environment.
+                if rendered_dir.is_none() || *mise_dir == command_dir {
+                    return None;
+                }
+                let env = crate::mise_env::mise_env_for_dir(&command_dir).await?;
+                Some((command_dir.clone(), env))
             };
             // Stop waiting if the run is cancelled (Ctrl-C, fail-fast) so a
             // stalled `mise env` cannot keep this job, and the run, alive.
@@ -456,7 +460,7 @@ impl Step {
                 .find(|(key, _)| key.eq_ignore_ascii_case(name))
                 .map(|(_, value)| value.as_str())
                 .or_else(|| {
-                    mise_env.as_ref().and_then(|env| {
+                    mise_env.as_ref().and_then(|(_, env)| {
                         env.iter()
                             .rev()
                             .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -520,7 +524,7 @@ impl Step {
                 step: &self.name,
                 command: &run,
                 dir: &command_dir,
-                mise_dir: mise_dir.as_deref(),
+                mise_dir: mise_env.as_ref().map(|(dir, _)| dir.as_path()),
                 env: &rendered_env,
                 clean_git_env: self.clean_git_env,
                 shell: self.shell.as_ref().map(|s| s.to_string()),
@@ -668,7 +672,7 @@ impl Step {
         // directory or the job's workspace (e.g. a subproject's mise.toml) are
         // available even when hk was started from the repo root. Explicit step
         // env still wins below.
-        if let Some(mise_env) = &mise_env {
+        if let Some((_, mise_env)) = &mise_env {
             for (key, value) in mise_env.iter() {
                 // mise must not put back what `clean_git_env` removed.
                 if self.clean_git_env && super::git_env::is_local_git_env(key.as_ref()) {

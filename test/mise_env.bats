@@ -263,3 +263,42 @@ EOF
     assert_failure
     assert_output --partial "GIT_DIR=unset"
 }
+
+@test "HK_MISE reruns a cached check once the workspace lookup recovers" {
+    export HK_MISE=1
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["toolvar"] {
+                dir = "sub"
+                glob = "**/*.txt"
+                workspace_indicator = "marker"
+                cache = true
+                cache_inputs = List("shared.cfg")
+                check = "echo \$TOOLVAR >> ../ran.log"
+            }
+        }
+    }
+}
+EOF
+    mkdir -p sub/nested
+    echo "shared" > sub/shared.cfg
+    echo "shared" > shared.cfg
+    printf '[env]\nTOOLVAR = "from-sub"\n' > sub/mise.toml
+    echo 'not valid toml [' > sub/nested/mise.toml
+    touch sub/nested/marker
+    echo "content" > sub/nested/file.txt
+    git add .
+    git commit -m "initial commit"
+
+    run hk check --all
+    assert_success
+    printf '[env]\nTOOLVAR = "from-nested"\n' > sub/nested/mise.toml
+    run hk check --all
+    assert_success
+    run cat ran.log
+    assert_output --partial "from-sub"
+    assert_output --partial "from-nested"
+}
