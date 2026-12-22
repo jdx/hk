@@ -44,9 +44,9 @@ impl Config {
     /// Also returns every environment variable the evaluation read, with the
     /// value it saw.
     #[tracing::instrument(level = "info", name = "config.read", skip_all, fields(path = %path.display()))]
-    fn read(path: &Path, apply_env: bool) -> Result<(Self, EnvReads)> {
+    fn read(path: &Path, apply_env: bool) -> Result<(Self, EvalReads)> {
         let ext = path.extension().unwrap_or_default().to_str().unwrap();
-        let (mut config, env_reads): (Config, _) = match ext {
+        let (mut config, reads): (Config, _) = match ext {
             "pkl" => eval_pklr(path)?,
             "toml" | "yaml" | "yml" | "json" => bail!(
                 "{} configuration was removed in hk v2; convert {} to hk.pkl and amend Config.pkl\n\nSee {}",
@@ -59,7 +59,7 @@ impl Config {
             ),
         };
         config.init(path, apply_env)?;
-        Ok((config, env_reads))
+        Ok((config, reads))
     }
 
     /// Analyze pkl imports to get all transitive dependencies.
@@ -87,6 +87,8 @@ impl Config {
             sources_digest,
             env_names: BTreeSet::new(),
             git_branches: BTreeSet::new(),
+            read_files: BTreeSet::new(),
+            read_globs: BTreeSet::new(),
         })
     }
 
@@ -555,7 +557,7 @@ impl Config {
             .unwrap_or_default();
 
         // Key the config cache on all fresh files (imports + main config) and
-        // on the env vars the config reads
+        // on the env vars and files the config reads
         let config_cache_path = if has_untracked_imports || !is_root {
             cache_dir.join(hash_key)
         } else {
@@ -569,13 +571,15 @@ impl Config {
             config_cache_builder.with_content_fresh_files(fresh_files)
         }
         .hash_fresh_files();
-        let build_config_cache_mgr = |env: &EnvReads, branches: &BTreeMap<String, String>| {
-            config_cache_builder
-                .clone()
-                .with_cache_key(env_cache_key(env))
-                .with_cache_key(git_branches_cache_key(branches))
-                .build::<Config>()
-        };
+        let build_config_cache_mgr =
+            |env: &EnvReads, reads: &str, branches: &BTreeMap<String, String>| {
+                config_cache_builder
+                    .clone()
+                    .with_cache_key(env_cache_key(env))
+                    .with_cache_key(reads)
+                    .with_cache_key(git_branches_cache_key(branches))
+                    .build::<Config>()
+            };
         // A followed branch is refreshed when it is first used in a run, which
         // a cached config would never do, so settle each branch the config
         // used before looking, and key the cache on the commit it is at.
@@ -595,13 +599,25 @@ impl Config {
             .map(|name| (name.clone(), std::env::var(name).ok()))
             .collect();
 
+        // The files earlier evaluations read with `read()`, as they are now.
+        let mut resources = imports_cache
+            .as_ref()
+            .map(|(_, import_analysis)| ResourceReads {
+                files: import_analysis.read_files.clone(),
+                globs: import_analysis.read_globs.clone(),
+                incomplete: false,
+            })
+            .unwrap_or_default();
+        let reads_key = resources.cache_key();
+
         // Load from cache if fresh; otherwise read from disk. In both cases, run init
         // to apply side-effects (env vars, settings, warnings) that are not stored in cache.
-        let mut config = match build_config_cache_mgr(&env_values, &git_branches).get() {
+        let mut config = match build_config_cache_mgr(&env_values, &reads_key, &git_branches).get()
+        {
             Some(config) => config,
             None => {
                 let branch_mark = crate::pkl_git::branch_reads_mark();
-                let (config, env_reads) = Self::read(&path, is_root).map_err(|err| {
+                let (config, reads) = Self::read(&path, is_root).map_err(|err| {
                     // A syntax error already names its own file, line and column.
                     if err.downcast_ref::<PklSyntaxError>().is_some() {
                         err
@@ -611,16 +627,32 @@ impl Config {
                 })?;
                 // Keyed on every variable the evaluation read, so a later lookup
                 // hits only while all of them keep these values.
-                env_values.extend(env_reads);
+                env_values.extend(reads.env);
+                // The key holds the state from before evaluation, so that a
+                // file edited meanwhile is a miss. Something first read just
+                // now has no such state: remember it, and cache next time.
+                let new_reads = resources.extend(reads.resources);
                 git_branches = crate::pkl_git::branches_read_since(branch_mark);
-                if let Err(err) = build_config_cache_mgr(&env_values, &git_branches).write(&config)
+                // Nothing would notice a change to an input that is not listed.
+                // Something that changed during evaluation must not be stored
+                // under its earlier state, which it may return to.
+                if !new_reads
+                    && !resources.incomplete
+                    && !resources.has_special_file()
+                    && resources.cache_key() == reads_key
+                    && let Err(err) = build_config_cache_mgr(&env_values, &reads_key, &git_branches)
+                        .write(&config)
                 {
                     warn!("failed to write config cache file: {err:#}");
                 }
                 if let Some((imports_cache_mgr, mut import_analysis)) = imports_cache
                     && (env_values.len() > import_analysis.env_names.len()
+                        || resources.files != import_analysis.read_files
+                        || resources.globs != import_analysis.read_globs
                         || git_branches.keys().ne(import_analysis.git_branches.iter()))
                 {
+                    import_analysis.read_files = resources.files;
+                    import_analysis.read_globs = resources.globs;
                     import_analysis.env_names = env_values.into_keys().collect();
                     import_analysis.git_branches = git_branches.into_keys().collect();
                     if let Err(err) = imports_cache_mgr.write(&import_analysis) {
@@ -1265,7 +1297,63 @@ fn run_pklr<T: DeserializeOwned>(path: &Path) -> Result<T> {
 /// when unset.
 type EnvReads = BTreeMap<String, Option<String>>;
 
-fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EnvReads)> {
+/// The inputs an evaluation read besides its modules.
+#[derive(Debug)]
+struct EvalReads {
+    env: EnvReads,
+    resources: ResourceReads,
+}
+
+/// The files `read`, `read?` and `read*` looked for.
+#[derive(Debug, Default)]
+struct ResourceReads {
+    files: BTreeSet<PathBuf>,
+    globs: BTreeSet<GlobImport>,
+    /// The evaluation also depended on files that are not listed here.
+    incomplete: bool,
+}
+
+impl ResourceReads {
+    /// Adds `other`, returning whether it held anything new.
+    fn extend(&mut self, other: ResourceReads) -> bool {
+        let before = (self.files.len(), self.globs.len());
+        self.files.extend(other.files);
+        self.globs.extend(other.globs);
+        self.incomplete |= other.incomplete;
+        before != (self.files.len(), self.globs.len())
+    }
+
+    /// Whether a path is now something like a pipe or a device, which could
+    /// block or never end if it were opened again to see what it holds.
+    fn has_special_file(&self) -> bool {
+        self.files.iter().any(|path| is_special_file(path))
+    }
+
+    /// What the reads would find now: each file's contents or absence, and
+    /// what each glob matches.
+    fn cache_key(&self) -> String {
+        let globs = self
+            .globs
+            .iter()
+            .map(|glob| format!("{:?} {:?} {:?}", glob.base, glob.pattern, glob.expand()));
+        let files = self.files.iter().map(|path| {
+            if is_special_file(path) {
+                return format!("{path:?} special");
+            }
+            match std::fs::read(path) {
+                Ok(contents) => format!("{path:?} {}", hash::hash_to_str(&contents)),
+                Err(err) => format!("{path:?} {:?}", err.kind()),
+            }
+        });
+        globs.chain(files).collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn is_special_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
+}
+
+fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EvalReads)> {
     let client = build_pklr_http_client()?;
     let http_rewrites = env::HK_PKL_HTTP_REWRITE
         .as_deref()
@@ -1284,14 +1372,26 @@ fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EnvReads)> {
         evaluator =
             evaluator.preload_package(embedded_pkl_package_url(), "zip", EMBEDDED_PKL_PACKAGE);
     }
-    let outcome =
-        run_pklr_blocking(|| evaluator.eval(path)).map_err(|e| match pklr_syntax_error(&e) {
+    let (outcome, resources) = run_pklr_blocking(|| evaluator.eval_with_resource_reads(path))
+        .map_err(|e| match pklr_syntax_error(&e) {
             Some(err) => eyre::Report::new(err),
             None => handle_pklr_eval_error(&redact_url_credentials(&e.to_string()), path),
         })?;
     let value = serde_json::from_value(outcome.json)
         .map_err(|e| handle_pklr_deserialize_error(&e.to_string(), path))?;
-    Ok((value, outcome.env_reads))
+    let reads = EvalReads {
+        env: outcome.env_reads,
+        resources: ResourceReads {
+            incomplete: resources.incomplete,
+            files: resources.files,
+            globs: resources
+                .globs
+                .into_iter()
+                .map(|(base, pattern)| GlobImport { base, pattern })
+                .collect(),
+        },
+    };
+    Ok((value, reads))
 }
 
 /// Keeps an unset variable distinct from an empty one. The values only ever
@@ -2101,6 +2201,14 @@ struct ImportAnalysis {
     /// is at now, so a branch that moved is evaluated again.
     #[serde(default)]
     git_branches: BTreeSet<String>,
+    /// Files that evaluations of this config have looked for with `read()`,
+    /// found or not. The config cache key includes their contents.
+    #[serde(default)]
+    read_files: BTreeSet<PathBuf>,
+    /// `read*()` globs of this config. The config cache key includes what each
+    /// matches.
+    #[serde(default)]
+    read_globs: BTreeSet<GlobImport>,
 }
 
 impl ImportAnalysis {
@@ -2128,9 +2236,9 @@ struct ImportUri {
     glob: bool,
 }
 
-/// An `import*` glob pattern together with the directory it resolves against
-/// (the importing module's directory).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+/// An `import*` or `read*` glob pattern together with the directory it
+/// resolves against.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct GlobImport {
     base: PathBuf,
     pattern: String,
@@ -2148,6 +2256,19 @@ mod tests {
     use crate::hook::{Hook, StepOrGroup};
     use crate::step::Step;
     use crate::step_group::StepGroup;
+
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_not_opened_for_the_cache_key() {
+        let resources = ResourceReads {
+            files: BTreeSet::from([PathBuf::from("/dev/zero")]),
+            ..Default::default()
+        };
+
+        assert!(resources.has_special_file());
+        // Reading it would never end.
+        assert!(resources.cache_key().ends_with("special"));
+    }
 
     #[test]
     fn eval_error_for_an_unknown_hk_type_hints_at_missing_amends() {
@@ -3188,6 +3309,8 @@ mod tests {
             glob_matches,
             env_names: BTreeSet::new(),
             git_branches: BTreeSet::new(),
+            read_files: BTreeSet::new(),
+            read_globs: BTreeSet::new(),
         }
     }
 
@@ -3269,9 +3392,9 @@ mod tests {
         )
         .unwrap();
 
-        let (_, env_reads): (serde_json::Value, _) = eval_pklr(&path).unwrap();
+        let (_, reads): (serde_json::Value, _) = eval_pklr(&path).unwrap();
         assert_eq!(
-            env_reads,
+            reads.env,
             BTreeMap::from([
                 (unset, None),
                 ("PATH".to_string(), std::env::var("PATH").ok()),

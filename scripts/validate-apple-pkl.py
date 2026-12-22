@@ -42,6 +42,14 @@ SHELL_EXPANSIONS = {
 
 # These fixtures deliberately exercise Pkl evaluation errors. The migration
 # fixtures import removed v1 shims; the others verify malformed-config errors.
+# The diagnostic an expected failure must show, where any error would not do.
+EXPECTED_DIAGNOSTICS = {
+    (
+        "cache_behavior.bats",
+        "config is not cached when it reads from a package holding a link",
+    ): "GET https://example.com/plain@1.0.0",
+}
+
 EXPECTED_FAILURES = {
     ("commit_msg.bats", "conventional commit builtin rejects comma-containing scope entries"),
     ("config_error_handling.bats", "hk check fails on invalid config"),
@@ -70,6 +78,11 @@ EXPECTED_FAILURES = {
         "v2_migration_errors.bats",
         "removed fix byte-order-marker alias has migration guidance",
     ),
+    # Reads a package planted in pklr's cache, which Apple Pkl does not see.
+    (
+        "cache_behavior.bats",
+        "config is not cached when it reads from a package holding a link",
+    ),
 }
 
 
@@ -96,6 +109,7 @@ class Fixture:
     source: str
     expected_failure: bool
     support: tuple[tuple[str, str], ...]
+    diagnostic: str | None = None
 
 
 def render(source: str) -> str:
@@ -190,6 +204,7 @@ def bats_fixtures() -> list[Fixture]:
                     source=source,
                     expected_failure=expected_failure,
                     support=tuple(support_by_scope.get(block.scope, [])),
+                    diagnostic=EXPECTED_DIAGNOSTICS.get(failure_key),
                 )
             )
 
@@ -208,7 +223,11 @@ def sandbox_path(root: Path, target: str) -> Path:
 
 
 def evaluate(
-    path: Path, *, expected_failure: bool = False, label: str | Path | None = None
+    path: Path,
+    *,
+    expected_failure: bool = False,
+    diagnostic: str | None = None,
+    label: str | Path | None = None,
 ) -> None:
     result = subprocess.run(
         ["pkl", "eval", "--format", "json", str(path)],
@@ -222,6 +241,8 @@ def evaluate(
     if expected_failure:
         if result.returncode == 0:
             raise RuntimeError(f"{label} unexpectedly evaluated successfully")
+        if diagnostic and diagnostic not in result.stderr:
+            raise RuntimeError(f"{label} failed for another reason:\n{result.stderr}")
         print(f"{label} (expected failure)")
     elif result.returncode != 0:
         raise RuntimeError(f"{label} failed Apple Pkl evaluation:\n{result.stderr}")
@@ -250,6 +271,7 @@ def main() -> None:
             evaluate(
                 rendered,
                 expected_failure=fixture.expected_failure,
+                diagnostic=fixture.diagnostic,
                 label=fixture.name,
             )
 
