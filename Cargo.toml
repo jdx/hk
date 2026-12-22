@@ -43,7 +43,7 @@ ignore             = "0.4"
 indexmap           = { version = "2", features = ["serde"] }
 infer              = "0.22"
 is_ci              = "1"
-itertools          = "0.15"
+itertools          = "0.16"
 libc               = "0.2"
 log                = "0.4"
 lsp-server         = "0.10"
