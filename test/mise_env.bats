@@ -246,14 +246,14 @@ hooks {
                 glob = "**/*.txt"
                 workspace_indicator = "marker"
                 clean_git_env = true
-                check = "echo GIT_DIR=\${GIT_DIR:-unset}; exit 1"
+                check = "echo TOOLVAR=\${TOOLVAR:-unset} GIT_DIR=\${GIT_DIR:-unset}; exit 1"
             }
         }
     }
 }
 EOF
     mkdir -p sub
-    printf '[env]\nGIT_DIR = "/elsewhere"\n' > sub/mise.toml
+    printf '[env]\nGIT_DIR = "/elsewhere"\nTOOLVAR = "from-sub"\n' > sub/mise.toml
     touch sub/marker
     echo "content" > sub/file.txt
     git add .
@@ -261,6 +261,7 @@ EOF
 
     run hk check --all
     assert_failure
+    assert_output --partial "TOOLVAR=from-sub"
     assert_output --partial "GIT_DIR=unset"
 }
 
