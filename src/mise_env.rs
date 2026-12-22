@@ -7,7 +7,7 @@ use crate::Result;
 
 /// Cache of `mise env` results, resolved at most once per directory per hk
 /// invocation. Keyed by the step's `dir` (relative to the repo root).
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<EnvMap>>>>> =
+static CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::OnceCell<Option<EnvMap>>>>>> =
     LazyLock::new(Default::default);
 
 type EnvMap = Arc<IndexMap<String, String>>;
@@ -17,9 +17,9 @@ type EnvMap = Arc<IndexMap<String, String>>;
 /// config (e.g. a subproject's mise.toml in a monorepo), which the hk process
 /// itself doesn't have when it was started from the repo root.
 ///
-/// Returns an empty map when mise is unavailable or fails; the error is logged
-/// once per directory.
-pub async fn mise_env_for_dir(dir: &Path) -> EnvMap {
+/// Returns `None` when mise is unavailable or fails; the error is logged once
+/// per directory.
+pub async fn mise_env_for_dir(dir: &Path) -> Option<EnvMap> {
     let cell = CACHE
         .lock()
         .unwrap()
@@ -28,10 +28,10 @@ pub async fn mise_env_for_dir(dir: &Path) -> EnvMap {
         .clone();
     cell.get_or_init(|| async {
         match fetch(dir).await {
-            Ok(env) => Arc::new(env),
+            Ok(env) => Some(Arc::new(env)),
             Err(err) => {
                 warn!("mise env failed in {}: {err}", dir.display());
-                Default::default()
+                None
             }
         }
     })

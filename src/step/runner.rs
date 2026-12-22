@@ -409,11 +409,21 @@ impl Step {
                 eyre::bail!("{self}: working directory is not a directory: {dir}");
             }
         }
-        let mise_env = if let Some(mise_dir) = mise_dir.filter(|_| *env::HK_MISE) {
+        let mise_dir = mise_dir.filter(|_| *env::HK_MISE);
+        let mise_env = if let Some(mise_dir) = &mise_dir {
+            let lookup = async {
+                match crate::mise_env::mise_env_for_dir(mise_dir).await {
+                    // A workspace whose lookup fails still gets `dir`'s environment.
+                    None if rendered_dir.is_some() && *mise_dir != command_dir => {
+                        crate::mise_env::mise_env_for_dir(&command_dir).await
+                    }
+                    env => env,
+                }
+            };
             // Stop waiting if the run is cancelled (Ctrl-C, fail-fast) so a
             // stalled `mise env` cannot keep this job, and the run, alive.
             tokio::select! {
-                env = crate::mise_env::mise_env_for_dir(&mise_dir) => Some(env),
+                env = lookup => env,
                 _ = ctx.hook_ctx.failed.cancelled() => {
                     // No command ran, so report the same cancellation a command
                     // killed by the cancel would. Returning Ok here would let
@@ -510,6 +520,7 @@ impl Step {
                 step: &self.name,
                 command: &run,
                 dir: &command_dir,
+                mise_dir: mise_dir.as_deref(),
                 env: &rendered_env,
                 clean_git_env: self.clean_git_env,
                 shell: self.shell.as_ref().map(|s| s.to_string()),
@@ -659,6 +670,10 @@ impl Step {
         // env still wins below.
         if let Some(mise_env) = &mise_env {
             for (key, value) in mise_env.iter() {
+                // mise must not put back what `clean_git_env` removed.
+                if self.clean_git_env && super::git_env::is_local_git_env(key.as_ref()) {
+                    continue;
+                }
                 cmd = cmd.env(key, value);
             }
         }

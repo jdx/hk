@@ -70,8 +70,12 @@ impl Step {
             .map(|parent| root.join(parent))
             // The root can be spelled "", ".", or as an absolute path.
             .filter(|workspace| workspace != root);
+        // `starts_with` compares components, so `..` has to be resolved first.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         match (dir, workspace) {
-            (Some(dir), Some(workspace)) if workspace.starts_with(&dir) => Some(workspace),
+            (Some(dir), Some(workspace)) if real(&workspace).starts_with(real(&dir)) => {
+                Some(workspace)
+            }
             (Some(dir), _) => Some(dir),
             (None, workspace) => workspace,
         }
@@ -236,6 +240,19 @@ mod tests {
         assert_eq!(env_dir(Some("."), Some("a/Cargo.toml")), at("a"));
         assert_eq!(env_dir(Some("tools"), Some("a/Cargo.toml")), at("tools"));
         assert_eq!(env_dir(Some("sub/a"), Some("sub/Cargo.toml")), at("sub/a"));
+    }
+
+    #[test]
+    fn mise_env_dir_resolves_parent_components_in_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("crates/a")).unwrap();
+        let env_dir = Step::default().mise_env_dir(
+            root,
+            Some("crates/a/.."),
+            Some(Path::new("crates/a/Cargo.toml")),
+        );
+        assert_eq!(env_dir, Some(root.join("crates/a")));
     }
 
     #[test]

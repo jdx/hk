@@ -169,3 +169,97 @@ EOF
     assert_failure
     assert_output --partial "TOOLVAR=from-nested"
 }
+
+@test "HK_MISE keeps the dir's env when a nested workspace's lookup fails" {
+    export HK_MISE=1
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["toolvar"] {
+                dir = "sub"
+                glob = "**/*.txt"
+                workspace_indicator = "marker"
+                check = "echo TOOLVAR=\$TOOLVAR; exit 1"
+            }
+        }
+    }
+}
+EOF
+    mkdir -p sub/nested
+    printf '[env]\nTOOLVAR = "from-sub"\n' > sub/mise.toml
+    echo 'not valid toml [' > sub/nested/mise.toml
+    touch sub/nested/marker
+    echo "content" > sub/nested/file.txt
+    git add .
+    git commit -m "initial commit"
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "TOOLVAR=from-sub"
+}
+
+@test "HK_MISE does not share a cached pass between workspaces" {
+    export HK_MISE=1
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["toolvar"] {
+                glob = "**/*.txt"
+                workspace_indicator = "marker"
+                cache = true
+                cache_inputs = List("shared.cfg")
+                check = "echo \$TOOLVAR >> ran.log"
+            }
+        }
+    }
+}
+EOF
+    echo "shared" > shared.cfg
+    for crate in a b; do
+        mkdir -p crates/$crate
+        printf '[env]\nTOOLVAR = "from-%s"\n' "$crate" > crates/$crate/mise.toml
+        touch crates/$crate/marker
+        echo "content" > crates/$crate/file.txt
+    done
+    git add .
+    git commit -m "initial commit"
+
+    run hk check --all --jobs 1
+    assert_success
+    run cat ran.log
+    assert_output --partial "from-a"
+    assert_output --partial "from-b"
+}
+
+@test "HK_MISE does not undo clean_git_env" {
+    export HK_MISE=1
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["gitvar"] {
+                glob = "**/*.txt"
+                workspace_indicator = "marker"
+                clean_git_env = true
+                check = "echo GIT_DIR=\${GIT_DIR:-unset}; exit 1"
+            }
+        }
+    }
+}
+EOF
+    mkdir -p sub
+    printf '[env]\nGIT_DIR = "/elsewhere"\n' > sub/mise.toml
+    touch sub/marker
+    echo "content" > sub/file.txt
+    git add .
+    git commit -m "initial commit"
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "GIT_DIR=unset"
+}
