@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
-# libgit2 cannot open a repository that uses the SHA-256 object format, so hk
-# runs with git instead.
+# hk's libgit2 code assumes SHA-1 object ids, so in a repository that uses the
+# SHA-256 object format it runs with git instead.
 
 setup() {
   load 'test_helper/common_setup'
@@ -43,8 +43,9 @@ teardown() {
   run git rev-parse --show-object-format
   assert_output sha256
   printf 'ok\n' > a.txt
-  run hk check --all
+  HK_LIBGIT2=1 HK_LOG=debug run hk check --all
   assert_success
+  assert_output --partial 'SHA-256 repository, falling back to shell git'
   printf 'broken\n' > a.txt
   run hk check --all
   assert_failure

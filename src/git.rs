@@ -1130,6 +1130,11 @@ impl Git {
             debug!("libgit2: bare repo detected, falling back to shell git");
             return Ok(None);
         }
+        // `Index::open` and `Oid::from_str` assume SHA-1 object ids
+        if !matches!(repo.object_format(), git2::ObjectFormat::Sha1) {
+            debug!("libgit2: SHA-256 repository, falling back to shell git");
+            return Ok(None);
+        }
         let Some(index_file) = &*env::GIT_INDEX_FILE else {
             return Ok(Some(repo));
         };
@@ -1194,8 +1199,8 @@ impl Git {
             match opened {
                 Ok(repo) => Self::libgit2_repo(repo)?,
                 // libgit2 cannot open some repositories git can, such as
-                // ones using the SHA-256 object format or a repository
-                // extension it does not know, so run with shell git.
+                // ones using a repository extension it does not know, so run
+                // with shell git.
                 Err(err) if err.class() == git2::ErrorClass::Repository => {
                     debug!("libgit2 cannot open the repository, falling back to shell git: {err}");
                     None
@@ -4413,6 +4418,19 @@ struct StatusEntry {
     orig_path: Option<Vec<u8>>,
 }
 
+fn libgit2_status_options(include_untracked: bool, literal: bool) -> StatusOptions {
+    let mut status_options = StatusOptions::new();
+    status_options.include_untracked(include_untracked);
+    status_options.recurse_untracked_dirs(include_untracked);
+    status_options.renames_head_to_index(true);
+    status_options.disable_pathspec_match(literal);
+    // libgit2 2.0 writes refreshed stat information back to the index by
+    // default. That takes `index.lock`, which can make a `git add` running at
+    // the same time fail.
+    status_options.update_index(false);
+    status_options
+}
+
 /// Status from libgit2. `literal` matches pathspecs as exact paths.
 fn read_status_libgit2(
     repo: &Repository,
@@ -4423,15 +4441,11 @@ fn read_status_libgit2(
     // This avoids catastrophic scans when GIT_WORK_TREE points at a large tree
     // (e.g. YADM dotfile repos where the worktree is $HOME). See #860.
     let include_untracked = Settings::get().stash_untracked;
-    let mut status_options = StatusOptions::new();
-    status_options.include_untracked(include_untracked);
-    status_options.recurse_untracked_dirs(include_untracked);
-    status_options.renames_head_to_index(true);
-    status_options.disable_pathspec_match(literal);
+    let mut status_options = libgit2_status_options(include_untracked, literal);
 
     if let Some(pathspec) = pathspec {
         for path in pathspec {
-            status_options.pathspec(path);
+            status_options.pathspec(path)?;
         }
     }
     // Get staged files (index)
@@ -4860,6 +4874,34 @@ mod tests {
             format!("{err}"),
             "stash failed\nfailed to restore: kept in stash@{1}"
         );
+    }
+
+    #[test]
+    fn test_libgit2_status_does_not_write_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "a").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+        // Same contents with another mtime leaves the index entry stale
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+            .unwrap();
+        let index_path = repo.path().join("index");
+        let before = std::fs::read(&index_path).unwrap();
+
+        let mut options = libgit2_status_options(true, false);
+        for show in [StatusShow::Index, StatusShow::Workdir] {
+            options.show(show);
+            repo.statuses(Some(&mut options)).unwrap();
+        }
+
+        assert_eq!(std::fs::read(&index_path).unwrap(), before);
     }
 
     #[test]

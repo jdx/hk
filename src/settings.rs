@@ -910,9 +910,9 @@ fn git_config() -> Result<git2::Config, git2::Error> {
         return repo.config();
     }
     let mut cfg = Config::open_default()?;
-    // libgit2 cannot open some repositories git can, such as ones using the
-    // SHA-256 object format. Ask git for their settings, which applies
-    // conditional includes and `extensions.worktreeConfig` as git does.
+    // libgit2 cannot open some repositories git can, such as ones using a
+    // repository extension it does not know. Ask git for their settings, which
+    // applies conditional includes and `extensions.worktreeConfig` as git does.
     if crate::env::REPO_DIRS.is_some()
         && let Some(file) = repo_hk_config_from_git()
     {
