@@ -43,6 +43,15 @@ pub fn git_at_least(major: u32, minor: u32) -> bool {
     }
 }
 
+/// Whether hk runs this repository with the git CLI although libgit2 opened it.
+///
+/// libgit2 opens SHA-256 repositories since 2.0, but its config misses a
+/// `gitdir:` conditional include whose path goes through a symlink, which git
+/// applies.
+pub fn needs_git_cli(repo: &git2::Repository) -> bool {
+    repo.object_format() != git2::ObjectFormat::Sha1
+}
+
 /// Find the `.git` path from the current working directory by searching upward.
 ///
 /// Honors `GIT_DIR` if set (used by bare-repo dotfile managers like YADM), in

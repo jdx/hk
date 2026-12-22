@@ -59,3 +59,31 @@ index_inode() {
     assert_success
     assert_equal "$(index_inode)" "$before"
 }
+
+# While a step's output is staged, other steps may be running git commands.
+# Reading the step's status must not refresh the index entries it touched.
+@test "a fixer that only touches its files does not rewrite the index" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "none"
+        steps {
+            ["touch"] {
+                glob = "*.txt"
+                fix = "ls -i .git/index | awk '{print \$1}' > ../before; touch -t 203001010000 {{files}}"
+            }
+        }
+    }
+}
+EOF
+    echo hello > a.txt
+    git add a.txt hk.pkl
+    git commit -q -m init
+    echo world > a.txt
+    git add a.txt
+    HK_LIBGIT2=1 run hk run pre-commit
+    assert_success
+    assert_equal "$(index_inode)" "$(cat ../before)"
+}

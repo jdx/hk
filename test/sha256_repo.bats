@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
-# libgit2 cannot open a repository that uses the SHA-256 object format, so hk
-# runs with git instead.
+# hk runs repositories that use the SHA-256 object format with git instead of
+# libgit2, which does not apply every conditional include git does.
 
 setup() {
   load 'test_helper/common_setup'
@@ -78,6 +78,28 @@ teardown() {
   printf 'broken\n' > a.txt
   run hk check --all
   assert_success
+}
+
+# git matches the path as written and with symlinks resolved, libgit2 only the
+# resolved one. On macOS every temporary directory is behind a symlink.
+@test "hk reads settings from a conditional include through a symlink in a SHA-256 repository" {
+  ln -s "$PWD" "$BATS_TEST_TMPDIR/link"
+  cd "$BATS_TEST_TMPDIR/link"
+  printf '[hk]\n\texclude = a.txt\n' > "$BATS_TEST_TMPDIR/hk.gitconfig"
+  git config "includeIf.gitdir:$PWD/.git.path" "$BATS_TEST_TMPDIR/hk.gitconfig"
+  printf 'broken\n' > a.txt
+  run hk check --all
+  assert_success
+}
+
+@test "hk keeps its state out of a SHA-256 repository shared through a symlinked include" {
+  ln -s "$PWD" "$BATS_TEST_TMPDIR/link"
+  cd "$BATS_TEST_TMPDIR/link"
+  printf '[core]\n\tsharedRepository = group\n' > "$BATS_TEST_TMPDIR/shared.gitconfig"
+  git config "includeIf.gitdir:$PWD/.git.path" "$BATS_TEST_TMPDIR/shared.gitconfig"
+  run hk check --all
+  assert_success
+  assert [ ! -e .git/hk ]
 }
 
 @test "hk ignores config.worktree when worktreeConfig is off in a SHA-256 repository" {
