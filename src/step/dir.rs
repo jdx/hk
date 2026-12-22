@@ -67,8 +67,9 @@ impl Step {
         let dir = rendered_dir.map(|dir| root.join(dir));
         let workspace = workspace_indicator
             .and_then(Path::parent)
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| root.join(parent));
+            .map(|parent| root.join(parent))
+            // The root can be spelled "", ".", or as an absolute path.
+            .filter(|workspace| workspace != root);
         match (dir, workspace) {
             (Some(dir), Some(workspace)) if workspace.starts_with(&dir) => Some(workspace),
             (Some(dir), _) => Some(dir),
@@ -227,6 +228,8 @@ mod tests {
 
         assert_eq!(env_dir(None, None), None);
         assert_eq!(env_dir(None, Some("Cargo.toml")), None);
+        assert_eq!(env_dir(None, Some("./Cargo.toml")), None);
+        assert_eq!(env_dir(None, Some("/repo/Cargo.toml")), None);
         assert_eq!(env_dir(None, Some("crates/a/Cargo.toml")), at("crates/a"));
         assert_eq!(env_dir(Some("sub"), None), at("sub"));
         assert_eq!(env_dir(Some("sub"), Some("sub/a/Cargo.toml")), at("sub/a"));
