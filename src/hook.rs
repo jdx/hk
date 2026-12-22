@@ -5,7 +5,7 @@ use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::OsString,
     fmt,
     path::{Component, Path, PathBuf},
@@ -3070,26 +3070,40 @@ fn validate_report_command(report: &Command) -> Result<()> {
     }
 }
 
-/// The paths by which a change to a config file can be stashed: the file itself,
-/// each symlink it leads through, and what that resolves to.
+/// The paths by which a change to a config file can be stashed: each symlink,
+/// of a directory or a file, met on the way to it, and what that resolves to.
 fn config_file_keys(path: &Path) -> Vec<PathBuf> {
+    // An entry itself, in a canonical directory.
+    let entry = |path: &Path| match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent.canonicalize().ok().map(|p| p.join(name)),
+        _ => None,
+    };
     let mut keys: Vec<PathBuf> = path.canonicalize().ok().into_iter().collect();
-    let mut next = std::path::absolute(path).ok();
+    let Ok(path) = std::path::absolute(path) else {
+        return keys;
+    };
+    let mut todo: VecDeque<OsString> = path.iter().map(OsString::from).collect();
+    let mut resolved = PathBuf::new();
     // As many links as Linux follows, so that a cycle ends.
-    for _ in 0..40 {
-        let Some(path) = next else { break };
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            break;
-        };
-        let Ok(parent) = parent.canonicalize() else {
-            break;
-        };
-        let entry = parent.join(name);
-        next = std::fs::read_link(&entry)
-            .ok()
-            .map(|target| parent.join(target));
-        keys.push(entry);
+    let mut links = 0;
+    while let Some(part) = todo.pop_front() {
+        if part == ".." {
+            resolved.pop();
+            continue;
+        }
+        resolved.push(part);
+        if links < 40
+            && let Ok(target) = std::fs::read_link(&resolved)
+        {
+            links += 1;
+            keys.extend(entry(&resolved));
+            resolved.pop();
+            for part in target.iter().rev() {
+                todo.push_front(part.into());
+            }
+        }
     }
+    keys.extend(entry(&resolved));
     keys
 }
 

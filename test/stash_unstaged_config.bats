@@ -325,3 +325,82 @@ PKL
     assert_success
     assert_output --partial "sub/hk.local.pkl affect this run"
 }
+
+@test "stash warns when the only project config is deleted unstaged" {
+    _commit_probe_config hk.pkl
+    git commit -m init
+    mkdir -p "$HOME/.config/hk"
+    cat <<PKL >"$HOME/.config/hk/config.pkl"
+amends "$PKL_PATH/Config.pkl"
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["user-probe"] {
+                glob = "**/*.txt"
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    rm hk.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "hk.pkl affect this run"
+}
+
+@test "stash warns when a directory symlink on the way to the config is retargeted" {
+    _commit_probe_config a/hk.pkl
+    _commit_probe_config b/hk.pkl
+    ln -s a .config
+    git add .config
+    git commit -m init
+    ln -sfn b .config
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial ".config affect this run"
+}
+
+@test "stash does not warn for a literal ... directory beside a triple-dot import" {
+    mkdir -p .config/...
+    cat <<PKL >checks.pkl
+message = "root"
+PKL
+    cat <<PKL >.config/.../checks.pkl
+message = "literal"
+PKL
+    cat <<PKL >.config/hk.pkl
+amends "$PKL_PATH/Config.pkl"
+env { ["MESSAGE"] = import(".../checks.pkl").message }
+
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["probe"] {
+                glob = "**/*.txt"
+                check = "echo PROBE"
+            }
+        }
+    }
+}
+PKL
+    git add .config checks.pkl
+    git commit -m init
+    echo "// changed" >>.config/.../checks.pkl
+    echo hello >probe.txt
+    git add probe.txt
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "PROBE"
+    refute_output --partial "affect this run"
+}

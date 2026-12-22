@@ -326,6 +326,8 @@ impl Config {
         }
         debug!("No config file found, using default");
         let mut config = Config::default();
+        // A config deleted from the worktree may come back with a stash.
+        config.start_dir = std::env::current_dir()?;
         config.init(Path::new(&paths[0]), true)?;
         Ok(config)
     }
@@ -659,9 +661,31 @@ impl Config {
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|import| !import.glob && !import.uri.contains("://"))
-                    .map(|import| base.join(import.uri))
+                    .flat_map(|import| match import.uri.strip_prefix("...") {
+                        Some(rest) => Self::triple_dot_candidates(source, rest),
+                        None => vec![base.join(import.uri)],
+                    })
             })
             .collect()
+    }
+
+    /// The paths Pkl tries for a `.../` import, nearest first, up to the one
+    /// that exists. `rest` is what follows the dots.
+    fn triple_dot_candidates(source: &Path, rest: &str) -> Vec<PathBuf> {
+        let rest = rest.strip_prefix('/').map(Path::new);
+        let Some(rest) = rest.or_else(|| source.file_name().map(Path::new)) else {
+            return vec![];
+        };
+        let mut candidates = vec![];
+        for dir in source.ancestors().skip(2) {
+            let candidate = dir.join(rest);
+            let found = candidate != source && candidate.exists();
+            candidates.push(candidate);
+            if found {
+                break;
+            }
+        }
+        candidates
     }
 
     /// What the config's `import*` patterns match on disk now.
