@@ -1,0 +1,99 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "JavaScript/TypeScript"
+  description = "Bun's built-in linter (ESLint compatible)"
+  project_indicators {
+    new { file = "bunfig.toml" }
+    new { file = "bun.lock" }
+    new { file = "bun.lockb" }
+  }
+  mise_tools = List("bun")
+}
+bun_lint = new Config.Step {
+  // Supported languages: https://bun.sh/docs/lint
+  glob =
+    List(
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.cjs",
+      "**/*.jsx",
+      "**/*.ts",
+      "**/*.mts",
+      "**/*.cts",
+      "**/*.tsx",
+    )
+  // --no-script: a `lint` script in package.json would otherwise run instead.
+  // --max-warnings 0: warnings alone exit 0.
+  // --no-warn-ignored: naming a file the config ignores is otherwise a warning.
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "bun",
+          "lint",
+          "--no-script",
+          "--max-warnings",
+          "0",
+          "--no-warn-ignored",
+          "--format",
+          "sarif",
+          "{{files}}",
+        )
+    }
+    effect = "read"
+  }
+  diagnostic_format = "sarif"
+  fix = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List(
+          "bun",
+          "lint",
+          "--no-script",
+          "--max-warnings",
+          "0",
+          "--no-warn-ignored",
+          "--fix",
+          "{{files}}",
+        )
+    }
+    effect = "write"
+  }
+  tests {
+    local const testMaker = new helpers.TestMaker {
+      filename = "foo.ts"
+      // Would replace the linter without --no-script
+      extra_files = new Mapping<String, String> {
+        ["package.json"] = "{\"scripts\": {\"lint\": \"exit 0\"}}"
+      }
+    }
+    local const bad = "debugger;\n"
+    local const good = "export const a = 1;\n"
+    ["check bad file"] = testMaker.checkFail(bad, 1)
+    ["check good file"] = testMaker.checkPass(good)
+    ["check warning"] = testMaker.checkFail("const unused = 1;\n", 1)
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        bad,
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "foo.ts"
+          line = 1
+          column = 1
+          severity = "error"
+        }),
+      )
+    ["check ignored file"] =
+      (testMaker) {
+        extra_files {
+          ["bunfig.toml"] = "[lint]\nignorePatterns = [\"foo.ts\"]\n"
+        }
+      }.checkPass(bad)
+    ["fix bad file"] =
+      testMaker.fixPass("let a = 1;\nexport { a };\n", "const a = 1;\nexport { a };\n")
+    ["fix good file"] = testMaker.fixPass(good, good)
+  }
+}
