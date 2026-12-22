@@ -1845,8 +1845,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pklr"
-version = "7.0.2"
-source = "git+https://github.com/jdx/pklr?rev=98b80881af9c50cf5c5fb0165042e7a3d6fb6671#98b80881af9c50cf5c5fb0165042e7a3d6fb6671"
+version = "7.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fdc0107e6cfaf650a178bf27206efabd3d7cde81c55cdbfcc8e025f5ac73236"
 dependencies = [
  "fancy-regex",
  "indexmap 2.15.0",
