@@ -3,6 +3,7 @@ import "../Config.pkl"
 import "./test/helpers.pkl"
 
 class TrufflehogStep extends Config.Step {
+  allow_generated = true
   // Select whether to scan the given files or every commit in the run's ref range (`pre-push`,
   // `--from-ref`, or `--pr`). `"commits"` catches a secret that a later commit removes.
   hidden scan: "files" | "commits" = "files"

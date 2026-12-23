@@ -269,6 +269,12 @@ Same as `--quiet`: successful steps print nothing, while a failed step still sho
 
 In fix runs, run a check again when a later step's fix changes files it already passed on, and fail if they no longer pass. Also set by `recheck_after_fix` in `hk.pkl` or `hk.recheckAfterFix` in Git config. See [Hooks](/hooks).
 
+## `HK_SKIP_GENERATED` {#hk-skip-generated}
+
+**Type:** boolean · **Default:** false
+
+Keep files that `.gitattributes` marks `linguist-generated` out of steps, except steps with `allow_generated = true`. Also set by `skip_generated` in `hk.pkl` or `hk.skipGenerated` in Git config. See [Skip generated files](/configuration#generated-files).
+
 ## `HK_SANDBOX` {#hk-sandbox}
 
 **Type:** boolean · **Default:** false

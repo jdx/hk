@@ -224,8 +224,10 @@ impl Step {
     ///    (its literal prefix when templated, see [`Step::dir_prefix`])
     /// 2. Positive selectors (`glob` + `types`, or `match_any` clauses)
     /// 3. Exclusion pattern (`exclude`) - must not match
-    /// 4. Binary filter (`allow_binary`) - skip binary files unless allowed
-    /// 5. Symlink filter (`allow_symlinks`) - skip symlinks unless allowed
+    /// 4. Generated filter (`allow_generated`, `skip_generated`) - skip files
+    ///    marked `linguist-generated` when asked to
+    /// 5. Binary filter (`allow_binary`) - skip binary files unless allowed
+    /// 6. Symlink filter (`allow_symlinks`) - skip symlinks unless allowed
     ///
     /// # Arguments
     ///
@@ -271,6 +273,14 @@ impl Step {
                     .into_iter()
                     .collect();
             files.retain(|f| !excluded.contains(f));
+        }
+
+        // Filter out generated files when the step, or else the setting, says to
+        let allow_generated = self
+            .allow_generated
+            .unwrap_or_else(|| !Settings::get().skip_generated);
+        if !allow_generated {
+            crate::git_attributes::retain_not_generated(&mut files);
         }
 
         // Filter out binary files unless allow_binary is true

@@ -453,6 +453,24 @@ This is a convenience flag equivalent to `--profile=slow`.
 Useful for thorough checking in CI or before major releases.
 """
 
+[skip_generated]
+type = "bool"
+default = false
+sources.env = ["HK_SKIP_GENERATED"]
+sources.git = ["hk.skipGenerated"]
+sources.pkl = ["skip_generated"]
+docs = """
+Keep files that `.gitattributes` marks `linguist-generated` out of steps, for example to stop formatters from rewriting files that another tool writes and verifies.
+
+```text
+/.agents/skills/** linguist-generated
+```
+
+A file counts as generated when the attribute is set (`linguist-generated` or `linguist-generated=true`). hk asks `git check-attr`, so `.gitattributes` files in subdirectories and `.git/info/attributes` count too.
+
+A step's [`allow_generated`](https://hk.jdx.dev/configuration#generated-files) wins over this setting. The built-in secret scanners set it to `true`, so they still check generated files. Set it on your own steps that should do the same.
+"""
+
 [stage]
 type = "bool"
 sources.cli = ["--stage", "--no-stage"]

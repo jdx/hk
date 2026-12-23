@@ -3,6 +3,7 @@ import "../Config.pkl"
 import "./test/helpers.pkl"
 
 class GitleaksStep extends Config.Step {
+  allow_generated = true
   // Select whether to scan the repository working tree, staged Git content, or every commit in
   // the run's ref range (`pre-push`, `--from-ref`, or `--pr`). `"commits"` catches a secret that a
   // later commit removes.
