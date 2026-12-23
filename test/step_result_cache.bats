@@ -158,3 +158,22 @@ EOF
     hk check --all
     assert_equal "$(runs)" 2
 }
+
+@test "a step env that blanks the ref range shares a pass with a run without one" {
+    write_config 'cache = true
+                cache_inputs = List("*.txt")
+                env {
+                    ["HK_FROM_REF"] = ""
+                    ["HK_TO_REF"] = ""
+                }'
+    echo ok > a.txt
+    git add hk.pkl a.txt
+    git commit -m base
+    echo changed > a.txt
+    git commit -am change
+    hk check --all
+    assert_equal "$(runs)" 1
+    run hk check --from-ref HEAD~1
+    assert_success
+    assert_equal "$(runs)" 1
+}

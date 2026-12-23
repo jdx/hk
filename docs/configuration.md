@@ -505,6 +505,17 @@ Both examples assume that tool configuration, tool versions, and other inputs ou
 
 hk does not look up tool versions. List the file that pins them, such as `mise.toml`, in `cache_inputs`. With `cache_inputs` unset, the key covers only the job's files, so a command that reads anything else should not set `cache`.
 
+The key also covers the command's environment, including [`HK_FROM_REF` and `HK_TO_REF`](/hooks#reference-range). A run with a ref range, such as `pre-push`, therefore does not reuse a pass from `hk check --all`. If the check does not use the range, blank both in the step's `env` to share the pass:
+
+```pkl
+env {
+  ["HK_FROM_REF"] = ""
+  ["HK_TO_REF"] = ""
+}
+```
+
+A command or `stdin` that uses `{{from_ref}}` or `{{to_ref}}` is still keyed on the range.
+
 Entries are small files in `HK_CACHE_DIR/results`. They expire after 14 days, at most 2000 are kept, and concurrent hk processes can share them. `HK_CACHE=0` turns the cache off. A skipped step reads "passed before, unchanged" in its progress line.
 
 ### Dependencies and groups
