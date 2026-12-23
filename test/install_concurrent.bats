@@ -115,3 +115,34 @@ EOF
     run git config --local --get hook.hk-pre-commit.event
     assert_output pre-commit
 }
+
+@test "read-only Git config blocks a script install only when it has hk entries to remove" {
+    if ! git version | awk '{split($3,v,"."); exit !(v[1]>2 || (v[1]==2 && v[2]>=98))}'; then
+        skip "git 2.98+ required to refuse writing a read-only config"
+    fi
+
+    cat > hk.pkl <<EOF
+amends "$PKL_PATH/Config.pkl"
+hooks { ["pre-commit"] { steps { ["noop"] { check = "true" } } } }
+EOF
+    config="$(git rev-parse --git-path config)"
+    chmod a-w "$config"
+    # root can write the file regardless of its mode
+    if [ -w "$config" ]; then skip "config is writable despite its mode"; fi
+
+    # Nothing to write to the config, including on reinstall.
+    hk install --legacy
+    hk install --legacy
+    assert_file_exist .git/hooks/pre-commit
+
+    chmod u+w "$config"
+    hk install --mise
+    before="$(cat "$config")"
+    chmod a-w "$config"
+
+    run hk install --legacy
+    assert_failure
+    assert_output --partial "so nothing was changed"
+    assert_file_not_exist .git/hooks/pre-commit
+    [ "$(cat "$config")" = "$before" ]
+}

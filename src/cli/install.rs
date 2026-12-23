@@ -775,7 +775,10 @@ fn local_config_path() -> Result<PathBuf> {
 /// `adds_entries` is whether hooks are about to be written to the config;
 /// existing hk entries have to be removed from it either way.
 fn check_local_config_writable(adds_entries: bool) -> Result<()> {
-    if !git_util::git_at_least(2, 98) || !(adds_entries || !config_keys("--local")?.is_empty()) {
+    if !git_util::git_at_least(2, 98) {
+        return Ok(());
+    }
+    if !adds_entries && config_keys("--local")?.is_empty() {
         return Ok(());
     }
     let path = local_config_path()?;
