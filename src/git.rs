@@ -2314,22 +2314,23 @@ impl Git {
     /// index while steps run. Returns `None` when no staged contents differ
     /// from HEAD, like a mode-only change.
     fn stash_reverted_paths(&mut self, paths: &[PathBuf]) -> Result<Option<StashType>> {
+        // One git run lists every staged edit, of which only `paths` count.
+        // Naming them could take several runs, and another git client changing
+        // the index in between could hide an edit from all of them.
         // `:<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL`
-        let raw = git_read_for_paths(
-            &[
-                "diff",
-                "--cached",
-                "--raw",
-                "-z",
-                "--no-abbrev",
-                "--no-renames",
-                "--no-ext-diff",
-                "--ignore-submodules",
-                "HEAD",
-            ],
-            paths,
-        )
+        let raw = git_read_bytes([
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules",
+            "HEAD",
+        ])
         .wrap_err("failed to list staged edits")?;
+        let selected: HashSet<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
         let mut fields = raw.split(|&b| b == 0).filter(|f| !f.is_empty());
         let mut reverted: Vec<PathBuf> = vec![];
         while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
@@ -2340,7 +2341,10 @@ impl Git {
                 && old_oid != new_oid
                 && *new_mode != "160000"
             {
-                reverted.push(path_from_raw(name));
+                let path = path_from_raw(name);
+                if selected.contains(path.as_path()) {
+                    reverted.push(path);
+                }
             }
         }
         if reverted.is_empty() {

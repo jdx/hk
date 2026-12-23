@@ -108,6 +108,8 @@ assert_no_stash() {
     git add packages
     # The worktree matches HEAD again, so there is no HEAD-to-worktree diff
     write_files base
+    # A staged edit that the worktree did not revert is left out of the stash
+    git rm -q notes.txt
 
     run_hk pre-commit
     assert_success
@@ -115,6 +117,9 @@ assert_no_stash() {
 
     assert_all_files --cached staged
     assert_all_files --untracked base
+    run git diff --cached --name-status -- notes.txt
+    assert_output $'D\tnotes.txt'
+    assert_file_not_exists notes.txt
     assert_no_stash
 }
 
