@@ -319,6 +319,83 @@ where
         .collect())
 }
 
+/// Splits `args` into runs that each fit on one command line, staying well
+/// under the limit (32 KiB on Windows). No arguments make no runs.
+fn arg_chunks(args: impl IntoIterator<Item = OsString>) -> Vec<Vec<OsString>> {
+    const MAX_ARG_BYTES: usize = 16 * 1024;
+    let mut chunks: Vec<Vec<OsString>> = vec![];
+    let mut chunk_bytes = 0;
+    for arg in args {
+        let len = arg.len() + 1;
+        match chunks.last_mut() {
+            Some(chunk) if chunk_bytes + len <= MAX_ARG_BYTES => chunk.push(arg),
+            _ => {
+                chunks.push(vec![arg]);
+                chunk_bytes = 0;
+            }
+        }
+        chunk_bytes += len;
+    }
+    chunks
+}
+
+/// The arguments of the `git ARGS -- PATHS` runs, each path taken literally,
+/// that it takes to name all of `paths`, for the commands without
+/// `--pathspec-from-file`. No paths make no runs: without a pathspec git would
+/// take every path.
+fn args_for_paths<P: AsRef<std::path::Path>>(args: &[&str], paths: &[P]) -> Vec<Vec<OsString>> {
+    arg_chunks(paths.iter().map(|p| literal_pathspec(p.as_ref())))
+        .into_iter()
+        .map(|pathspecs| {
+            args.iter()
+                .copied()
+                .chain(["--"])
+                .map(OsString::from)
+                .chain(pathspecs)
+                .collect()
+        })
+        .collect()
+}
+
+/// The joined output of the [`args_for_paths`] runs, for commands that print a
+/// list of NUL-terminated records.
+fn git_read_for_paths<P: AsRef<std::path::Path>>(args: &[&str], paths: &[P]) -> Result<Vec<u8>> {
+    let mut output = vec![];
+    for args in args_for_paths(args, paths) {
+        output.extend(git_read_bytes(args)?);
+    }
+    Ok(output)
+}
+
+/// The output of `git ls-files -s -z` for `paths`, all read from one state of
+/// the index. Another git client may change the index between several runs, so
+/// those read a copy of it.
+fn read_index_entries(paths: &[PathBuf]) -> Result<Vec<u8>> {
+    let runs = args_for_paths(&["ls-files", "-s", "-z"], paths);
+    let copy = if runs.len() > 1 {
+        let dir = tempfile::tempdir()?;
+        let copy = dir.path().join("index");
+        match std::fs::copy(git_path("index")?, &copy) {
+            Ok(_) => {}
+            // git reads a missing index as an empty one
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err).wrap_err("failed to copy the index"),
+        }
+        Some((dir, copy))
+    } else {
+        None
+    };
+    let mut output = vec![];
+    for args in runs {
+        let mut cmd = git_expr(args);
+        if let Some((_, copy)) = &copy {
+            cmd = cmd.env("GIT_INDEX_FILE", copy);
+        }
+        output.extend(cmd.stdout_capture().run()?.stdout);
+    }
+    Ok(output)
+}
+
 /// A path git printed, which need not be valid UTF-8.
 fn path_from_raw(name: &[u8]) -> PathBuf {
     #[cfg(unix)]
@@ -568,31 +645,18 @@ impl WorktreeMatcher {
 fn hash_worktree_files(
     paths: &BTreeSet<PathBuf>,
 ) -> Result<std::collections::HashMap<PathBuf, String>> {
-    // Paths go on the command line, which takes any name, in chunks that
-    // stay well under the command-line limit (32 KiB on Windows)
-    const MAX_ARG_BYTES: usize = 16 * 1024;
     let mut hashes = std::collections::HashMap::new();
-    let mut chunks: Vec<Vec<&PathBuf>> = vec![vec![]];
-    let mut chunk_bytes = 0;
-    for path in paths {
-        let len = path.as_os_str().len() + 1;
-        if chunk_bytes + len > MAX_ARG_BYTES && !chunks.last().unwrap().is_empty() {
-            chunks.push(vec![]);
-            chunk_bytes = 0;
-        }
-        chunk_bytes += len;
-        chunks.last_mut().unwrap().push(path);
-    }
-    for chunk in chunks.into_iter().filter(|c| !c.is_empty()) {
+    // Paths go on the command line, which takes any name
+    for chunk in arg_chunks(paths.iter().map(|p| p.as_os_str().to_owned())) {
         let mut args = vec![OsString::from("hash-object"), "--".into()];
-        args.extend(chunk.iter().map(|p| p.as_os_str().to_owned()));
+        args.extend(chunk.iter().cloned());
         let output = String::from_utf8(git_read_bytes(args)?)?;
         let objects = output.lines().collect_vec();
         if objects.len() != chunk.len() {
             return Err(eyre!("unexpected git hash-object output"));
         }
         for (path, object) in chunk.into_iter().zip(objects) {
-            hashes.insert(path.clone(), object.to_string());
+            hashes.insert(PathBuf::from(path), object.to_string());
         }
     }
     Ok(hashes)
@@ -1691,23 +1755,10 @@ impl Git {
             }
         }
         // `git status` takes pathspecs only as arguments, so query in chunks
-        // that stay well under the command-line limit (32 KiB on Windows).
-        const MAX_ARG_BYTES: usize = 16 * 1024;
         let mut status = GitStatus::default();
-        let mut chunk: Vec<OsString> = Vec::new();
-        let mut chunk_bytes = 0;
-        for p in paths {
-            let mut spec = OsString::from(":(literal)");
-            spec.push(p);
-            if !chunk.is_empty() && chunk_bytes + spec.len() + 1 > MAX_ARG_BYTES {
-                status.extend(self.read_status_cli(Some(&chunk))?);
-                chunk.clear();
-                chunk_bytes = 0;
-            }
-            chunk_bytes += spec.len() + 1;
-            chunk.push(spec);
+        for chunk in arg_chunks(paths.iter().map(|p| literal_pathspec(p))) {
+            status.extend(self.read_status_cli(Some(&chunk))?);
         }
-        status.extend(self.read_status_cli(Some(&chunk))?);
         Ok(status)
     }
 
@@ -2107,20 +2158,17 @@ impl Git {
                 // Only what no longer matches, so files the reset never
                 // reached are not rewritten
                 if !tracked.is_empty() {
-                    let mut args: Vec<OsString> = [
-                        "diff",
-                        "--name-status",
-                        "--no-renames",
-                        "-z",
-                        "--no-ext-diff",
-                    ]
-                    .into_iter()
-                    .map(OsString::from)
-                    .collect();
-                    args.push(commit.clone().into());
-                    args.push("--".into());
-                    args.extend(tracked.iter().map(|p| literal_pathspec(p)));
-                    let out = git_read_bytes(args)?;
+                    let out = git_read_for_paths(
+                        &[
+                            "diff",
+                            "--name-status",
+                            "--no-renames",
+                            "-z",
+                            "--no-ext-diff",
+                            &commit,
+                        ],
+                        &tracked,
+                    )?;
                     let mut restore: Vec<PathBuf> = vec![];
                     for (status, name) in out.split(|&b| b == 0).tuples() {
                         let path = path_from_raw(name);
@@ -2247,28 +2295,36 @@ impl Git {
         if let Some(ref ts) = tracked_subset
             && !ts.is_empty()
         {
-            let diff_status = git_command()
-                .args([
-                    "diff",
-                    "--quiet",
-                    "--no-ext-diff",
-                    "--ignore-submodules",
-                    "HEAD",
-                    "--",
-                ])
-                .args(ts.iter().map(|p| literal_pathspec(p)))
-                .status()
-                .wrap_err("failed to check whether stash pathspec has changes")?;
-            match diff_status.code() {
-                // Nothing differs from HEAD, but a path may still hold a staged
-                // edit that the worktree reverted
-                Some(0) => return self.stash_reverted_paths(ts),
-                Some(1) => {}
-                code => {
-                    return Err(eyre!(
-                        "git diff failed while checking stash pathspec with exit code {code:?}"
-                    ));
+            let mut differs = false;
+            let diff = [
+                "diff",
+                "--quiet",
+                "--no-ext-diff",
+                "--ignore-submodules",
+                "HEAD",
+            ];
+            for args in args_for_paths(&diff, ts) {
+                let diff_status = git_command()
+                    .args(args)
+                    .status()
+                    .wrap_err("failed to check whether stash pathspec has changes")?;
+                match diff_status.code() {
+                    Some(0) => {}
+                    Some(1) => {
+                        differs = true;
+                        break;
+                    }
+                    code => {
+                        return Err(eyre!(
+                            "git diff failed while checking stash pathspec with exit code {code:?}"
+                        ));
+                    }
                 }
+            }
+            // Nothing differs from HEAD, but a path may still hold a staged
+            // edit that the worktree reverted
+            if !differs {
+                return self.stash_reverted_paths(ts);
             }
         }
         self.push_private_stash(Settings::get().stash_untracked, tracked_subset.as_deref())
@@ -2287,7 +2343,11 @@ impl Git {
     /// index while steps run. Returns `None` when no staged contents differ
     /// from HEAD, like a mode-only change.
     fn stash_reverted_paths(&mut self, paths: &[PathBuf]) -> Result<Option<StashType>> {
-        let mut args: Vec<OsString> = [
+        // One git run lists every staged edit, of which only `paths` count.
+        // Naming them could take several runs, and another git client changing
+        // the index in between could hide an edit from all of them.
+        // `:<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL`
+        let raw = git_read_bytes([
             "diff",
             "--cached",
             "--raw",
@@ -2297,18 +2357,11 @@ impl Git {
             "--no-ext-diff",
             "--ignore-submodules",
             "HEAD",
+            // a file may be named HEAD too
             "--",
-        ]
-        .into_iter()
-        .map(OsString::from)
-        .collect();
-        args.extend(paths.iter().map(|p| {
-            let mut spec = OsString::from(":(literal)");
-            spec.push(p.as_os_str());
-            spec
-        }));
-        // `:<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL`
-        let raw = git_read_bytes(args).wrap_err("failed to list staged edits")?;
+        ])
+        .wrap_err("failed to list staged edits")?;
+        let selected: HashSet<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
         let mut fields = raw.split(|&b| b == 0).filter(|f| !f.is_empty());
         let mut reverted: Vec<PathBuf> = vec![];
         while let (Some(meta), Some(name)) = (fields.next(), fields.next()) {
@@ -2319,7 +2372,10 @@ impl Git {
                 && old_oid != new_oid
                 && *new_mode != "160000"
             {
-                reverted.push(path_from_raw(name));
+                let path = path_from_raw(name);
+                if selected.contains(path.as_path()) {
+                    reverted.push(path);
+                }
             }
         }
         if reverted.is_empty() {
@@ -2389,18 +2445,15 @@ impl Git {
             // that worked.
             let restored = (|| -> Result<()> {
                 // Only the files that no longer match
-                let mut args: Vec<OsString> = ["diff", "--name-only", "-z", "--no-ext-diff"]
-                    .into_iter()
-                    .map(OsString::from)
+                let out = git_read_for_paths(
+                    &["diff", "--name-only", "-z", "--no-ext-diff", &commit],
+                    &reverted,
+                )?;
+                let changed: Vec<PathBuf> = out
+                    .split(|&b| b == 0)
+                    .filter(|name| !name.is_empty())
+                    .map(path_from_raw)
                     .collect();
-                args.push(commit.clone().into());
-                args.push("--".into());
-                args.extend(reverted.iter().map(|p| {
-                    let mut spec = OsString::from(":(literal)");
-                    spec.push(p.as_os_str());
-                    spec
-                }));
-                let (changed, _) = git_read_paths(args)?;
                 if changed.is_empty() {
                     return Ok(());
                 }
@@ -2568,10 +2621,7 @@ impl Git {
             self.saved_worktree = Some(std::collections::HashMap::new());
             return Ok(());
         }
-        let mut args: Vec<OsString> = vec!["ls-files".into(), "-s".into(), "-z".into()];
-        args.push("--".into());
-        args.extend(paths.iter().map(|p| literal_pathspec(p)));
-        let out = git_read(args)?;
+        let out = String::from_utf8(read_index_entries(paths)?)?;
         let mut entries: Vec<(u32, String, PathBuf)> = vec![];
         let mut wt_map: std::collections::HashMap<PathBuf, String> =
             std::collections::HashMap::new();
@@ -3046,18 +3096,14 @@ impl Git {
                     if candidate_paths.is_empty() {
                         std::collections::HashSet::new()
                     } else {
-                        let mut args: Vec<OsString> = vec![
-                            "diff".into(),
-                            "--name-only".into(),
-                            "-z".into(),
-                            "--".into(),
-                        ];
-                        args.extend(candidate_paths.iter().map(|p| literal_pathspec(p)));
-                        git_read(args)?
-                            .split('\0')
-                            .filter(|s| !s.is_empty())
-                            .map(PathBuf::from)
-                            .collect()
+                        String::from_utf8(git_read_for_paths(
+                            &["diff", "--name-only", "-z"],
+                            &candidate_paths,
+                        )?)?
+                        .split('\0')
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from)
+                        .collect()
                     }
                 };
 
@@ -3066,37 +3112,34 @@ impl Git {
                 // tracked files (e.g., lockfiles) as fixers and pulling their contents into memory.
                 let mut fixer_map: std::collections::HashMap<PathBuf, (u32, String)> =
                     std::collections::HashMap::new();
-                // Determine the set of paths with staged changes (index differs from HEAD)
-                let staged_changed_set: std::collections::HashSet<PathBuf> =
-                    git_read_paths(["diff", "--name-only", "--cached", "-z"])
-                        .map(|(paths, _)| paths)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .collect();
-                if !stash_paths.is_empty() {
-                    let mut args: Vec<OsString> =
-                        vec!["ls-files".into(), "-s".into(), "-z".into(), "--".into()];
-                    args.extend(
-                        stash_paths
-                            .iter()
-                            .filter(|p| p.to_str().is_some())
-                            .map(|p| literal_pathspec(p)),
-                    );
-                    if let Ok(list) = git_read(args) {
-                        for rec in list.split('\0').filter(|s| !s.is_empty()) {
-                            // format: mode SP oid SP stage TAB path
-                            if let Some((left, path)) = rec.split_once('\t') {
-                                let mut parts = left.split_whitespace();
-                                let mode = parts.next().unwrap_or("100644");
-                                let oid = parts.next().unwrap_or("");
-                                let path_buf = PathBuf::from(path);
-                                if !oid.is_empty()
-                                    && staged_changed_set.contains(&path_buf)
-                                    && let Ok(mode_num) = u32::from_str_radix(mode, 8)
-                                {
-                                    fixer_map.insert(path_buf, (mode_num, oid.to_string()));
-                                }
-                            }
+                // One git run lists every staged change with its index entry.
+                // Naming the paths could take several runs, between which
+                // another git client may change the index.
+                if !stash_paths.is_empty()
+                    && let Ok(staged) = git_read_bytes([
+                        "diff",
+                        "--cached",
+                        "--raw",
+                        "--no-abbrev",
+                        "--no-renames",
+                        "-z",
+                    ])
+                {
+                    let mut fields = staged.split(|&b| b == 0);
+                    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+                        // format: :old_mode SP new_mode SP old_oid SP new_oid SP status
+                        let (Ok(meta), Ok(path)) =
+                            (std::str::from_utf8(meta), std::str::from_utf8(path))
+                        else {
+                            continue;
+                        };
+                        let mut parts = meta.split(' ').skip(1);
+                        if let (Some(mode), Some(oid)) = (parts.next(), parts.nth(1))
+                            && let Ok(mode) = u32::from_str_radix(mode, 8)
+                            // a staged deletion has no index entry
+                            && mode != 0
+                        {
+                            fixer_map.insert(PathBuf::from(path), (mode, oid.to_string()));
                         }
                     }
                 }
