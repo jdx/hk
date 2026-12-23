@@ -367,6 +367,35 @@ fn git_read_for_paths<P: AsRef<std::path::Path>>(args: &[&str], paths: &[P]) -> 
     Ok(output)
 }
 
+/// The output of `git ls-files -s -z` for `paths`, all read from one state of
+/// the index. Another git client may change the index between several runs, so
+/// those read a copy of it.
+fn read_index_entries(paths: &[PathBuf]) -> Result<Vec<u8>> {
+    let runs = args_for_paths(&["ls-files", "-s", "-z"], paths);
+    let copy = if runs.len() > 1 {
+        let dir = tempfile::tempdir()?;
+        let copy = dir.path().join("index");
+        match std::fs::copy(git_path("index")?, &copy) {
+            Ok(_) => {}
+            // git reads a missing index as an empty one
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err).wrap_err("failed to copy the index"),
+        }
+        Some((dir, copy))
+    } else {
+        None
+    };
+    let mut output = vec![];
+    for args in runs {
+        let mut cmd = git_expr(args);
+        if let Some((_, copy)) = &copy {
+            cmd = cmd.env("GIT_INDEX_FILE", copy);
+        }
+        output.extend(cmd.stdout_capture().run()?.stdout);
+    }
+    Ok(output)
+}
+
 /// A path git printed, which need not be valid UTF-8.
 fn path_from_raw(name: &[u8]) -> PathBuf {
     #[cfg(unix)]
@@ -2592,7 +2621,7 @@ impl Git {
             self.saved_worktree = Some(std::collections::HashMap::new());
             return Ok(());
         }
-        let out = String::from_utf8(git_read_for_paths(&["ls-files", "-s", "-z"], paths)?)?;
+        let out = String::from_utf8(read_index_entries(paths)?)?;
         let mut entries: Vec<(u32, String, PathBuf)> = vec![];
         let mut wt_map: std::collections::HashMap<PathBuf, String> =
             std::collections::HashMap::new();

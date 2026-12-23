@@ -136,3 +136,45 @@ assert_no_stash() {
     assert_all_files --untracked unstaged
     assert_no_stash
 }
+
+@test "stash = git reads one state of the index when files take several commands" {
+    echo '*.ts text eol=lf' > .gitattributes
+    git add .gitattributes
+    git commit -qm attributes
+    write_files staged
+    git add packages
+    # Line endings that only the bytes hk reads before stashing can bring back
+    for i in $(seq 1 800); do
+        printf 'one\r\ntwo\n' > "$DIR/file-$i.ts"
+    done
+
+    # Another git client takes the files out of the index after the first
+    # listing of it, and puts them back before hk's next command
+    mv "$TEST_TEMP_DIR/bin/git" "$TEST_TEMP_DIR/bin/git-limited"
+    cat <<EOF > "$TEST_TEMP_DIR/bin/git"
+#!/usr/bin/env bash
+saved="$TEST_TEMP_DIR/saved-index"
+if [[ "\$*" == "ls-files -s -z "* ]]; then
+    "$TEST_TEMP_DIR/bin/git-limited" "\$@" || exit
+    if [ ! -e "$TEST_TEMP_DIR/removed" ]; then
+        touch "$TEST_TEMP_DIR/removed"
+        cp .git/index "\$saved"
+        env -u GIT_INDEX_FILE "$(command -v git)" rm -r -q -f --cached packages
+    fi
+    exit 0
+fi
+[ -e "\$saved" ] && mv "\$saved" .git/index
+exec "$TEST_TEMP_DIR/bin/git-limited" "\$@"
+EOF
+    chmod +x "$TEST_TEMP_DIR/bin/git"
+
+    run_hk pre-commit
+    assert_success
+    assert_file_exists "$TEST_TEMP_DIR/removed"
+
+    for i in $(seq 1 800); do
+        printf 'one\r\ntwo\n' | cmp - "$DIR/file-$i.ts"
+    done
+    assert_all_files --cached staged
+    assert_no_stash
+}
