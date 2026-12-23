@@ -121,15 +121,13 @@ assert_no_stash() {
 @test "stash = git restores more files than fit on one command line without staging" {
     write_files staged
     git add packages
-    echo unstaged >> "$DIR/file-1.ts"
-    echo unstaged >> "$DIR/file-800.ts"
+    write_files unstaged
 
     run_hk pre-commit --no-stage
     assert_success
     assert_output --partial 'step ran'
 
     assert_all_files --cached staged
-    run cat "$DIR/file-1.ts" "$DIR/file-800.ts"
-    assert_output $'staged\nunstaged\nstaged\nunstaged'
+    assert_all_files --untracked unstaged
     assert_no_stash
 }

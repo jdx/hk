@@ -3077,35 +3077,34 @@ impl Git {
                 // tracked files (e.g., lockfiles) as fixers and pulling their contents into memory.
                 let mut fixer_map: std::collections::HashMap<PathBuf, (u32, String)> =
                     std::collections::HashMap::new();
-                // Determine the set of paths with staged changes (index differs from HEAD)
-                let staged_changed_set: std::collections::HashSet<PathBuf> =
-                    git_read_paths(["diff", "--name-only", "--cached", "-z"])
-                        .map(|(paths, _)| paths)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .collect();
-                if !stash_paths.is_empty() {
-                    let paths: Vec<&PathBuf> = stash_paths
-                        .iter()
-                        .filter(|p| p.to_str().is_some())
-                        .collect();
-                    let list = git_read_for_paths(&["ls-files", "-s", "-z"], &paths)
-                        .and_then(|out| Ok(String::from_utf8(out)?));
-                    if let Ok(list) = list {
-                        for rec in list.split('\0').filter(|s| !s.is_empty()) {
-                            // format: mode SP oid SP stage TAB path
-                            if let Some((left, path)) = rec.split_once('\t') {
-                                let mut parts = left.split_whitespace();
-                                let mode = parts.next().unwrap_or("100644");
-                                let oid = parts.next().unwrap_or("");
-                                let path_buf = PathBuf::from(path);
-                                if !oid.is_empty()
-                                    && staged_changed_set.contains(&path_buf)
-                                    && let Ok(mode_num) = u32::from_str_radix(mode, 8)
-                                {
-                                    fixer_map.insert(path_buf, (mode_num, oid.to_string()));
-                                }
-                            }
+                // One git run lists every staged change with its index entry.
+                // Naming the paths could take several runs, between which
+                // another git client may change the index.
+                if !stash_paths.is_empty()
+                    && let Ok(staged) = git_read_bytes([
+                        "diff",
+                        "--cached",
+                        "--raw",
+                        "--no-abbrev",
+                        "--no-renames",
+                        "-z",
+                    ])
+                {
+                    let mut fields = staged.split(|&b| b == 0);
+                    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+                        // format: :old_mode SP new_mode SP old_oid SP new_oid SP status
+                        let (Ok(meta), Ok(path)) =
+                            (std::str::from_utf8(meta), std::str::from_utf8(path))
+                        else {
+                            continue;
+                        };
+                        let mut parts = meta.split(' ').skip(1);
+                        if let (Some(mode), Some(oid)) = (parts.next(), parts.nth(1))
+                            && let Ok(mode) = u32::from_str_radix(mode, 8)
+                            // a staged deletion has no index entry
+                            && mode != 0
+                        {
+                            fixer_map.insert(PathBuf::from(path), (mode, oid.to_string()));
                         }
                     }
                 }
