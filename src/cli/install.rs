@@ -155,8 +155,12 @@ impl Install {
             // Git can refuse to write the config (see `remove_local_hooks`),
             // so delete the shims only once the config hooks replace them.
             remove_local_config_entries()?;
-            install_local_config(&events, &command, path_fallback.as_deref())?;
-            remove_local_shims()?;
+            let installed = install_local_config(&events, &command, path_fallback.as_deref())
+                .and_then(|()| remove_local_shims());
+            if let Err(err) = installed {
+                undo_config_hooks_with_shims(&events);
+                return Err(err);
+            }
             note_global_overlap(&events);
             Ok(())
         } else {
@@ -755,6 +759,25 @@ pub(crate) fn remove_local_hooks() -> Result<usize> {
     Ok(remove_local_config_entries()? + remove_local_shims()?)
 }
 
+/// After a failed switch from shims to config hooks, drop the config hook of
+/// every event whose shim is still there, so Git does not run hk twice for it.
+/// Best effort: the failure that got here is the one worth reporting.
+fn undo_config_hooks_with_shims(events: &[String]) {
+    let Some(hooks) = local_shims_dir().ok().flatten() else {
+        return;
+    };
+    for event in events {
+        if !xx::file::read_to_string(hooks.join(event)).is_ok_and(|content| is_hk_shim(&content)) {
+            continue;
+        }
+        // Fails when this event was never written, which is fine.
+        let section = format!("hook.hk-{event}");
+        let _ = Command::new("git")
+            .args(["config", "--local", "--remove-section", section.as_str()])
+            .output();
+    }
+}
+
 pub(crate) fn lock_local_config() -> Result<File> {
     // --git-path resolves the shared config for linked worktrees and also
     // honors GIT_DIR, unlike constructing a path from the working tree.
@@ -871,18 +894,22 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     Ok(removed)
 }
 
-fn remove_local_shims() -> Result<usize> {
-    let git_path = match git_util::find_git_path() {
-        Ok(p) => p,
-        Err(_) => return Ok(0),
+/// The directory hk's shims are in, if it exists.
+fn local_shims_dir() -> Result<Option<PathBuf>> {
+    let Ok(git_path) = git_util::find_git_path() else {
+        return Ok(None);
     };
     let hooks = match git_util::worktree_hooks_path() {
         Some(path) => path,
         None => git_util::resolve_git_hooks_dir(&git_path)?,
     };
-    if !hooks.is_dir() {
+    Ok(hooks.is_dir().then_some(hooks))
+}
+
+fn remove_local_shims() -> Result<usize> {
+    let Some(hooks) = local_shims_dir()? else {
         return Ok(0);
-    }
+    };
     let mut removed = 0;
     for p in xx::file::ls(&hooks)? {
         let content = match xx::file::read_to_string(&p) {

@@ -66,3 +66,49 @@ _require_config_hooks() {
     run git config --local --get-regexp '^hook\.hk-'
     assert_failure
 }
+
+# Each event must keep exactly one hook: a config hook next to a script that is
+# still there would run hk twice.
+_assert_only_scripts() {
+    assert_file_exists .git/hooks/pre-commit
+    assert_file_exists .git/hooks/pre-push
+    run git config --local --get-regexp '^hook\.hk-'
+    assert_failure
+    assert_output ""
+}
+
+@test "install leaves no config hook beside a script when a later config write fails" {
+    _require_config_hooks
+    hk install --legacy
+
+    real_git="$(command -v git)"
+    mkdir "$TEST_TEMP_DIR/bin"
+    cat > "$TEST_TEMP_DIR/bin/git" <<EOF
+#!/bin/sh
+case "\$*" in
+    "config --local hook.hk-pre-push.command "*) echo "fake git failure" >&2; exit 4 ;;
+esac
+exec "$real_git" "\$@"
+EOF
+    chmod +x "$TEST_TEMP_DIR/bin/git"
+
+    PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
+    assert_failure
+    assert_output --partial "Installed hk hook via git config: hook.hk-pre-commit.command"
+    assert_output --partial "fake git failure"
+    _assert_only_scripts
+}
+
+@test "install leaves no config hook beside a script it cannot delete" {
+    _require_config_hooks
+    hk install --legacy
+    chmod a-w .git/hooks
+    if touch .git/hooks/probe 2>/dev/null; then
+        skip "this user can write to a read-only directory"
+    fi
+
+    run hk install
+    chmod u+w .git/hooks
+    assert_failure
+    _assert_only_scripts
+}
