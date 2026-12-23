@@ -190,7 +190,9 @@ fn select_test_files(step: &Step, test: &StepTest, files: Vec<PathBuf>) -> Resul
         return Ok(TestFiles::Selected(files));
     }
     let written = files.len();
-    let filtered = step.filter_files(&files)?;
+    // The fixtures are not written yet, and these names are relative, so asking
+    // git now would read the attributes of the repository `hk test` runs in.
+    let filtered = step.with_generated_allowed().filter_files(&files)?;
     if filtered.is_empty() && written > 0 && step.has_filters() {
         return Ok(TestFiles::FiltersExcludedAll { written });
     }

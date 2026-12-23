@@ -217,6 +217,26 @@ impl Step {
         SkipReason::ProfileNotEnabled(candidates)
     }
 
+    /// This step with files marked `linguist-generated` left in its selection,
+    /// whatever its settings say.
+    pub(crate) fn with_generated_allowed(&self) -> Self {
+        Self {
+            allow_generated: Some(true),
+            ..self.clone()
+        }
+    }
+
+    /// Whether `files` holds files this step would select if it did not skip
+    /// generated ones. Asked when the selection is empty: a step with no other
+    /// filter must not then run as though it had been given no files.
+    pub(crate) fn selects_only_generated(&self, files: &[PathBuf]) -> Result<bool> {
+        Ok(self.allow_generated != Some(true)
+            && !self
+                .with_generated_allowed()
+                .filter_files(files)?
+                .is_empty())
+    }
+
     /// Filter a list of files based on the step's configuration.
     ///
     /// Applies the following filters in order:

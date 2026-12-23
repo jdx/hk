@@ -1868,6 +1868,9 @@ impl Hook {
                     // Stash ALL unstaged changes in the repository (not only files under consideration)
                     // so that unrelated worktree changes do not affect or get affected by fixers.
                     r.stash_unstaged(&file_progress, stash_method, &git_status)?;
+                    // Jobs built before this, to vet `--safe` and `--sandbox`,
+                    // saw any unstaged `.gitattributes`.
+                    crate::git_attributes::forget_generated();
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {

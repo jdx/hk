@@ -66,3 +66,67 @@ teardown() {
     assert_success
     assert_output --partial 'format: written.md'
 }
+
+@test "a step left with only generated files does not run" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks { ["check"] { steps { ["any"] { check = "echo ran: {{files}}" } } } }
+PKL
+    run hk check skills/generated.md
+    assert_success
+    refute_output --partial 'ran:'
+}
+
+@test "hk test ignores the attributes of the repository it runs in" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks {
+    ["check"] {
+        steps {
+            ["format"] {
+                glob = "**/*.md"
+                check = "echo format: {{files}}"
+                tests {
+                    ["sees its fixture"] {
+                        write { ["skills/generated.md"] = "a" }
+                        expect { stdout = "format: skills/generated.md" }
+                    }
+                }
+            }
+        }
+    }
+}
+PKL
+    run hk test --step format
+    assert_success
+}
+
+@test "the staged .gitattributes decides after stashing" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps {
+            ["format"] {
+                glob = "*.md"
+                check = new CommandSpec { command = "echo format: {{files}}"; effect = "read" }
+            }
+        }
+    }
+}
+PKL
+    git add hk.pkl
+    git commit -qm init
+    echo c >> written.md
+    echo c >> skills/generated.md
+    git add written.md skills/generated.md
+    : > .gitattributes
+    run hk run pre-commit --safe
+    assert_success
+    assert_output --partial 'format: written.md'
+    refute_output --partial 'format: skills/generated.md'
+}

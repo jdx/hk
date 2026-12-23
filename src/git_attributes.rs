@@ -62,15 +62,22 @@ fn parse_check_attr(stdout: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Whether each file asked about so far is generated.
+static GENERATED: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Default::default);
+
+/// Forget the memoized answers, for when `.gitattributes` may have changed on
+/// disk: stashing swaps unstaged edits out of the working tree.
+pub(crate) fn forget_generated() {
+    GENERATED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Drop the files that `.gitattributes` marks `linguist-generated`. A file git
 /// can't answer for is kept.
 ///
 /// Answers are memoized, and the lock is held while asking git so that steps
 /// filtering the same files at once share one query.
 pub(crate) fn retain_not_generated(files: &mut Vec<PathBuf>) {
-    static CACHE: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Default::default);
-
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
     let unknown: Vec<&Path> = files
         .iter()
         .filter(|f| !cache.contains_key(*f))
