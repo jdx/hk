@@ -760,14 +760,20 @@ pub(crate) fn remove_local_hooks() -> Result<usize> {
 }
 
 /// After a failed switch from shims to config hooks, drop the config hook of
-/// every event whose shim is still there, so Git does not run hk twice for it.
+/// every event Git still runs a shim for, so it does not run hk twice.
 /// Best effort: the failure that got here is the one worth reporting.
 fn undo_config_hooks_with_shims(events: &[String]) {
-    let Some(hooks) = local_shims_dir().ok().flatten() else {
+    // Ask git where it looks for hooks. With `core.hooksPath` set that is not
+    // always where hk writes shims, and a shim git ignores replaces nothing.
+    let Ok(hooks) = git_path("hooks") else {
         return;
     };
     for event in events {
-        if !xx::file::read_to_string(hooks.join(event)).is_ok_and(|content| is_hk_shim(&content)) {
+        let shim = Path::new(&hooks).join(event);
+        // Git also skips a hook file that is not executable.
+        if !is_executable_file(&shim)
+            || !xx::file::read_to_string(&shim).is_ok_and(|content| is_hk_shim(&content))
+        {
             continue;
         }
         // Fails when this event was never written, which is fine.
@@ -778,29 +784,34 @@ fn undo_config_hooks_with_shims(events: &[String]) {
     }
 }
 
-pub(crate) fn lock_local_config() -> Result<File> {
-    // --git-path resolves the shared config for linked worktrees and also
-    // honors GIT_DIR, unlike constructing a path from the working tree.
+/// `git rev-parse --git-path <name>`, which resolves the shared files of
+/// linked worktrees and honors GIT_DIR and `core.hooksPath`.
+fn git_path(name: &str) -> Result<OsString> {
     let output = Command::new("git")
-        .args(["rev-parse", "--git-path", "config"])
+        .args(["rev-parse", "--git-path", name])
         .output()?;
     if !output.status.success() {
         bail!(
-            "git rev-parse --git-path config failed: {}",
+            "git rev-parse --git-path {name} failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
     #[cfg(unix)]
-    let config = {
+    {
         use std::os::unix::ffi::OsStringExt;
         let mut path = output.stdout;
         while matches!(path.last(), Some(b'\n' | b'\r')) {
             path.pop();
         }
-        OsString::from_vec(path)
-    };
+        Ok(OsString::from_vec(path))
+    }
     #[cfg(not(unix))]
-    let config = OsString::from(String::from_utf8(output.stdout)?.trim_end());
+    Ok(OsString::from(String::from_utf8(output.stdout)?.trim_end()))
+}
+
+pub(crate) fn lock_local_config() -> Result<File> {
+    // Not a path built from the working tree: see `git_path`.
+    let config = git_path("config")?;
     #[cfg(unix)]
     let config_mode = {
         use std::os::unix::fs::PermissionsExt;
@@ -894,22 +905,18 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     Ok(removed)
 }
 
-/// The directory hk's shims are in, if it exists.
-fn local_shims_dir() -> Result<Option<PathBuf>> {
-    let Ok(git_path) = git_util::find_git_path() else {
-        return Ok(None);
+fn remove_local_shims() -> Result<usize> {
+    let git_path = match git_util::find_git_path() {
+        Ok(p) => p,
+        Err(_) => return Ok(0),
     };
     let hooks = match git_util::worktree_hooks_path() {
         Some(path) => path,
         None => git_util::resolve_git_hooks_dir(&git_path)?,
     };
-    Ok(hooks.is_dir().then_some(hooks))
-}
-
-fn remove_local_shims() -> Result<usize> {
-    let Some(hooks) = local_shims_dir()? else {
+    if !hooks.is_dir() {
         return Ok(0);
-    };
+    }
     let mut removed = 0;
     for p in xx::file::ls(&hooks)? {
         let content = match xx::file::read_to_string(&p) {

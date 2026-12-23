@@ -67,6 +67,20 @@ _require_config_hooks() {
     assert_failure
 }
 
+# A git that fails the second event's config write.
+_fake_git_failing_on_pre_push() {
+    real_git="$(command -v git)"
+    mkdir "$TEST_TEMP_DIR/bin"
+    cat > "$TEST_TEMP_DIR/bin/git" <<EOF
+#!/bin/sh
+case "\$*" in
+    "config --local hook.hk-pre-push.command "*) echo "fake git failure" >&2; exit 4 ;;
+esac
+exec "$real_git" "\$@"
+EOF
+    chmod +x "$TEST_TEMP_DIR/bin/git"
+}
+
 # Each event must keep exactly one hook: a config hook next to a script that is
 # still there would run hk twice.
 _assert_only_scripts() {
@@ -81,17 +95,7 @@ _assert_only_scripts() {
     _require_config_hooks
     hk install --legacy
 
-    real_git="$(command -v git)"
-    mkdir "$TEST_TEMP_DIR/bin"
-    cat > "$TEST_TEMP_DIR/bin/git" <<EOF
-#!/bin/sh
-case "\$*" in
-    "config --local hook.hk-pre-push.command "*) echo "fake git failure" >&2; exit 4 ;;
-esac
-exec "$real_git" "\$@"
-EOF
-    chmod +x "$TEST_TEMP_DIR/bin/git"
-
+    _fake_git_failing_on_pre_push
     PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
     assert_failure
     assert_output --partial "Installed hk hook via git config: hook.hk-pre-commit.command"
@@ -111,4 +115,27 @@ EOF
     chmod u+w .git/hooks
     assert_failure
     _assert_only_scripts
+}
+
+@test "install keeps the config hook when git does not run the script" {
+    _require_config_hooks
+    hk install --legacy
+    _fake_git_failing_on_pre_push
+
+    # Git skips a hook file that is not executable.
+    chmod a-x .git/hooks/pre-commit
+    PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
+    assert_failure
+    run git config --local --get hook.hk-pre-commit.event
+    assert_success
+    assert_output pre-commit
+
+    # Git looks for hooks elsewhere.
+    chmod a+x .git/hooks/pre-commit
+    git config core.hooksPath "$TEST_TEMP_DIR/other-hooks"
+    PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
+    assert_failure
+    run git config --local --get hook.hk-pre-commit.event
+    assert_success
+    assert_output pre-commit
 }
