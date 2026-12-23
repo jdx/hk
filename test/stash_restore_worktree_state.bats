@@ -59,6 +59,24 @@ reset_repo() {
     done
 }
 
+@test "stash takes a reverted staged edit when a file is named HEAD" {
+    echo base > HEAD
+    git add HEAD
+    git commit -qm head
+    for libgit2 in 1 0; do
+        echo staged >> f.txt
+        git add f.txt
+        echo base > f.txt
+        before=$(snapshot)
+
+        HK_LIBGIT2=$libgit2 run hk run pre-commit
+        assert_success
+        assert_equal "$(snapshot)" "$before"
+        assert_equal "$(hk_stash_list)" ""
+        reset_repo
+    done
+}
+
 @test "stash is kept when a step leaves a directory where it has a file" {
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"

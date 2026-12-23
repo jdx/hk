@@ -2328,6 +2328,8 @@ impl Git {
             "--no-ext-diff",
             "--ignore-submodules",
             "HEAD",
+            // a file may be named HEAD too
+            "--",
         ])
         .wrap_err("failed to list staged edits")?;
         let selected: HashSet<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
