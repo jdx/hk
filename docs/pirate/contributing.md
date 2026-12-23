@@ -1,6 +1,6 @@
 ---
 description: Sign aboard hk. Fit out for development, run focused checks, edit the generated documentation, and ready yer contribution for review.
-sourceHash: dddb41bf1747
+sourceHash: e4e905a23ff6
 ---
 
 # Signing aboard to contribute
@@ -13,6 +13,8 @@ _So all you hands who would sign aboard:_ bug fixes, documentation improvements,
 ## Reportin' a bug {#report-a-bug}
 
 Bug reports, in Issues or Discussions, be only for troubles ye ran into while sailin' with hk. Tell us what ye were tryin' to do, what ye ran, the relevant config, and what came to pass. Reports dredged up by readin' the source, or by settin' an agent to search the code, will be thrown overboard and closed.
+
+Hail another sailor's report only if ye hit the same trouble and have somethin' new to tell. Otherwise, 👍 it.
 
 ## What to expect at review {#review-expectations}
 
