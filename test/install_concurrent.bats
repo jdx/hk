@@ -76,10 +76,28 @@ EOF
 amends "$PKL_PATH/Config.pkl"
 hooks { ["pre-commit"] { steps { ["noop"] { check = "true" } } } }
 EOF
-    chmod a-w "$(git rev-parse --git-path config)"
+    config="$(git rev-parse --git-path config)"
+    lock_path="$config.hk-install.lock"
+    chmod a-w "$config"
 
-    hk install --mise
-    lock_path="$(git rev-parse --git-path config).hk-install.lock"
+    # Git 2.98+ refuses to write a read-only config; older Git replaces it.
+    # Ask git which one this is, so both behaviors stay covered.
+    if git config --local hktest.probe 1 2>/dev/null; then
+        hk install --mise
+    else
+        run hk install --mise
+        assert_failure
+        assert_output --partial "unwritable"
+        run git config --local --get-regexp '^hook\.hk-'
+        assert_failure
+        chmod u+w "$config"
+    fi
+
+    # Either way the lock must not copy the read-only mode, or this install
+    # could not open it.
     [ "$(ls -ld "$lock_path" | awk '{print substr($1,3,1)}')" = w ]
     hk install --mise
+    run git config --local --get hook.hk-pre-commit.event
+    assert_success
+    assert_output pre-commit
 }
