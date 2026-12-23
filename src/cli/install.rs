@@ -97,7 +97,7 @@ impl Install {
             let _config_lock = lock_local_config()?;
             // The global install is the single source of truth; clean up any
             // stale local install so it doesn't double-fire alongside global.
-            let removed = remove_local_shims()? + remove_local_config_entries()?;
+            let removed = remove_local_hooks()?;
             if removed > 0 {
                 info!(
                     "hk hooks already configured globally ({}); removed {removed} stale local hook(s) and did not install new ones. Pass `--force-local` to install per-repo hooks anyway.",
@@ -132,10 +132,8 @@ impl Install {
         // the entire removal and installation so concurrent hk processes
         // cannot observe or overwrite each other's partial installs.
         let _config_lock = lock_local_config()?;
-        // Clean up any prior installation so modes don't accumulate.
-        let removed = remove_local_shims()? + remove_local_config_entries()?;
-
         if events.is_empty() {
+            let removed = remove_local_hooks()?;
             if removed > 0 {
                 warn!(
                     "no hooks configured in hk.pkl — removed {removed} previously-installed hk hook(s) and did not install any new ones"
@@ -152,11 +150,17 @@ impl Install {
             return Ok(());
         }
 
+        // Clean up any prior installation so modes don't accumulate.
         if use_config_hooks {
-            let result = install_local_config(&events, &command, path_fallback.as_deref());
+            // Git can refuse to write the config (see `remove_local_hooks`),
+            // so delete the shims only once the config hooks replace them.
+            remove_local_config_entries()?;
+            install_local_config(&events, &command, path_fallback.as_deref())?;
+            remove_local_shims()?;
             note_global_overlap(&events);
-            result
+            Ok(())
         } else {
+            remove_local_hooks()?;
             // Shims are written as text; a directory name that is not valid
             // UTF-8 would be altered, so leave the fallback out of them
             // rather than point it wrong. Config hooks carry the raw bytes.
@@ -741,6 +745,16 @@ fn remove_local_config_entries() -> Result<usize> {
     remove_config_entries("--local")
 }
 
+/// Remove every hk hook from this repository, config entries and shims, and
+/// return how many there were.
+///
+/// The config goes first because Git can refuse to write it: Git 2.98+ does
+/// for a read-only file, and any version does while `config.lock` exists.
+/// Failing there leaves the shims in place, so the repository keeps its hooks.
+pub(crate) fn remove_local_hooks() -> Result<usize> {
+    Ok(remove_local_config_entries()? + remove_local_shims()?)
+}
+
 pub(crate) fn lock_local_config() -> Result<File> {
     // --git-path resolves the shared config for linked worktrees and also
     // honors GIT_DIR, unlike constructing a path from the working tree.
@@ -783,8 +797,8 @@ pub(crate) fn lock_local_config() -> Result<File> {
                 use std::os::unix::fs::PermissionsExt;
                 // Preserve the config's shared permissions despite the
                 // process umask. Keep owner write access even if the config
-                // itself is read-only: Git can replace such a config, and
-                // subsequent installs still need to open this lock.
+                // itself is read-only: Git before 2.98 replaces such a
+                // config, and later installs still need to open this lock.
                 lock.set_permissions(std::fs::Permissions::from_mode(config_mode))?;
             }
             lock
@@ -857,7 +871,7 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     Ok(removed)
 }
 
-pub(crate) fn remove_local_shims() -> Result<usize> {
+fn remove_local_shims() -> Result<usize> {
     let git_path = match git_util::find_git_path() {
         Ok(p) => p,
         Err(_) => return Ok(0),
