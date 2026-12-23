@@ -144,3 +144,28 @@ PKL
     assert_failure
     assert_output --partial 'skills/large.bin'
 }
+
+@test "--safe vets what runs after stashing, not only what would have before" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps { ["unsafe"] { glob = "skills/*.md"; check = "echo ran: {{files}}" } }
+    }
+}
+PKL
+    : > .gitattributes
+    git add -A
+    git commit -qm init
+    echo c >> skills/generated.md
+    git add skills/generated.md
+    echo '/skills/** linguist-generated' > .gitattributes
+    run hk run pre-commit --safe
+    assert_failure
+    assert_output --partial 'unsafe'
+    refute_output --partial 'ran: skills'
+    # The stash is restored.
+    assert_equal "$(cat .gitattributes)" '/skills/** linguist-generated'
+}
