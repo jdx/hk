@@ -177,3 +177,50 @@ EOF
     assert_success
     assert_equal "$(runs)" 1
 }
+
+# Two commits, so that `--from-ref HEAD~1` selects a.txt like `--all` does.
+commit_change() {
+    echo ok > a.txt
+    git add hk.pkl a.txt
+    git commit -m base
+    echo changed > a.txt
+    git commit -am change
+}
+
+@test "a ref range the step does not override stays in the key" {
+    write_config 'cache = true
+                cache_inputs = List("*.txt")'
+    commit_change
+    hk check --all
+    hk check --from-ref HEAD~1
+    assert_equal "$(runs)" 2
+}
+
+@test "stdin that uses the ref range is keyed on it despite a blanked env" {
+    write_config 'cache = true
+                cache_inputs = List("*.txt")
+                stdin = "{{from_ref}}"
+                env {
+                    ["HK_FROM_REF"] = ""
+                    ["HK_TO_REF"] = ""
+                }'
+    commit_change
+    hk check --all
+    hk check --from-ref HEAD~1
+    assert_equal "$(runs)" 2
+}
+
+@test "a command that uses the ref range is keyed on it despite a blanked env" {
+    write_config 'cache = true
+                cache_inputs = List("*.txt")
+                env {
+                    ["HK_FROM_REF"] = ""
+                    ["HK_TO_REF"] = ""
+                }'
+    sed -i.bak 's/{{files}}"/{{files}} # {{from_ref}}"/' hk.pkl
+    grep -q '# {{from_ref}}' hk.pkl
+    commit_change
+    hk check --all
+    hk check --from-ref HEAD~1
+    assert_equal "$(runs)" 2
+}
