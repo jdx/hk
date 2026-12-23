@@ -130,3 +130,17 @@ PKL
     assert_output --partial 'format: written.md'
     refute_output --partial 'format: skills/generated.md'
 }
+
+@test "the large file check still sees generated files" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+skip_generated = true
+hooks { ["check"] { steps { ["large"] = Builtins.check_added_large_files } } }
+PKL
+    dd if=/dev/zero of=skills/large.bin bs=1024 count=501 2>/dev/null
+    git add -A
+    run hk check --all
+    assert_failure
+    assert_output --partial 'skills/large.bin'
+}

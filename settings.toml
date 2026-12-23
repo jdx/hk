@@ -468,7 +468,7 @@ Keep files that `.gitattributes` marks `linguist-generated` out of steps, for ex
 
 A file counts as generated when the attribute is set (`linguist-generated` or `linguist-generated=true`). hk asks `git check-attr`, so `.gitattributes` files in subdirectories and `.git/info/attributes` count too.
 
-A step's [`allow_generated`](https://hk.jdx.dev/configuration#generated-files) wins over this setting. The built-in secret scanners set it to `true`, so they still check generated files. Set it on your own steps that should do the same.
+A step's [`allow_generated`](https://hk.jdx.dev/configuration#generated-files) wins over this setting. The built-in secret scanners and `check_added_large_files` set it to `true`, so they still check generated files. Set it on your own steps that should do the same.
 """
 
 [stage]

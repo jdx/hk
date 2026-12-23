@@ -489,7 +489,7 @@ skip_generated = true
 
 It also works as `HK_SKIP_GENERATED=1` or `git config hk.skipGenerated true`, and can live in your [user configuration](#hkrc) or a [shared configuration](#share-configuration).
 
-The built-in secret scanners set `allow_generated = true`, so they still check these files. Set it on any other step that should, or set `allow_generated = false` to skip them for one step without the global setting. As with `exclude`, this only changes which files hk selects: a command without `{{files}}` still walks the project itself. A step whose selection is only generated files is skipped, and `hk test` ignores the attribute when selecting a test's files.
+The built-in secret scanners and `check_added_large_files` set `allow_generated = true`, so they still check these files. Set it on any other step that should, or set `allow_generated = false` to skip them for one step without the global setting. As with `exclude`, this only changes which files hk selects: a command without `{{files}}` still walks the project itself. A step whose selection is only generated files is skipped, even if its command checks the whole project, and `hk test` ignores the attribute when selecting a test's files. A change that a step makes to `.gitattributes` may not take effect until the next run.
 
 ### Skip checks that already passed {#cache}
 
