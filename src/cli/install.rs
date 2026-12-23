@@ -95,6 +95,7 @@ impl Install {
             && git_util::git_version().is_none_or(|(major, minor, _)| (major, minor) >= (2, 54));
         if !self.force_local && global_hooks_usable && has_global_hk_hooks()? {
             let _config_lock = lock_local_config()?;
+            check_local_config_writable(false)?;
             // The global install is the single source of truth; clean up any
             // stale local install so it doesn't double-fire alongside global.
             let removed = remove_local_shims()? + remove_local_config_entries()?;
@@ -132,6 +133,7 @@ impl Install {
         // the entire removal and installation so concurrent hk processes
         // cannot observe or overwrite each other's partial installs.
         let _config_lock = lock_local_config()?;
+        check_local_config_writable(use_config_hooks && !events.is_empty())?;
         // Clean up any prior installation so modes don't accumulate.
         let removed = remove_local_shims()? + remove_local_config_entries()?;
 
@@ -741,7 +743,8 @@ fn remove_local_config_entries() -> Result<usize> {
     remove_config_entries("--local")
 }
 
-pub(crate) fn lock_local_config() -> Result<File> {
+/// The repository's config file, shared by its linked worktrees.
+fn local_config_path() -> Result<PathBuf> {
     // --git-path resolves the shared config for linked worktrees and also
     // honors GIT_DIR, unlike constructing a path from the working tree.
     let output = Command::new("git")
@@ -764,12 +767,35 @@ pub(crate) fn lock_local_config() -> Result<File> {
     };
     #[cfg(not(unix))]
     let config = OsString::from(String::from_utf8(output.stdout)?.trim_end());
+    Ok(PathBuf::from(config))
+}
+
+/// Fail before anything is removed if git would refuse to write the local
+/// config. Git 2.98+ leaves a read-only config alone; older git replaces it.
+/// `adds_entries` is whether hooks are about to be written to the config;
+/// existing hk entries have to be removed from it either way.
+fn check_local_config_writable(adds_entries: bool) -> Result<()> {
+    if !git_util::git_at_least(2, 98) || !(adds_entries || !config_keys("--local")?.is_empty()) {
+        return Ok(());
+    }
+    let path = local_config_path()?;
+    match OpenOptions::new().write(true).open(&path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => bail!(
+            "cannot write {}: {err}. Git 2.98+ does not update a read-only config file, so nothing was changed. Make the file writable and run `hk install` again.",
+            path.display()
+        ),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn lock_local_config() -> Result<File> {
+    let config = local_config_path()?;
     #[cfg(unix)]
     let config_mode = {
         use std::os::unix::fs::PermissionsExt;
-        (std::fs::metadata(Path::new(&config))?.permissions().mode() & 0o666) | 0o200
+        (std::fs::metadata(&config)?.permissions().mode() & 0o666) | 0o200
     };
-    let mut lock_path = config;
+    let mut lock_path = config.into_os_string();
     lock_path.push(".hk-install.lock");
     let lock_path = Path::new(&lock_path);
     let lock = match OpenOptions::new()
@@ -783,8 +809,9 @@ pub(crate) fn lock_local_config() -> Result<File> {
                 use std::os::unix::fs::PermissionsExt;
                 // Preserve the config's shared permissions despite the
                 // process umask. Keep owner write access even if the config
-                // itself is read-only: Git can replace such a config, and
-                // subsequent installs still need to open this lock.
+                // itself is read-only: Git before 2.98 replaces such a
+                // config, and subsequent installs still need to open this
+                // lock.
                 lock.set_permissions(std::fs::Permissions::from_mode(config_mode))?;
             }
             lock
@@ -813,7 +840,8 @@ pub(crate) fn lock_local_config() -> Result<File> {
     Ok(lock)
 }
 
-pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
+/// The `hook.hk-*` keys set at `scope`, repeated for multi-valued keys.
+fn config_keys(scope: &str) -> Result<Vec<String>> {
     let output = Command::new("git")
         .args([
             "config",
@@ -828,7 +856,7 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     // failed uninstall.
     let code = output.status.code().unwrap_or(1);
     if code == 1 {
-        return Ok(0);
+        return Ok(vec![]);
     }
     if !output.status.success() {
         bail!(
@@ -837,11 +865,15 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let keys: Vec<String> = String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .collect();
+        .collect())
+}
+
+pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
+    let keys = config_keys(scope)?;
     // Dedupe since multi-valued keys appear once per value.
     let mut seen = std::collections::BTreeSet::new();
     let mut removed = 0;

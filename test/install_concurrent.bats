@@ -76,10 +76,42 @@ EOF
 amends "$PKL_PATH/Config.pkl"
 hooks { ["pre-commit"] { steps { ["noop"] { check = "true" } } } }
 EOF
+    if git version | awk '{split($3,v,"."); exit !(v[1]>2 || (v[1]==2 && v[2]>=98))}'; then
+        skip "git 2.98+ does not write a read-only config"
+    fi
     chmod a-w "$(git rev-parse --git-path config)"
 
     hk install --mise
     lock_path="$(git rev-parse --git-path config).hk-install.lock"
     [ "$(ls -ld "$lock_path" | awk '{print substr($1,3,1)}')" = w ]
     hk install --mise
+}
+
+@test "install changes nothing when Git config is read-only" {
+    if ! git version | awk '{split($3,v,"."); exit !(v[1]>2 || (v[1]==2 && v[2]>=98))}'; then
+        skip "git 2.98+ required to refuse writing a read-only config"
+    fi
+
+    cat > hk.pkl <<EOF
+amends "$PKL_PATH/Config.pkl"
+hooks { ["pre-commit"] { steps { ["noop"] { check = "true" } } } }
+EOF
+    hk install --legacy
+    config="$(git rev-parse --git-path config)"
+    before="$(cat "$config")"
+    chmod a-w "$config"
+    # root can write the file regardless of its mode
+    if [ -w "$config" ]; then skip "config is writable despite its mode"; fi
+
+    run hk install --mise
+    assert_failure
+    assert_output --partial "so nothing was changed"
+    assert_file_exist .git/hooks/pre-commit
+    [ "$(cat "$config")" = "$before" ]
+
+    chmod u+w "$config"
+    hk install --mise
+    assert_file_not_exist .git/hooks/pre-commit
+    run git config --local --get hook.hk-pre-commit.event
+    assert_output pre-commit
 }
