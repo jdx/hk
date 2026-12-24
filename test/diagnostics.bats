@@ -781,6 +781,121 @@ EOF
     assert_output --partial "::error title=hk%3A fails::hk step \`fails\` failed%0A%0Asomething broke"
 }
 
+@test "GitHub Actions gets annotations and a job summary without the flag" {
+    write_config
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$PWD/summary.md"
+
+    run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    assert_output --partial "::warning file=src/main.c,line=2,col=4,title=cc (W1)::first line"
+    assert_file_contains summary.md "hk check: failed"
+}
+
+@test "a job summary that cannot be written does not fail a passing check" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks { ["check"] { steps { ["clean"] { check = "true" } } } }
+EOF
+    git add hk.pkl
+    git commit -m init
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$PWD/missing/summary.md"
+
+    run hk check --all
+    assert_success
+    assert_output --partial "failed to write the GitHub Actions job summary"
+}
+
+@test "no annotations outside GitHub Actions without the flag" {
+    write_config
+
+    run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+}
+
+@test "automatic GitHub annotations can be turned off" {
+    write_config
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$PWD/summary.md"
+
+    run bash -c "hk check --all --no-github-annotations 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+
+    HK_GITHUB_ANNOTATIONS=0 run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+
+    git config hk.githubAnnotations false
+    run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+    git config --unset hk.githubAnnotations
+
+    echo 'github_annotations = false' >> hk.pkl
+    run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+    assert_file_not_exists summary.md
+
+    # The flag outranks the setting.
+    run bash -c "hk check --all --github-annotations 2>/dev/null"
+    assert_failure
+    assert_output --partial "::warning file=src/main.c"
+}
+
+@test "installed git hooks and JSON output get no automatic GitHub annotations" {
+    write_config
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$PWD/summary.md"
+
+    run bash -c "hk run check --all --from-hook 2>&1"
+    assert_failure
+    refute_output --partial "::warning"
+
+    run bash -c "hk --format json check --all 2>&1 >/dev/null"
+    assert_failure
+    refute_output --partial "::warning"
+    assert_file_not_exists summary.md
+}
+
+@test "GitHub Actions annotates a run that fails before the hook starts" {
+    printf 'this is not pkl {\n' > hk.pkl
+    git add hk.pkl
+    git commit -m init
+    export GITHUB_ACTIONS=true
+
+    run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    assert_output --partial "::error title=hk check::"
+
+    HK_GITHUB_ANNOTATIONS=0 run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    refute_output --partial "::error"
+}
+
+@test "GitHub annotations honor opt-outs and JSON output when the settings fail to load" {
+    write_config
+    export GITHUB_ACTIONS=true HK_JOBS=many
+
+    run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    assert_output --partial "::error title=hk check::"
+
+    HK_GITHUB_ANNOTATIONS=0 run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::error"
+
+    git config hk.githubAnnotations false
+    run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::error"
+    git config --unset hk.githubAnnotations
+
+    # This fails before hk records the output format in its settings.
+    run bash -c "hk --cd /nonexistent --format json check --all 2>&1"
+    assert_failure
+    refute_output --partial "::error"
+}
+
 @test "GitLab Code Quality report lists findings" {
     write_config
 

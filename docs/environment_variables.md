@@ -91,6 +91,12 @@ Select a specific Pkl configuration instead of searching for `hk.local.pkl` or `
 
 Permit fix mode when the hook requests it. Setting this to `false` disables configured fixes unless an explicit fix flag overrides it. A value of `true` does not make a normal `hk check` run fixes. `HK_CHECK=1` takes precedence when both settings are enabled.
 
+## `HK_GITHUB_ANNOTATIONS` {#hk-github-annotations}
+
+**Type:** boolean · **Default:** on in GitHub Actions, otherwise off
+
+Report findings as GitHub Actions annotations and write a job summary. Set `HK_GITHUB_ANNOTATIONS=0` to turn off what hk does by itself in GitHub Actions. See [Report findings in GitHub Actions](/ci#report-findings-in-github-actions).
+
 ## `HK_HIDE_WARNINGS` {#hk-hide-warnings}
 
 **Type:** comma-separated tags · **Default:** empty

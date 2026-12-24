@@ -1,7 +1,7 @@
 ---
 title: "hk run commit-msg"
 description: "The cargo it takes and the flags ye can fly with hk run commit-msg."
-sourceHash: 702e3a75fffa
+sourceHash: ecf970cad441
 pirateUntranslated: 5
 ---
 
@@ -14,7 +14,7 @@ pirateUntranslated: 5
 
 Run the commit-msg hook, the bosun's pipe that calls all hands to look over the name ye christen her with.
 
-Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Reports and structured output are not supported in this mode.
+Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Report files and structured output are not supported in this mode.
 
 ## Cargo it takes {#arguments}
 
@@ -39,10 +39,11 @@ Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `-
   **Choose from:** `human`, `json`, `jsonl`
 
 - **`--from-ref <FROM_REF>`** — Select files changed since this reference; optionally pair it with --to-ref
-- **`--github-annotations`** — Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit
+- **`--github-annotations`** — Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions, except with JSON output and in installed git hooks
 - **`--gitlab-code-quality <PATH>`** — Write normalized diagnostics as a GitLab Code Quality report
 - **`--junit-xml <PATH>`** — Write each step's results as a JUnit XML report
 - **`--no-fail-fast`** — Continue on failures, sailing on through every squall (opposite of --fail-fast)
+- **`--no-github-annotations`** — Keep mum: no GitHub Actions annotations sung out, no job summary written
 - **`--no-stage`** — Disable auto-staging of fixed files: mended cargo stays on the dock, unstaged
 - **`--pr`** — Run only on the cargo changed in the current PR or branch (a shortcut for --from-ref DEFAULT_BRANCH --to-ref HEAD)
 - **`--safe`** — Reject commands with unknown or destructive effects before anything runs

@@ -32,6 +32,9 @@ _common_setup() {
     # Initialize a git repository
     export GIT_CONFIG_NOSYSTEM=1
     export HK_JOBS=2
+    # hk annotates findings by itself in GitHub Actions. Tests must behave the
+    # same there as on a laptop, and must not write to the job's summary.
+    unset GITHUB_ACTIONS GITHUB_STEP_SUMMARY HK_GITHUB_ANNOTATIONS
     export MISE_INSTALLS_DIR="${MISE_INSTALLS_DIR:-$HOME/.local/share/mise/installs}"
     # mise installs every .NET SDK into one shared dotnet-root under its data
     # directory and only counts an SDK as installed when its link points there.

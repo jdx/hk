@@ -110,11 +110,23 @@ The action passes `--github-annotations` when the installed hk has it (see [belo
 
 ## Report findings in GitHub Actions
 
-`--github-annotations` turns findings into inline annotations on the pull request's changed files and writes a job summary:
+In GitHub Actions, hk turns findings into inline annotations on the pull request's changed files and writes a job summary. A plain check is enough:
 
 ```yaml
-- run: hk check --all --github-annotations
+- run: hk check --all
 ```
+
+hk does this by itself when `GITHUB_ACTIONS` is `true`, for `hk check`, `hk fix` and `hk run`, except in git hooks installed by `hk install` and with `--format json` or `jsonl`. To turn it off, pass `--no-github-annotations`, set `HK_GITHUB_ANNOTATIONS=0`, or put it in `hk.pkl`:
+
+```pkl
+github_annotations = false
+```
+
+When `hk.pkl` itself fails to load, hk cannot read the setting there and reports the failure; the flag, the variable and `git config hk.githubAnnotations false` still apply.
+
+`--github-annotations` turns it on anywhere, including for the cases hk leaves out. hk 2.15 to 2.18 needs the flag in GitHub Actions too.
+
+GitHub only reads a workflow command at the start of a line. If a mise task runs hk at the same time as other tasks, mise puts the task's name before each line and the annotations are lost. Run hk's task on its own, or set `output = "interleave"` on it.
 
 hk prints one [workflow command](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) per finding (`::error`, `::warning` or `::notice`, with the file and, when the finding has them, its line and column; columns are left out for findings that span several lines), and one `::error` with the step's output for each failed step that produced no findings. A step whose failure is allowed gets no annotations. A run that fails before any step starts, such as with a broken `hk.pkl`, gets one `::error` with the reason.
 
@@ -126,9 +138,9 @@ When `GITHUB_STEP_SUMMARY` holds a nonempty path, as it does in every Actions st
 
 The summary file stays under 768 KiB, below GitHub's 1 MiB limit for a step's summary. When it would grow past that, hk leaves out whatever does not fit and says so. If earlier commands in the step have left too little room, hk writes no summary.
 
-Findings come from steps that set `diagnostic_format` (see [diagnostics](/configuration#diagnostics)). Unlike SARIF upload to code scanning, annotations need no GitHub Advanced Security, so they work on private repositories. GitHub shows at most 10 error and 10 warning annotations per step. The job summary lists more of the findings, within the limits above; for all of them, also pass `--sarif` or use `--format json`.
+Findings come from steps that set `diagnostic_format` (see [diagnostics](/configuration#diagnostics)). Unlike SARIF upload to code scanning, annotations need no GitHub Advanced Security, so they work on private repositories. GitHub shows at most 10 error and 10 warning annotations per step. hk prints the findings of failed steps first. The job summary lists more of the findings, within the limits above; for all of them, also pass `--sarif` or use `--format json`.
 
-With `--format json` or `jsonl`, the annotations go to stderr so stdout stays valid JSON. The runner reads workflow commands from both streams.
+With `--github-annotations` and `--format json` or `jsonl`, the annotations go to stderr so stdout stays valid JSON. The runner reads workflow commands from both streams.
 
 ## Report findings in GitLab merge requests
 

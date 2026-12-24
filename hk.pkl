@@ -35,6 +35,8 @@ local linters = new Mapping<String, Step | Group> {
   ["eslint"] = (Builtins.eslint) {
     dir = "docs"
     prefix = List("aube", "run")
+    // eslint.config.mjs ignores these, and eslint warns about each ignored file it is given
+    exclude = ".vitepress/**"
   }
   ["arbitre"] = Builtins.arbitre
   ["newlines"] = Builtins.newlines

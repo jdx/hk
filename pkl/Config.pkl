@@ -154,6 +154,16 @@ fail_fast: Boolean?
 /// - "missing-required-env"
 display_skip_reasons: List<String>?
 
+/// Whether hk reports findings as GitHub Actions annotations and writes a job summary.
+///
+/// When unset, hk does this by itself in GitHub Actions, except in git hooks installed by
+/// `hk install` and in runs that print JSON. Set it to `false` to turn that off.
+///
+/// ```pkl
+/// github_annotations = false
+/// ```
+github_annotations: Boolean?
+
 /// Which warning categories to show. Empty by default (no warnings shown).
 /// Available tags include: "missing-profiles"
 warnings: List<String>?

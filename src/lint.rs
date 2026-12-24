@@ -24,6 +24,7 @@ const CONFIG_KEYS: &[&str] = &[
     "env",
     "fail_fast",
     "display_skip_reasons",
+    "github_annotations",
     "hide_warnings",
     "warnings",
     "exclude",
