@@ -133,3 +133,62 @@ EOF
     assert_success
     assert_output --partial "ok - formatter :: check formatted file"
 }
+
+# The guide (docs/pkl_introduction.md, "Evaluators") quotes the errors in the
+# tests below and offers the second form of each config as the fix.
+
+@test "pklr: a function held in a property is called with apply" {
+    write_config() {
+        cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local lint = (cmd) -> "echo \(cmd)"
+hooks { ["check"] { steps { ["a"] { check = $1 } } } }
+EOF
+    }
+    write_config 'lint("eslint")'
+    run hk validate
+    assert_failure
+    assert_output --partial 'Cannot find method `lint`'
+
+    write_config 'lint.apply("eslint")'
+    run hk validate
+    assert_success
+}
+
+@test "pklr: a method is passed to map through a function" {
+    write_config() {
+        cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local function ext(name) = "*.\(name)"
+hooks { ["check"] { steps { ["a"] { glob = List("js", "ts").map($1); check = "true" } } } }
+EOF
+    }
+    write_config 'ext'
+    run hk validate
+    assert_failure
+    assert_output --partial 'Cannot find property `ext`'
+
+    write_config '(name) -> ext(name)'
+    run hk validate
+    assert_success
+}
+
+@test "pklr: a local does not fill in a property of the amended module" {
+    cat <<'EOF' > team.pkl
+linter: String
+cmd = "echo \(linter)"
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "mine.pkl"
+hooks { ["check"] { steps { ["a"] { check = mine.cmd } } } }
+EOF
+    printf 'amends "team.pkl"\nlocal linter = "eslint"\n' > mine.pkl
+    run hk validate
+    assert_failure
+    assert_output --partial 'Tried to read property `linter` but its value is undefined'
+
+    printf 'amends "team.pkl"\nlinter = "eslint"\n' > mine.pkl
+    run hk validate
+    assert_success
+}
