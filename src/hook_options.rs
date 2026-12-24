@@ -202,7 +202,7 @@ impl AnnotationRequest {
         from_hook: bool,
         format: crate::structured_output::OutputFormat,
     ) -> bool {
-        github_actions && !from_hook && format == crate::structured_output::OutputFormat::Human
+        return github_actions && !from_hook && format == crate::structured_output::OutputFormat::Human;
     }
 }
 
