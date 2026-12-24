@@ -690,6 +690,14 @@ fn install_local_shims(
     // so an unusable hooks directory fails while they are still in place.
     let mut staged = Vec::new();
     for event in events {
+        let hook_file = hooks.join(event);
+        // The rename below cannot replace a directory, even under `--force`.
+        if std::fs::symlink_metadata(&hook_file).is_ok_and(|meta| meta.is_dir()) {
+            bail!(
+                "{} is a directory, so no hooks were changed; move it out of the way",
+                hook_file.display()
+            );
+        }
         // The temp file has a random name and is created exclusively, so a
         // symlink planted at a guessed name can't redirect the write.
         let mut temp = tempfile::Builder::new()
@@ -708,7 +716,7 @@ fn install_local_shims(
         }
         #[cfg(not(unix))]
         xx::file::make_executable(temp.path())?;
-        staged.push((event, hooks.join(event), temp));
+        staged.push((event, hook_file, temp));
     }
     // Switch one event at a time. Removing a config section is one write, so if
     // Git refuses it the event keeps its config hook.

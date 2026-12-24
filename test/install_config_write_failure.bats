@@ -217,3 +217,16 @@ hook.hk-pre-commit.event"
     run find .git/hooks -name '.*hk-install*'
     assert_output ""
 }
+
+@test "legacy install --force keeps config hooks when a directory is in the way" {
+    _require_config_hooks
+    hk install
+    before="$(cat .git/config)"
+    mkdir .git/hooks/pre-push
+
+    run hk install --legacy --force
+    assert_failure
+    assert_output --partial "pre-push is a directory"
+    assert_equal "$(cat .git/config)" "$before"
+    assert_file_not_exists .git/hooks/pre-commit
+}
