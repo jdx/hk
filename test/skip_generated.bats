@@ -187,6 +187,10 @@ PKL
 }
 
 @test "--sandbox warns about what runs after stashing" {
+    load 'test_helper/landlock'
+    if [ "$(uname -s)" = Linux ] && [ "$(landlock_abi)" -lt 3 ]; then
+        skip "this kernel cannot enforce the sandbox"
+    fi
     cat <<PKL > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 skip_generated = true
