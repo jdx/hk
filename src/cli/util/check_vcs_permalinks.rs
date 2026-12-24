@@ -78,6 +78,28 @@ fn is_commit_hash(git_ref: &[u8]) -> bool {
     (4..=64).contains(&git_ref.len()) && git_ref.iter().all(u8::is_ascii_hexdigit)
 }
 
+/// Cuts a link before a closing bracket that it didn't open. In `[a](https://..)[b](#L1)`,
+/// that `)` ends the first link, so the fragment isn't part of it. Brackets that pair up,
+/// as in `app/[id]/(group)/page.tsx`, belong to the path.
+fn until_unopened_bracket(link: &[u8]) -> &[u8] {
+    let (mut round, mut square) = (0_usize, 0_usize);
+    for (index, byte) in link.iter().enumerate() {
+        let open = match byte {
+            b'(' | b')' => &mut round,
+            b'[' | b']' => &mut square,
+            _ => continue,
+        };
+        if matches!(byte, b'(' | b'[') {
+            *open += 1;
+        } else if *open == 0 {
+            return &link[..index];
+        } else {
+            *open -= 1;
+        }
+    }
+    link
+}
+
 fn find_moving_links(pattern: &Regex, content: &[u8]) -> Vec<MovingLink> {
     static SCHEME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?-u)(?i:https://)").expect("valid regex"));
@@ -90,12 +112,9 @@ fn find_moving_links(pattern: &Regex, content: &[u8]) -> Vec<MovingLink> {
         // Characters counted so far, so a line full of links is only decoded once.
         let (mut counted, mut chars) = (0, 0);
         for range in starts.windows(2) {
-            let (start, mut end) = (range[0], range[1]);
-            // In `[a](https://..)[b](#L1)`, the fragment belongs to the second link.
-            if let Some(next_target) = memchr::memmem::find(&line[start..end], b"](") {
-                end = start + next_target;
-            }
-            let Some(captures) = pattern.captures(&line[start..end]) else {
+            let start = range[0];
+            let Some(captures) = pattern.captures(until_unopened_bracket(&line[start..range[1]]))
+            else {
                 continue;
             };
             if is_commit_hash(&captures[1]) {
@@ -176,16 +195,19 @@ mod tests {
     fn test_does_not_borrow_the_fragment_of_what_follows() {
         for ok in [
             "[a](https://github.com/o/r/blob/main/a.rs)[b](#L1)",
+            "[a](https://github.com/o/r/blob/main/[id]/a.rs)[b](#L1)",
+            "[https://github.com/o/r/blob/main/a.rs](#L1)",
             r##"{"a":"https://github.com/o/r/blob/main/a.rs","b":"#L1"}"##,
             "<https://github.com/o/r/blob/main/a.rs>#L1",
         ] {
             assert_eq!(links(ok.as_bytes()), [], "{ok}");
         }
         // Brackets and parentheses in a path are part of the link.
-        assert_eq!(
-            links(b"https://github.com/o/r/blob/main/app/(group)/[id]/page.tsx#L1").len(),
-            1
-        );
+        for path in ["app/(group)/[id]/page.tsx", "notes[old](draft).md"] {
+            let url = format!("https://github.com/o/r/blob/main/{path}#L1");
+            assert_eq!(links(url.as_bytes())[0].url, url);
+            assert_eq!(links(format!("[a]({url})").as_bytes())[0].url, url);
+        }
     }
 
     #[test]
