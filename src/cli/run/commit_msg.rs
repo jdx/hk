@@ -14,7 +14,7 @@ use crate::structured_output::OutputFormat;
 /// (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run
 /// the hook once for the message of every commit in `from-ref..to-ref`, oldest
 /// first, stopping at the first commit that fails. Use it to validate the
-/// commits of a pull request in CI. Reports and structured output are not
+/// commits of a pull request in CI. Report files and structured output are not
 /// supported in this mode.
 #[derive(usage_rs::Args)]
 pub struct CommitMsg {

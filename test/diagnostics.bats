@@ -791,6 +791,20 @@ EOF
     assert_file_contains summary.md "hk check: failed"
 }
 
+@test "a job summary that cannot be written does not fail a passing check" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks { ["check"] { steps { ["clean"] { check = "true" } } } }
+EOF
+    git add hk.pkl
+    git commit -m init
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$PWD/missing/summary.md"
+
+    run hk check --all
+    assert_success
+    assert_output --partial "failed to write the GitHub Actions job summary"
+}
+
 @test "no annotations outside GitHub Actions without the flag" {
     write_config
 
@@ -858,7 +872,7 @@ EOF
     refute_output --partial "::error"
 }
 
-@test "github_annotations in hk.pkl applies when another setting is invalid" {
+@test "GitHub annotations honor opt-outs and JSON output when the settings fail to load" {
     write_config
     export GITHUB_ACTIONS=true HK_JOBS=many
 
@@ -866,8 +880,18 @@ EOF
     assert_failure
     assert_output --partial "::error title=hk check::"
 
-    echo 'github_annotations = false' >> hk.pkl
-    run bash -c "hk check --all 2>/dev/null"
+    HK_GITHUB_ANNOTATIONS=0 run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::error"
+
+    git config hk.githubAnnotations false
+    run bash -c "hk check --all 2>&1"
+    assert_failure
+    refute_output --partial "::error"
+    git config --unset hk.githubAnnotations
+
+    # This fails before hk records the output format in its settings.
+    run bash -c "hk --cd /nonexistent --format json check --all 2>&1"
     assert_failure
     refute_output --partial "::error"
 }

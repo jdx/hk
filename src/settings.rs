@@ -238,7 +238,9 @@ impl Settings {
 
     /// The `github_annotations` setting. A run that fails because the settings
     /// do not load, such as with a broken `hk.pkl` or an invalid `HK_JOBS`,
-    /// still reports the failure, so this then asks each source on its own.
+    /// still reports the failure. This then reads only the environment and git
+    /// config: loading `hk.pkl` to report an error could fail again, or fetch
+    /// a `hk:/git/` module before `--safe` has forbidden that.
     pub fn github_annotations_setting() -> Option<bool> {
         if *INITIALIZED.lock().unwrap() {
             return GLOBAL_SETTINGS.load().github_annotations;
@@ -247,7 +249,6 @@ impl Settings {
             .ok()
             .map(|value| parse_env_bool(&value))
             .or_else(|| git_config().ok()?.get_bool("hk.githubAnnotations").ok())
-            .or_else(|| crate::config::Config::get().ok()?.github_annotations)
     }
 
     /// `hk.stash` from Git config. Asks git, because libgit2 does not see

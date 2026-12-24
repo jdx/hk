@@ -58,7 +58,7 @@ pub(crate) struct HookOptions {
     /// Select files changed since this reference; optionally pair with --to-ref
     #[usage(long)]
     pub from_ref: Option<String>,
-    /// Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions
+    /// Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions, except with JSON output and in installed git hooks
     #[usage(long, overrides = "--no-github-annotations")]
     pub github_annotations: bool,
     /// Write normalized diagnostics as a GitLab Code Quality report
@@ -182,14 +182,14 @@ impl AnnotationRequest {
 
     /// The flag, else the `github_annotations` setting, else on in GitHub
     /// Actions.
-    pub(crate) fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self, format: crate::structured_output::OutputFormat) -> bool {
         self.flag
             .or_else(Settings::github_annotations_setting)
             .unwrap_or_else(|| {
                 Self::on_by_default(
                     std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true"),
                     self.from_hook,
-                    Settings::cli_output_format(),
+                    format,
                 )
             })
     }
@@ -347,7 +347,7 @@ impl HookOptions {
 
     /// Whether to print GitHub Actions annotations and write a job summary.
     pub(crate) fn github_annotations(&self) -> bool {
-        AnnotationRequest::from_options(self).enabled()
+        AnnotationRequest::from_options(self).enabled(Settings::cli_output_format())
     }
 
     /// The branch `--pr` compares against: the config's `default_branch`, else

@@ -43,7 +43,7 @@ flagset hook-options {
     flag --from-ref help="Select files changed since this reference; optionally pair with --to-ref" {
         arg <FROM_REF>
     }
-    flag --github-annotations help="Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions" overrides=--no-github-annotations
+    flag --github-annotations help="Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions, except with JSON output and in installed git hooks" overrides=--no-github-annotations
     flag --gitlab-code-quality help="Write normalized diagnostics as a GitLab Code Quality report" {
         arg <PATH>
     }
@@ -449,7 +449,7 @@ cmd run help="Run a hook" arg_required_else_help=#true {
         long_help #"""
 Run the commit-msg hook
 
-Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Reports and structured output are not supported in this mode.
+Pass the path of a commit message file, as Git does. Or pass `--from-ref` (or `--pr`; optionally `--to-ref`, default `HEAD`) instead of a file to run the hook once for the message of every commit in `from-ref..to-ref`, oldest first, stopping at the first commit that fails. Use it to validate the commits of a pull request in CI. Report files and structured output are not supported in this mode.
 """#
         use hook-options
         flag "-h --help" help="Print help" action=help builtin=#true

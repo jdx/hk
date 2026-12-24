@@ -358,6 +358,9 @@ impl<'a> ReportPaths<'a> {
 /// before its hook starts (a broken config, say) still writes them.
 #[derive(Debug, Clone, Default)]
 pub struct RequestedReports {
+    /// The format on the command line. A run can fail before the settings
+    /// know it.
+    format: OutputFormat,
     sarif: Option<std::path::PathBuf>,
     junit: Option<std::path::PathBuf>,
     gitlab_code_quality: Option<std::path::PathBuf>,
@@ -365,8 +368,9 @@ pub struct RequestedReports {
 }
 
 impl RequestedReports {
-    pub fn from_options(opts: &crate::hook_options::HookOptions) -> Self {
+    pub fn from_options(opts: &crate::hook_options::HookOptions, format: OutputFormat) -> Self {
         Self {
+            format,
             sarif: opts.sarif.clone(),
             junit: opts.junit_xml.clone(),
             gitlab_code_quality: opts.gitlab_code_quality.clone(),
@@ -379,7 +383,7 @@ impl RequestedReports {
             sarif: self.sarif.as_deref(),
             junit: self.junit.as_deref(),
             gitlab_code_quality: self.gitlab_code_quality.as_deref(),
-            github_annotations: self.github_annotations.enabled(),
+            github_annotations: self.github_annotations.enabled(self.format),
         }
     }
 }
@@ -468,33 +472,36 @@ fn write_reports(
         } else {
             std::io::stderr().lock().write_all(annotations.as_bytes())?;
         }
-        match std::env::var_os("GITHUB_STEP_SUMMARY").filter(|path| !path.is_empty()) {
-            Some(path) => {
-                let mut file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-                    .map_err(|err| {
-                        eyre::eyre!(
-                            "failed to open GITHUB_STEP_SUMMARY {}: {err}",
-                            Path::new(&path).display()
-                        )
-                    })?;
-                // Every command in an Actions step shares one summary file,
-                // so leave room for what is already in it.
-                let used = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
-                let budget = ci::MAX_SUMMARY_BYTES.saturating_sub(used);
-                match ci::github_summary(result, budget) {
-                    Some(summary) => file.write_all(summary.as_bytes())?,
-                    None => log::warn!(
-                        "GITHUB_STEP_SUMMARY is too full for hk's job summary; skipping it"
-                    ),
-                }
-            }
-            None => log::debug!("GITHUB_STEP_SUMMARY is not set; skipping the job summary"),
+        // The summary only presents the result, and hk writes it unasked in
+        // GitHub Actions, so a check that passed must not fail over it.
+        if let Err(err) = append_github_summary(result) {
+            log::warn!("failed to write the GitHub Actions job summary: {err}");
         }
     }
     incomplete.map_or(Ok(()), Err)
+}
+
+/// Append the job summary to `$GITHUB_STEP_SUMMARY` when it names a file.
+fn append_github_summary(result: &RunResult) -> std::io::Result<()> {
+    let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|path| !path.is_empty()) else {
+        log::debug!("GITHUB_STEP_SUMMARY is not set; skipping the job summary");
+        return Ok(());
+    };
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
+    // Every command in an Actions step shares one summary file, so leave room
+    // for what is already in it.
+    let used = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let budget = ci::MAX_SUMMARY_BYTES.saturating_sub(used);
+    match ci::github_summary(result, budget) {
+        Some(summary) => file.write_all(summary.as_bytes())?,
+        None => {
+            log::warn!("GITHUB_STEP_SUMMARY is too full for hk's job summary; skipping it")
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

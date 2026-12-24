@@ -121,6 +121,8 @@ hk does this of its own accord when `GITHUB_ACTIONS` is `true`, for `hk check`, 
 github_annotations = false
 ```
 
+When `hk.pkl` itself founders on loading, hk cannot read the setting there and sings out the failure; the flag, the variable and `git config hk.githubAnnotations false` still apply.
+
 `--github-annotations` turns it on in any waters, including for the cases hk leaves out. hk 2.15 to 2.18 needs the flag in GitHub Actions too.
 
 GitHub only reads a workflow command at the start of a line. If a mise task runs hk at the same time as other tasks, mise paints the task's name before each line and the annotations are lost at sea. Run hk's task on its own, or set `output = "interleave"` on it.

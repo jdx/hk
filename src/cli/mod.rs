@@ -187,12 +187,15 @@ impl Commands {
 
 impl Commands {
     /// Reports and annotations a check, fix or run command asked for.
-    fn requested_reports(&self) -> crate::structured_output::RequestedReports {
+    fn requested_reports(
+        &self,
+        format: crate::structured_output::OutputFormat,
+    ) -> crate::structured_output::RequestedReports {
         use crate::structured_output::RequestedReports;
         match self {
-            Self::Check(command) => RequestedReports::from_options(&command.hook),
-            Self::Fix(command) => RequestedReports::from_options(&command.hook),
-            Self::Run(command) => RequestedReports::from_options(command.hook_options()),
+            Self::Check(command) => RequestedReports::from_options(&command.hook, format),
+            Self::Fix(command) => RequestedReports::from_options(&command.hook, format),
+            Self::Run(command) => RequestedReports::from_options(command.hook_options(), format),
             _ => RequestedReports::default(),
         }
     }
@@ -223,7 +226,7 @@ pub async fn run() -> Result<Option<std::process::ExitStatus>> {
     let args = Cli::parse();
     let format = args.command.output_format().unwrap_or(args.format);
     let hook = args.command.hook_name();
-    let reports = args.command.requested_reports();
+    let reports = args.command.requested_reports(format);
     let started_at = chrono::Utc::now().to_rfc3339();
     let started = std::time::Instant::now();
     let result = run_command(args).await;
