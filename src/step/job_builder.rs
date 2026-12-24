@@ -114,10 +114,11 @@ impl Step {
             j.skip_reason = Some(SkipReason::MissingRequiredEnv(missing));
             return Ok(vec![j]);
         }
-        let files = self.filter_files(files)?;
+        let all_files = files;
+        let files = self.filter_files(all_files)?;
         // Skip if no files and step has file filters
         // This means the step was explicitly looking for specific files and found none
-        if files.is_empty() && self.has_filters() {
+        if files.is_empty() && (self.has_filters() || self.selects_only_generated(all_files)?) {
             debug!("{self}: no file matches for step");
             let mut j = StepJob::new(shared_step, vec![], run_type);
             j.skip_reason = Some(SkipReason::NoFilesToProcess);

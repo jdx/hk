@@ -1868,6 +1868,9 @@ impl Hook {
                     // Stash ALL unstaged changes in the repository (not only files under consideration)
                     // so that unrelated worktree changes do not affect or get affected by fixers.
                     r.stash_unstaged(&file_progress, stash_method, &git_status)?;
+                    // Jobs built before this, to vet `--safe` and `--sandbox`,
+                    // saw any unstaged `.gitattributes`.
+                    crate::git_attributes::forget_generated();
                     // Stashing can be skipped (e.g. before the first commit),
                     // so only files it set aside stop counting as unstaged.
                     if let Some(stashed) = r.stashed_paths() {
@@ -1908,6 +1911,9 @@ impl Hook {
                 std::collections::HashMap::new()
             };
 
+        // Stashing swaps out unstaged `.gitattributes` edits, which can change
+        // the files a step selects, so `--safe` vets the commands again. A
+        // refusal runs no step, but still goes on to restore the stash.
         let mut result = Ok(());
         let multiple_groups = hook_ctx.groups.len() > 1;
         for (i, group) in hook_ctx.groups.iter().enumerate() {
@@ -3184,6 +3190,14 @@ fn runnable_command_effects(
         commands.push(("report".to_string(), report.effect()));
     }
     for group in groups {
+        // Skipping generated files never narrows what is vetted: stashing can
+        // change `.gitattributes`, and a fixer can add files that a step
+        // selects after all. Widen the whole group, since which files its steps
+        // share decides whether they check first.
+        let mut group = group.clone();
+        for step in group.steps.values_mut() {
+            *step = step.with_generated_allowed();
+        }
         let files_in_contention = group.files_in_contention_for(files, run_type)?;
         for (step_name, step) in &group.steps {
             let jobs = step.build_step_jobs(files, run_type, &files_in_contention, skip_steps)?;

@@ -23,6 +23,7 @@ mod experimental;
 mod file_rw_locks;
 mod file_type;
 mod git;
+mod git_attributes;
 mod git_index;
 mod git_util;
 mod glob;

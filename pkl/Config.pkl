@@ -241,6 +241,12 @@ subprojects: List<String>?
 /// Default: false
 recheck_after_fix: Boolean?
 
+/// Keep files that `.gitattributes` marks `linguist-generated` out of steps.
+/// A step with `allow_generated = true`, such as a secret scanner, still gets them.
+///
+/// Default: false
+skip_generated: Boolean?
+
 /// Enables or disables reporting progress via OSC sequences to compatible terminals.
 terminal_progress: Boolean?
 
@@ -523,6 +529,24 @@ open class Step {
 
   /// Whether to include symbolic links (default: false)
   allow_symlinks: Boolean = false
+
+  /// Whether to include files that `.gitattributes` marks `linguist-generated`.
+  ///
+  /// Unset, the step follows the `skip_generated` setting, which includes them by default.
+  /// `false` skips them for this step even without that setting. `true` includes them even
+  /// with it; the built-in secret scanners and `check_added_large_files` set this.
+  ///
+  /// Only the files hk selects are affected: a command that does not take `{{files}}` and
+  /// walks the project itself still reads generated files.
+  ///
+  /// ```pkl
+  /// ["prettier"] {
+  ///   glob = "*.md"
+  ///   allow_generated = false
+  ///   fix = "prettier --write {{files}}"
+  /// }
+  /// ```
+  allow_generated: Boolean?
 
   /// Skip this step's check when the same check already passed on exactly the same file contents.
   ///

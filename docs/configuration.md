@@ -475,6 +475,22 @@ Both writing flags change only what the run checked: entries for a file are repl
 
 The amended object keeps properties you do not override. See [builtins](/builtins) for the catalogue and command details.
 
+### Skip generated files {#generated-files}
+
+Some tools write files that are committed and then verified, such as agent skills installed by [apm](https://github.com/microsoft/apm). A formatter that rewrites them breaks the verification. If `.gitattributes` marks them `linguist-generated`, `skip_generated` keeps them out of steps:
+
+```text
+/.agents/skills/** linguist-generated
+```
+
+```pkl
+skip_generated = true
+```
+
+It also works as `HK_SKIP_GENERATED=1` or `git config hk.skipGenerated true`, and can live in your [user configuration](#hkrc) or a [shared configuration](#share-configuration).
+
+The built-in secret scanners and `check_added_large_files` set `allow_generated = true`, so they still check these files. Set it on any other step that should, or set `allow_generated = false` to skip them for one step without the global setting. As with `exclude`, this only changes which files hk selects: a command without `{{files}}` still walks the project itself. A step whose selection is only generated files is skipped, even if its command checks the whole project, and `hk test` ignores the attribute when selecting a test's files. `--safe` and the `--sandbox` warning ignore it too, so they cover a step's commands even if it ends up skipped. A change that a step makes to `.gitattributes` may not take effect until the next run.
+
 ### Skip checks that already passed {#cache}
 
 A `pre-commit` hook often re-runs a check on files that `hk check` just passed. Set `cache = true` on a step and hk remembers a check that exited 0, then skips that command the next time the same check runs on the same file contents:

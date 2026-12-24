@@ -811,6 +811,7 @@ impl Config {
         self.stash_backup_count = self.stash_backup_count.or(hkrc.stash_backup_count);
         self.terminal_progress = self.terminal_progress.or(hkrc.terminal_progress);
         self.walk_ignore = self.walk_ignore.or(hkrc.walk_ignore);
+        self.skip_generated = self.skip_generated.or(hkrc.skip_generated);
 
         // Top-level steps are additive, with project definitions winning.
         for (step_name, hkrc_step) in hkrc.steps {
@@ -1239,6 +1240,7 @@ impl Config {
             ("jobs", self.jobs.is_some()),
             ("profiles", self.profiles.is_some()),
             ("recheck_after_fix", self.recheck_after_fix.is_some()),
+            ("skip_generated", self.skip_generated.is_some()),
             ("skip_hooks", self.skip_hooks.is_some()),
             ("stage", self.stage.is_some()),
             ("stash_backup_count", self.stash_backup_count.is_some()),
@@ -1843,6 +1845,7 @@ pub struct Config {
     pub stage: Option<bool>,
     pub profiles: Option<Vec<String>>,
     pub recheck_after_fix: Option<bool>,
+    pub skip_generated: Option<bool>,
     pub skip_hooks: Option<Vec<String>>,
     pub skip_steps: Option<Vec<String>>,
     pub stash_backup_count: Option<usize>,

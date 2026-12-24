@@ -6,6 +6,7 @@ import "./test/helpers.pkl"
 local const fakePat = "ghp_" + "qOomCIZBWchHR4v5FPp9UiQRS9CyigrCkXXuIJQPfe63f12a"
 
 class BetterleaksStep extends Config.Step {
+  allow_generated = true
   // The major version of betterleaks. Their command lines are not compatible.
   hidden version: "1" | "2" = "2"
   // "files" scans the whole content of the files hk selected. "staged" scans only the

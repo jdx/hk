@@ -295,6 +295,10 @@ pub struct Step {
     #[serde(default)]
     pub allow_symlinks: bool,
 
+    /// Whether to include files marked `linguist-generated` in `.gitattributes`
+    /// (default: the `skip_generated` setting decides)
+    pub allow_generated: Option<bool>,
+
     /// Skip this step's check when it already passed on the same file contents
     #[serde(default)]
     pub cache: bool,
