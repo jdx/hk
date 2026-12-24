@@ -67,15 +67,15 @@ _require_config_hooks() {
     assert_failure
 }
 
-# A git where another process locks the config right after the first event's
-# hook is written, and keeps it locked.
-_fake_git_locking_after_pre_commit() {
-    real_git="$(command -v git)"
-    mkdir "$TEST_TEMP_DIR/bin"
+# A git where another process locks the config at the first write matching $1,
+# and keeps it locked.
+_fake_git_locking_at() {
+    real_git="${real_git:-$(command -v git)}"
+    mkdir -p "$TEST_TEMP_DIR/bin"
     cat > "$TEST_TEMP_DIR/bin/git" <<EOF
 #!/bin/sh
 case "\$*" in
-    "config --local hook.hk-pre-push.command "*) touch .git/config.lock ;;
+    "config --local "$1*) touch .git/config.lock ;;
 esac
 exec "$real_git" "\$@"
 EOF
@@ -93,23 +93,67 @@ _assert_one_hook_per_event() {
     done
 }
 
-@test "install leaves one hook per event when the config gets locked partway" {
+@test "switching to config hooks leaves one hook per event when the config gets locked partway" {
     _require_config_hooks
     hk install --legacy
-    _fake_git_locking_after_pre_commit
 
+    _fake_git_locking_at '"--replace-all hook.hk-pre-push.command "'
     PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
     assert_failure
     assert_output --partial "could not lock config file"
     _assert_one_hook_per_event
     assert_file_not_exists .git/hooks/pre-commit
     assert_file_exists .git/hooks/pre-push
-
-    # Running it again finishes the switch.
     rm .git/config.lock
+
+    # Failing again from this mixed state must not lose the finished event, at
+    # any of its writes.
+    for write in "--unset-all" "--replace-all hook.hk-pre-commit.command" "--replace-all hook.hk-pre-commit.event"; do
+        _fake_git_locking_at "\"$write\""
+        PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
+        _assert_one_hook_per_event
+        rm -f .git/config.lock
+    done
+
     hk install
     _assert_one_hook_per_event
     assert_file_not_exists .git/hooks/pre-push
+}
+
+@test "switching to scripts leaves one hook per event when the config gets locked partway" {
+    _require_config_hooks
+    hk install
+
+    _fake_git_locking_at '"--remove-section hook.hk-pre-push"'
+    PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install --legacy
+    assert_failure
+    assert_output --partial "could not lock config file"
+    _assert_one_hook_per_event
+    assert_file_exists .git/hooks/pre-commit
+    assert_file_not_exists .git/hooks/pre-push
+
+    rm .git/config.lock
+    hk install --legacy
+    _assert_one_hook_per_event
+    assert_file_exists .git/hooks/pre-push
+}
+
+@test "install removes hooks for events hk.pkl no longer has" {
+    _require_config_hooks
+    hk install
+    git config --local hook.hk-pre-commit.enabled false
+    sed -i.bak '/pre-push/d' hk.pkl
+    hk install
+    run git config --local --name-only --get-regexp '^hook\.hk-'
+    assert_output "hook.hk-pre-commit.command
+hook.hk-pre-commit.event"
+
+    sed -i.bak 's/pre-commit/commit-msg/' hk.pkl
+    hk install --legacy
+    run git config --local --get-regexp '^hook\.hk-'
+    assert_output ""
+    assert_file_exists .git/hooks/commit-msg
+    assert_file_not_exists .git/hooks/pre-commit
 }
 
 @test "install leaves no config hook beside a script it cannot delete" {

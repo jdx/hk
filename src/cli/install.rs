@@ -152,9 +152,7 @@ impl Install {
 
         // Clean up any prior installation so modes don't accumulate.
         if use_config_hooks {
-            let shims = local_shims()?;
-            remove_local_config_entries()?;
-            install_local_config(&events, &command, path_fallback.as_deref(), &shims)?;
+            install_local_config(&events, &command, path_fallback.as_deref())?;
             note_global_overlap(&events);
             Ok(())
         } else {
@@ -654,12 +652,13 @@ fn install_local_config(
     events: &[String],
     command: &OsStr,
     path_fallback: Option<&Path>,
-    shims: &[PathBuf],
 ) -> Result<()> {
     let command = with_path_fallback(command, path_fallback);
-    // Replace one event's shim at a time, so a failure anywhere leaves each
-    // event with one hook without having to undo a config write: whatever made
-    // Git refuse one, such as `config.lock`, would block the undo as well.
+    let shims = local_shims()?;
+    // Switch one event at a time, and overwrite its existing config hook rather
+    // than remove it first, so a failure anywhere leaves each event with one
+    // hook. Nothing relies on undoing a config write: whatever made Git refuse
+    // one, such as `config.lock`, would block the undo as well.
     for event in events {
         write_config_hook("--local", &command, event, false)?;
         info!("Installed hk hook via git config: hook.hk-{event}.command");
@@ -670,13 +669,12 @@ fn install_local_config(
             return Err(err);
         }
     }
-    // Shims for events that hk.pkl no longer has.
-    let stale: Vec<PathBuf> = shims
+    remove_stale_shims(&shims, events)?;
+    let written: Vec<String> = events
         .iter()
-        .filter(|shim| !events.iter().any(|event| shim.ends_with(event)))
-        .cloned()
+        .flat_map(|event| ["command", "event"].map(|key| format!("hook.hk-{event}.{key}")))
         .collect();
-    remove_shims(&stale)?;
+    remove_config_entries_except("--local", &written)?;
     Ok(())
 }
 
@@ -710,15 +708,23 @@ fn install_local_shims(
         }
         #[cfg(not(unix))]
         xx::file::make_executable(temp.path())?;
-        staged.push((hooks.join(event), temp));
+        staged.push((event, hooks.join(event), temp));
     }
-    remove_local_config_entries()?;
-    remove_shims(&old_shims)?;
-    for (hook_file, temp) in staged {
+    // Switch one event at a time. Removing a config section is one write, so if
+    // Git refuses it the event keeps its config hook.
+    let config_keys = config_keys("--local")?;
+    for (event, hook_file, temp) in staged {
         // Another process can change the hook after the up-front check, so
         // look again right before writing.
         if !force && let Some(problem) = legacy_target_problem(&hook_file)? {
             bail!("{problem}; pass `--force` to replace it");
+        }
+        let section = format!("hook.hk-{event}");
+        if config_keys
+            .iter()
+            .any(|key| key.starts_with(&format!("{section}.")))
+        {
+            run_git(["config", "--local", "--remove-section", section.as_str()])?;
         }
         // Write a new file and rename it over the hook. A rename replaces a
         // symlink (even a dangling one) instead of following it, so the
@@ -726,6 +732,8 @@ fn install_local_shims(
         temp.persist(&hook_file).map_err(|err| err.error)?;
         info!("Installed hk hook: {}", hook_file.display());
     }
+    remove_local_config_entries()?;
+    remove_stale_shims(&old_shims, events)?;
     Ok(())
 }
 
@@ -746,13 +754,15 @@ fn write_config_hook(
     cmd_value.push(command);
     cmd_value.push(hook_run_args(event, staged_pre_commit));
 
+    // Replace every value, .event being multi-valued, so a re-install is
+    // idempotent.
     run_git([
         OsString::from("config"),
         OsString::from(scope),
+        OsString::from("--replace-all"),
         OsString::from(cmd_key.as_str()),
         cmd_value,
     ])?;
-    // .event is multi-valued; replace-all keeps re-install idempotent.
     run_git([
         OsString::from("config"),
         OsString::from(scope),
@@ -879,7 +889,8 @@ pub(crate) fn lock_local_config() -> Result<File> {
     Ok(lock)
 }
 
-pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
+/// The `hook.hk-*` keys set at `scope`, repeated for multi-valued keys.
+fn config_keys(scope: &str) -> Result<Vec<String>> {
     let output = Command::new("git")
         .args([
             "config",
@@ -894,7 +905,7 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     // failed uninstall.
     let code = output.status.code().unwrap_or(1);
     if code == 1 {
-        return Ok(0);
+        return Ok(vec![]);
     }
     if !output.status.success() {
         bail!(
@@ -903,16 +914,24 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    let keys: Vec<String> = String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .collect();
+        .collect())
+}
+
+pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
+    remove_config_entries_except(scope, &[])
+}
+
+/// Remove the `hook.hk-*` entries at `scope` whose keys are not in `keep`.
+fn remove_config_entries_except(scope: &str, keep: &[String]) -> Result<usize> {
     // Dedupe since multi-valued keys appear once per value.
     let mut seen = std::collections::BTreeSet::new();
     let mut removed = 0;
-    for key in keys {
-        if seen.insert(key.clone()) {
+    for key in config_keys(scope)? {
+        if !keep.contains(&key) && seen.insert(key.clone()) {
             run_git(["config", scope, "--unset-all", key.as_str()])?;
             // Count one per hook event, not one per key (command + event).
             if key.ends_with(".command") {
@@ -941,12 +960,27 @@ fn local_shims() -> Result<Vec<PathBuf>> {
     Ok(shims)
 }
 
-fn remove_shims(shims: &[PathBuf]) -> Result<usize> {
+/// Remove `shims` for events that `events` does not have.
+fn remove_stale_shims(shims: &[PathBuf], events: &[String]) -> Result<()> {
     for shim in shims {
-        xx::file::remove_file(shim)?;
-        info!("removed hook: {}", xx::file::display_path(shim));
+        if !events.iter().any(|event| shim.ends_with(event)) {
+            remove_shims(std::slice::from_ref(shim))?;
+        }
     }
-    Ok(shims.len())
+    Ok(())
+}
+
+fn remove_shims(shims: &[PathBuf]) -> Result<usize> {
+    let mut removed = 0;
+    for shim in shims {
+        // Another tool can have replaced the hook since it was looked up.
+        if xx::file::read_to_string(shim).is_ok_and(|content| is_hk_shim(&content)) {
+            xx::file::remove_file(shim)?;
+            info!("removed hook: {}", xx::file::display_path(shim));
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 fn run_git<I, S>(args: I) -> Result<()>
