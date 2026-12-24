@@ -654,12 +654,13 @@
           {
             "name": "github-annotations",
             "usage": "--github-annotations",
-            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
             "short": [],
             "long": ["github-annotations"],
             "hide": false,
-            "global": false
+            "global": false,
+            "overrides": ["--no-github-annotations"]
           },
           {
             "name": "gitlab-code-quality",
@@ -705,6 +706,17 @@
             "hide": false,
             "global": false,
             "overrides": ["--fail-fast"]
+          },
+          {
+            "name": "no-github-annotations",
+            "usage": "--no-github-annotations",
+            "help": "Do not print GitHub Actions annotations or write a job summary",
+            "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+            "short": [],
+            "long": ["no-github-annotations"],
+            "hide": false,
+            "global": false,
+            "overrides": ["--github-annotations"]
           },
           {
             "name": "no-stage",
@@ -1479,12 +1491,13 @@
           {
             "name": "github-annotations",
             "usage": "--github-annotations",
-            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
             "short": [],
             "long": ["github-annotations"],
             "hide": false,
-            "global": false
+            "global": false,
+            "overrides": ["--no-github-annotations"]
           },
           {
             "name": "gitlab-code-quality",
@@ -1530,6 +1543,17 @@
             "hide": false,
             "global": false,
             "overrides": ["--fail-fast"]
+          },
+          {
+            "name": "no-github-annotations",
+            "usage": "--no-github-annotations",
+            "help": "Do not print GitHub Actions annotations or write a job summary",
+            "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+            "short": [],
+            "long": ["no-github-annotations"],
+            "hide": false,
+            "global": false,
+            "overrides": ["--github-annotations"]
           },
           {
             "name": "no-stage",
@@ -2460,12 +2484,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -2511,6 +2536,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -3003,12 +3039,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -3054,6 +3091,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -3518,12 +3566,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -3569,6 +3618,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -4042,12 +4102,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -4093,6 +4154,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -4566,12 +4638,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -4617,6 +4690,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -5081,12 +5165,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -5132,6 +5217,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -5614,12 +5710,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -5665,6 +5762,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -6147,12 +6255,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -6198,6 +6307,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -6689,12 +6809,13 @@
               {
                 "name": "github-annotations",
                 "usage": "--github-annotations",
-                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+                "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+                "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
                 "short": [],
                 "long": ["github-annotations"],
                 "hide": false,
-                "global": false
+                "global": false,
+                "overrides": ["--no-github-annotations"]
               },
               {
                 "name": "gitlab-code-quality",
@@ -6740,6 +6861,17 @@
                 "hide": false,
                 "global": false,
                 "overrides": ["--fail-fast"]
+              },
+              {
+                "name": "no-github-annotations",
+                "usage": "--no-github-annotations",
+                "help": "Do not print GitHub Actions annotations or write a job summary",
+                "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+                "short": [],
+                "long": ["no-github-annotations"],
+                "hide": false,
+                "global": false,
+                "overrides": ["--github-annotations"]
               },
               {
                 "name": "no-stage",
@@ -7208,12 +7340,13 @@
           {
             "name": "github-annotations",
             "usage": "--github-annotations",
-            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
-            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit",
+            "help": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
+            "help_first_line": "Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions",
             "short": [],
             "long": ["github-annotations"],
             "hide": false,
-            "global": false
+            "global": false,
+            "overrides": ["--no-github-annotations"]
           },
           {
             "name": "gitlab-code-quality",
@@ -7259,6 +7392,17 @@
             "hide": false,
             "global": false,
             "overrides": ["--fail-fast"]
+          },
+          {
+            "name": "no-github-annotations",
+            "usage": "--no-github-annotations",
+            "help": "Do not print GitHub Actions annotations or write a job summary",
+            "help_first_line": "Do not print GitHub Actions annotations or write a job summary",
+            "short": [],
+            "long": ["no-github-annotations"],
+            "hide": false,
+            "global": false,
+            "overrides": ["--github-annotations"]
           },
           {
             "name": "no-stage",

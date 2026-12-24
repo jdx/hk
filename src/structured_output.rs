@@ -341,7 +341,7 @@ impl<'a> ReportPaths<'a> {
             sarif: opts.sarif.as_deref(),
             junit: opts.junit_xml.as_deref(),
             gitlab_code_quality: opts.gitlab_code_quality.as_deref(),
-            github_annotations: opts.github_annotations,
+            github_annotations: opts.github_annotations(),
         }
     }
 
@@ -361,7 +361,7 @@ pub struct RequestedReports {
     sarif: Option<std::path::PathBuf>,
     junit: Option<std::path::PathBuf>,
     gitlab_code_quality: Option<std::path::PathBuf>,
-    github_annotations: bool,
+    github_annotations: crate::hook_options::AnnotationRequest,
 }
 
 impl RequestedReports {
@@ -370,7 +370,7 @@ impl RequestedReports {
             sarif: opts.sarif.clone(),
             junit: opts.junit_xml.clone(),
             gitlab_code_quality: opts.gitlab_code_quality.clone(),
-            github_annotations: opts.github_annotations,
+            github_annotations: crate::hook_options::AnnotationRequest::from_options(opts),
         }
     }
 
@@ -379,7 +379,7 @@ impl RequestedReports {
             sarif: self.sarif.as_deref(),
             junit: self.junit.as_deref(),
             gitlab_code_quality: self.gitlab_code_quality.as_deref(),
-            github_annotations: self.github_annotations,
+            github_annotations: self.github_annotations.enabled(),
         }
     }
 }

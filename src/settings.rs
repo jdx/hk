@@ -236,6 +236,20 @@ impl Settings {
         quiet
     }
 
+    /// The `github_annotations` setting. A run that fails before the settings
+    /// load, such as with a broken `hk.pkl`, still reports the failure, so
+    /// this falls back to env and git config, which do not need the config.
+    pub fn github_annotations_setting() -> Option<bool> {
+        if *INITIALIZED.lock().unwrap() {
+            return GLOBAL_SETTINGS.load().github_annotations;
+        }
+        let read = |map: Result<SourceMap, eyre::Error>| match map.ok()?.get("github_annotations") {
+            Some(SettingValue::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        read(Self::read_env_map()).or_else(|| read(Self::read_git_map()))
+    }
+
     /// `hk.stash` from Git config. Asks git, because libgit2 does not see
     /// command-line overrides such as `git -c hk.stash=none commit`.
     pub fn git_stash() -> Result<Option<String>, eyre::Error> {

@@ -140,6 +140,18 @@ Permit fix mode when the hook requests it. `HK_FIX=0` disables configured fixes 
 Use `--fix` or `--check` to select the mode for an invocation. The `check` setting, including `HK_CHECK=1`, wins over `fix` when both are enabled; explicit CLI flags take precedence.
 """
 
+[github_annotations]
+type = "bool"
+sources.cli = ["--github-annotations", "--no-github-annotations"]
+sources.env = ["HK_GITHUB_ANNOTATIONS"]
+sources.git = ["hk.githubAnnotations"]
+sources.pkl = ["github_annotations"]
+docs = """
+Whether `hk check`, `hk fix` and `hk run` report findings as GitHub Actions annotations and write a job summary; see [Report findings in GitHub Actions](/ci#report-findings-in-github-actions).
+
+When unset, hk does this by itself in GitHub Actions (when `GITHUB_ACTIONS` is `true`), except in git hooks installed by `hk install` and in runs that print JSON. Set it to `false` to turn that off, or to `true` to print annotations everywhere.
+"""
+
 [hide_warnings]
 type = "list<string>"
 merge = "union"

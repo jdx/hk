@@ -92,6 +92,12 @@ Hand hk one particular set of charts, a specific Pkl configuration, instead of l
 
 Lets the sailmakers mend the canvas when the hook calls for fix mode. Set it to `false` and the configured fixes stand down, unless an explicit fix flag overrides it. A value of `true` does not make a normal `hk check` run fixes: inspecting stays inspecting. `HK_CHECK=1` wins when both settings are enabled.
 
+## `HK_GITHUB_ANNOTATIONS` {#hk-github-annotations}
+
+**Type:** boolean · **Unless ye say otherwise:** on in GitHub Actions, otherwise off
+
+Sings out findings as GitHub Actions annotations and writes a job summary. Set `HK_GITHUB_ANNOTATIONS=0` to hush what hk does of its own accord in GitHub Actions. See [Sing out findings in GitHub Actions](/ci#report-findings-in-github-actions).
+
 ## `HK_HIDE_WARNINGS` {#hk-hide-warnings}
 
 **Type:** comma-separated tags · **Unless ye say otherwise:** empty

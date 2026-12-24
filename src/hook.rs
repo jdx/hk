@@ -1435,7 +1435,7 @@ impl Hook {
             sarif: sarif_path.as_deref(),
             junit: junit_path.as_deref(),
             gitlab_code_quality: gitlab_code_quality_path.as_deref(),
-            github_annotations: opts.github_annotations,
+            github_annotations: opts.github_annotations(),
         };
         let run_started = Instant::now();
         let started_at = chrono::Utc::now().to_rfc3339();

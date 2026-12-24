@@ -58,8 +58,8 @@ pub(crate) struct HookOptions {
     /// Select files changed since this reference; optionally pair with --to-ref
     #[usage(long)]
     pub from_ref: Option<String>,
-    /// Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit
-    #[usage(long)]
+    /// Print GitHub Actions annotations for findings and failed steps, and append a job summary to $GITHUB_STEP_SUMMARY when it is set to a nonempty path and has room under GitHub's size limit. On by default in GitHub Actions
+    #[usage(long, overrides = "--no-github-annotations")]
     pub github_annotations: bool,
     /// Write normalized diagnostics as a GitLab Code Quality report
     #[usage(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
@@ -70,6 +70,9 @@ pub(crate) struct HookOptions {
     /// Continue on failures (opposite of --fail-fast)
     #[usage(long, overrides = "--fail-fast")]
     pub no_fail_fast: bool,
+    /// Do not print GitHub Actions annotations or write a job summary
+    #[usage(long, overrides = "--github-annotations")]
+    pub no_github_annotations: bool,
     /// Disable auto-staging of fixed files
     #[usage(long, overrides = "--stage")]
     pub no_stage: bool,
@@ -151,6 +154,56 @@ pub(crate) struct HookOptions {
     /// baseline flags. Other commands use the baseline as it is.
     #[usage(skip)]
     pub baseline_mode: crate::baseline::Mode,
+}
+
+/// What the command line says about GitHub Actions annotations. Kept apart from
+/// the answer, because the CLI records it before settings can load.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AnnotationRequest {
+    /// `--github-annotations` or `--no-github-annotations`.
+    flag: Option<bool>,
+    from_hook: bool,
+}
+
+impl AnnotationRequest {
+    pub(crate) fn from_options(opts: &HookOptions) -> Self {
+        let flag = if opts.github_annotations {
+            Some(true)
+        } else if opts.no_github_annotations {
+            Some(false)
+        } else {
+            None
+        };
+        Self {
+            flag,
+            from_hook: opts.from_hook,
+        }
+    }
+
+    /// The flag, else the `github_annotations` setting, else on in GitHub
+    /// Actions.
+    pub(crate) fn enabled(&self) -> bool {
+        self.flag
+            .or_else(Settings::github_annotations_setting)
+            .unwrap_or_else(|| {
+                Self::on_by_default(
+                    std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true"),
+                    self.from_hook,
+                    Settings::cli_output_format(),
+                )
+            })
+    }
+
+    /// A git hook may run for every commit a workflow makes, and a program
+    /// reading JSON handles the findings itself, so neither is annotated
+    /// unless asked.
+    fn on_by_default(
+        github_actions: bool,
+        from_hook: bool,
+        format: crate::structured_output::OutputFormat,
+    ) -> bool {
+        github_actions && !from_hook && format == crate::structured_output::OutputFormat::Human
+    }
 }
 
 impl HookOptions {
@@ -290,6 +343,11 @@ impl HookOptions {
         } else {
             None
         }
+    }
+
+    /// Whether to print GitHub Actions annotations and write a job summary.
+    pub(crate) fn github_annotations(&self) -> bool {
+        AnnotationRequest::from_options(self).enabled()
     }
 
     /// The branch `--pr` compares against: the config's `default_branch`, else

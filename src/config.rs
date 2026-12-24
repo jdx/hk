@@ -791,6 +791,7 @@ impl Config {
             .display_skip_reasons
             .take()
             .or(hkrc.display_skip_reasons);
+        self.github_annotations = self.github_annotations.or(hkrc.github_annotations);
         // List settings that settings.toml marks `merge = "union"` combine the
         // project and user values instead of letting the project's replace them.
         union_lists(&mut self.hide_warnings, hkrc.hide_warnings);
@@ -1236,6 +1237,7 @@ impl Config {
             ("display_skip_reasons", self.display_skip_reasons.is_some()),
             ("exclude", self.exclude.is_some()),
             ("fail_fast", self.fail_fast.is_some()),
+            ("github_annotations", self.github_annotations.is_some()),
             ("hide_warnings", self.hide_warnings.is_some()),
             ("jobs", self.jobs.is_some()),
             ("profiles", self.profiles.is_some()),
@@ -1838,6 +1840,7 @@ pub struct Config {
     pub jobs: Option<usize>,
     pub fail_fast: Option<bool>,
     pub display_skip_reasons: Option<Vec<String>>,
+    pub github_annotations: Option<bool>,
     pub hide_warnings: Option<Vec<String>>,
     pub warnings: Option<Vec<String>>,
     /// Global file patterns to exclude from all steps
