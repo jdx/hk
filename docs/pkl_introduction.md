@@ -224,6 +224,12 @@ Use the [Pkl language reference](https://pkl-lang.org/main/current/language-refe
 
 hk includes [pklr](https://github.com/jdx/pklr) and always uses it to evaluate project, local, and global configuration. The standalone Pkl CLI remains useful for inspecting modules, but it is not an hk runtime dependency or fallback evaluator.
 
+The evaluator follows the scoping rules of Pkl itself. Some configurations that hk 2.18 and earlier accepted now fail to load, as they do with the Pkl CLI:
+
+- **``Cannot find method `lint`.``** A property that holds a function is called with `apply`: after `local lint = (cmd) -> "npx \(cmd)"`, write `lint.apply("eslint")`, not `lint("eslint")`.
+- **``Cannot find property `ext`.``** A method cannot be passed by name. Wrap it in a function: `names.map((name) -> ext(name))`, not `names.map(ext)`.
+- **``Tried to read property `linter` but its value is undefined.``** A `local` property does not set the property of the same name in the module it amends. Drop `local` to set it.
+
 ## Caching
 
 The built-in evaluator persists downloaded packages and seeds the cache with the Pkl package matching the running hk version. Use [`HK_PKL_OFFLINE`](/environment_variables#hk-pkl-offline) to require cached or embedded packages without network access.
