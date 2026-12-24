@@ -75,4 +75,4 @@ git checkout -B release
 git commit -m "chore: release $version"
 git push origin release --force
 gh pr create --title "chore: release $version" --body "$PR_BODY" --label "release" ||
-  gh pr edit --title "chore: release $version" --body "$PR_BODY"
+  gh pr edit --title "chore: release $version" --body "$PR_BODY" --add-label "release"
