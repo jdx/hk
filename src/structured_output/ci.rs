@@ -88,9 +88,18 @@ fn diagnostic_title(diagnostic: &Diagnostic) -> String {
 /// Render GitHub Actions workflow commands (`::error file=…::message`) for
 /// every diagnostic, for each failed step that produced no diagnostics, and
 /// for a run that failed outside any step.
+///
+/// Failed steps come first: GitHub shows only the first 10 errors and 10
+/// warnings of an Actions step, and warnings from steps that passed must not
+/// use those up.
 pub(super) fn github_annotations(run: &RunResult) -> String {
     let mut out = String::new();
-    for step in run.steps.iter().filter(|step| !failure_allowed(step)) {
+    let (failed_steps, passed): (Vec<_>, Vec<_>) = run
+        .steps
+        .iter()
+        .filter(|step| !failure_allowed(step))
+        .partition(|step| failed(step));
+    for step in failed_steps.into_iter().chain(passed) {
         for diagnostic in &step.diagnostics {
             let command = match diagnostic.severity {
                 Severity::Error => "error",
@@ -508,6 +517,22 @@ mod tests {
             reason: None,
             steps,
         }
+    }
+
+    #[test]
+    fn annotations_of_failed_steps_come_first() {
+        let passed = step(
+            "a",
+            "passed",
+            vec![diagnostic(Severity::Warning, Some("a.js"), 1)],
+        );
+        let failed = step(
+            "b",
+            "failed",
+            vec![diagnostic(Severity::Warning, Some("b.js"), 1)],
+        );
+        let out = github_annotations(&run(vec![passed, failed], Some("failed")));
+        assert!(out.find("file=b.js").unwrap() < out.find("file=a.js").unwrap());
     }
 
     #[test]

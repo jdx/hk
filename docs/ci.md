@@ -136,7 +136,7 @@ When `GITHUB_STEP_SUMMARY` holds a nonempty path, as it does in every Actions st
 
 The summary file stays under 768 KiB, below GitHub's 1 MiB limit for a step's summary. When it would grow past that, hk leaves out whatever does not fit and says so. If earlier commands in the step have left too little room, hk writes no summary.
 
-Findings come from steps that set `diagnostic_format` (see [diagnostics](/configuration#diagnostics)). Unlike SARIF upload to code scanning, annotations need no GitHub Advanced Security, so they work on private repositories. GitHub shows at most 10 error and 10 warning annotations per step. The job summary lists more of the findings, within the limits above; for all of them, also pass `--sarif` or use `--format json`.
+Findings come from steps that set `diagnostic_format` (see [diagnostics](/configuration#diagnostics)). Unlike SARIF upload to code scanning, annotations need no GitHub Advanced Security, so they work on private repositories. GitHub shows at most 10 error and 10 warning annotations per step. hk prints the findings of failed steps first. The job summary lists more of the findings, within the limits above; for all of them, also pass `--sarif` or use `--format json`.
 
 With `--github-annotations` and `--format json` or `jsonl`, the annotations go to stderr so stdout stays valid JSON. The runner reads workflow commands from both streams.
 

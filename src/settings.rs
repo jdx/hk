@@ -236,18 +236,18 @@ impl Settings {
         quiet
     }
 
-    /// The `github_annotations` setting. A run that fails before the settings
-    /// load, such as with a broken `hk.pkl`, still reports the failure, so
-    /// this falls back to env and git config, which do not need the config.
+    /// The `github_annotations` setting. A run that fails because the settings
+    /// do not load, such as with a broken `hk.pkl` or an invalid `HK_JOBS`,
+    /// still reports the failure, so this then asks each source on its own.
     pub fn github_annotations_setting() -> Option<bool> {
         if *INITIALIZED.lock().unwrap() {
             return GLOBAL_SETTINGS.load().github_annotations;
         }
-        let read = |map: Result<SourceMap, eyre::Error>| match map.ok()?.get("github_annotations") {
-            Some(SettingValue::Bool(b)) => Some(*b),
-            _ => None,
-        };
-        read(Self::read_env_map()).or_else(|| read(Self::read_git_map()))
+        std::env::var("HK_GITHUB_ANNOTATIONS")
+            .ok()
+            .map(|value| parse_env_bool(&value))
+            .or_else(|| git_config().ok()?.get_bool("hk.githubAnnotations").ok())
+            .or_else(|| crate::config::Config::get().ok()?.github_annotations)
     }
 
     /// `hk.stash` from Git config. Asks git, because libgit2 does not see

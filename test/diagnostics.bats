@@ -858,6 +858,20 @@ EOF
     refute_output --partial "::error"
 }
 
+@test "github_annotations in hk.pkl applies when another setting is invalid" {
+    write_config
+    export GITHUB_ACTIONS=true HK_JOBS=many
+
+    run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    assert_output --partial "::error title=hk check::"
+
+    echo 'github_annotations = false' >> hk.pkl
+    run bash -c "hk check --all 2>/dev/null"
+    assert_failure
+    refute_output --partial "::error"
+}
+
 @test "GitLab Code Quality report lists findings" {
     write_config
 
