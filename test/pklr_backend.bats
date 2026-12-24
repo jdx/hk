@@ -135,42 +135,38 @@ EOF
 }
 
 # The guide (docs/pkl_introduction.md, "Evaluators") quotes the errors in the
-# tests below and offers the second form of each config as the fix.
+# tests below. Each heredoc holds the form the guide offers as the fix, which
+# scripts/validate-apple-pkl.py also evaluates with Apple Pkl; the form pklr
+# rejects is made from it with sed.
 
 @test "pklr: a function held in a property is called with apply" {
-    write_config() {
-        cat <<EOF > hk.pkl
+    cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 local lint = (cmd) -> "echo \(cmd)"
-hooks { ["check"] { steps { ["a"] { check = $1 } } } }
+hooks { ["check"] { steps { ["a"] { check = lint.apply("eslint") } } } }
 EOF
-    }
-    write_config 'lint("eslint")'
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/lint\.apply(/lint(/' hk.pkl
     run hk validate
     assert_failure
     assert_output --partial 'Cannot find method `lint`'
-
-    write_config 'lint.apply("eslint")'
-    run hk validate
-    assert_success
 }
 
 @test "pklr: a method is passed to map through a function" {
-    write_config() {
-        cat <<EOF > hk.pkl
+    cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 local function ext(name) = "*.\(name)"
-hooks { ["check"] { steps { ["a"] { glob = List("js", "ts").map($1); check = "true" } } } }
+hooks { ["check"] { steps { ["a"] { glob = List("js", "ts").map((name) -> ext(name)); check = "true" } } } }
 EOF
-    }
-    write_config 'ext'
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/(name) -> ext(name)/ext/' hk.pkl
     run hk validate
     assert_failure
     assert_output --partial 'Cannot find property `ext`'
-
-    write_config '(name) -> ext(name)'
-    run hk validate
-    assert_success
 }
 
 @test "pklr: a local does not fill in a property of the amended module" {
@@ -178,17 +174,20 @@ EOF
 linter: String
 cmd = "echo \(linter)"
 EOF
+    cat <<'EOF' > mine.pkl
+amends "team.pkl"
+linter = "eslint"
+EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 import "mine.pkl"
 hooks { ["check"] { steps { ["a"] { check = mine.cmd } } } }
 EOF
-    printf 'amends "team.pkl"\nlocal linter = "eslint"\n' > mine.pkl
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/^linter/local linter/' mine.pkl
     run hk validate
     assert_failure
     assert_output --partial 'Tried to read property `linter` but its value is undefined'
-
-    printf 'amends "team.pkl"\nlinter = "eslint"\n' > mine.pkl
-    run hk validate
-    assert_success
 }
