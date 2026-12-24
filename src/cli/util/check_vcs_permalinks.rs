@@ -9,7 +9,9 @@ use std::sync::LazyLock;
 /// Such a link can point at a different line once the branch moves. A link is
 /// reported when it names a line (`#L12`) and its ref isn't a commit hash.
 /// Refs containing a dot, such as the tag `v1.2.0`, are taken for release tags and
-/// allowed. Press `y` on the GitHub page to turn its address into a permalink.
+/// allowed. Only the part between `/blob/` and the next slash is read as the ref, since a
+/// URL doesn't say where a ref like `feature/x` ends. Press `y` on the GitHub page to
+/// turn its address into a permalink.
 #[derive(Debug, usage_rs::Args)]
 #[usage(effect = "read")]
 pub struct CheckVcsPermalinks {
