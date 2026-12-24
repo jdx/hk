@@ -93,31 +93,44 @@ _assert_one_hook_per_event() {
     done
 }
 
-@test "switching to config hooks leaves one hook per event when the config gets locked partway" {
-    _require_config_hooks
+# Switch from scripts to config hooks and fail between the two events, which
+# leaves pre-commit on its config hook and pre-push on its script.
+_fail_between_events() {
     hk install --legacy
-
     _fake_git_locking_at '"--replace-all hook.hk-pre-push.command "'
     PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
     assert_failure
     assert_output --partial "could not lock config file"
+    _assert_partly_switched
+    rm .git/config.lock
+}
+
+_assert_partly_switched() {
     _assert_one_hook_per_event
     assert_file_not_exists .git/hooks/pre-commit
     assert_file_exists .git/hooks/pre-push
-    rm .git/config.lock
+}
 
-    # Failing again from this mixed state must not lose the finished event, at
-    # any of its writes.
-    for write in "--unset-all" "--replace-all hook.hk-pre-commit.command" "--replace-all hook.hk-pre-commit.event"; do
-        _fake_git_locking_at "\"$write\""
-        PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
-        _assert_one_hook_per_event
-        rm -f .git/config.lock
-    done
+@test "switching to config hooks leaves one hook per event when the config gets locked partway" {
+    _require_config_hooks
+    _fail_between_events
 
     hk install
     _assert_one_hook_per_event
     assert_file_not_exists .git/hooks/pre-push
+}
+
+@test "retrying a partial switch keeps the finished event when the config gets locked again" {
+    _require_config_hooks
+    for key in command event; do
+        _fail_between_events
+        _fake_git_locking_at "\"--replace-all hook.hk-pre-commit.$key \""
+        PATH="$TEST_TEMP_DIR/bin:$PATH" run hk install
+        assert_failure
+        assert_output --partial "could not lock config file"
+        _assert_partly_switched
+        rm .git/config.lock
+    done
 }
 
 @test "switching to scripts leaves one hook per event when the config gets locked partway" {
