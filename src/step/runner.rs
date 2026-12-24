@@ -439,17 +439,16 @@ impl Step {
         } else {
             None
         };
-        // The ref range is listed first so a step's own `env` can override it.
-        let mut rendered_env = vec![
-            (
-                "HK_FROM_REF".to_string(),
-                tctx.string("from_ref").unwrap_or_default(),
-            ),
-            (
-                "HK_TO_REF".to_string(),
-                tctx.string("to_ref").unwrap_or_default(),
-            ),
-        ];
+        // A step's own `env` replaces the ref range. The replaced value must
+        // not stay in the list, which also keys the result cache.
+        let mut rendered_env = ["from_ref", "to_ref"]
+            .into_iter()
+            .map(|var| {
+                let key = format!("HK_{}", var.to_uppercase());
+                (key, tctx.string(var).unwrap_or_default())
+            })
+            .filter(|(name, _)| !self.env_sets(name))
+            .collect::<Vec<_>>();
         for (key, value) in &self.env {
             rendered_env.push((key.clone(), tera::render(value, &tctx)?));
         }

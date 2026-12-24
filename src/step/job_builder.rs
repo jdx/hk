@@ -251,6 +251,17 @@ impl Step {
             && self.missing_required_env().is_empty()
     }
 
+    /// Whether the step's `env` sets `name`. Windows ignores the case of names.
+    pub(crate) fn env_sets(&self, name: &str) -> bool {
+        self.env.keys().any(|key| {
+            if cfg!(windows) {
+                key.eq_ignore_ascii_case(name)
+            } else {
+                key == name
+            }
+        })
+    }
+
     /// The variables in `required` that are set neither in the environment
     /// nor in the step's `env`, which make the step skip.
     fn missing_required_env(&self) -> Vec<String> {
