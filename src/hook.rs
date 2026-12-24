@@ -3190,12 +3190,16 @@ fn runnable_command_effects(
         commands.push(("report".to_string(), report.effect()));
     }
     for group in groups {
+        // Skipping generated files never narrows what is vetted: stashing can
+        // change `.gitattributes`, and a fixer can add files that a step
+        // selects after all. Widen the whole group, since which files its steps
+        // share decides whether they check first.
+        let mut group = group.clone();
+        for step in group.steps.values_mut() {
+            *step = step.with_generated_allowed();
+        }
         let files_in_contention = group.files_in_contention_for(files, run_type)?;
         for (step_name, step) in &group.steps {
-            // Skipping generated files never narrows what is vetted: stashing
-            // can change `.gitattributes`, and a fixer can add files that a
-            // step selects after all.
-            let step = step.with_generated_allowed();
             let jobs = step.build_step_jobs(files, run_type, &files_in_contention, skip_steps)?;
             if jobs.iter().all(|job| job.skip_reason.is_some()) {
                 continue;

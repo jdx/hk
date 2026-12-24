@@ -217,3 +217,33 @@ PKL
     assert_failure
     assert_output --partial 'unknown.check'
 }
+
+@test "--safe vets the check-first commands of steps sharing generated files" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks {
+    ["fix"] {
+        fix = true
+        steps {
+            ["a"] {
+            glob = "skills/*.md"
+            check_first = true
+            check = "echo ran-check"
+            fix = new CommandSpec { command = "echo ran-fix"; effect = "write" }
+        }
+            ["b"] {
+            glob = "skills/*.md"
+            check_first = true
+            check = "echo ran-check"
+            fix = new CommandSpec { command = "echo ran-fix"; effect = "write" }
+        }
+        }
+    }
+}
+PKL
+    echo '/skills/** linguist-generated' > .gitattributes
+    run hk fix --safe skills/generated.md
+    assert_failure
+    assert_output --partial 'a.check'
+}
