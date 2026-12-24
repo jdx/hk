@@ -67,7 +67,7 @@ fn link_pattern(additional_domains: &[String]) -> Result<Regex> {
         .join("|");
     // `(?-u)` matches bytes, so a file doesn't have to be valid UTF-8.
     Ok(Regex::new(&format!(
-        r"(?-u)https://(?:{domains})/[^/\s]+/[^/\s]+/blob/([^/.\s]+)/[^#\s]+#L\d+(?:-L\d+)?"
+        r"(?-u)^https://(?:{domains})/[^/\s]+/[^/\s]+/blob/([^/.\s]+)/[^#\s]+#L\d+(?:-L\d+)?"
     ))?)
 }
 
@@ -77,16 +77,23 @@ fn is_commit_hash(git_ref: &[u8]) -> bool {
 }
 
 fn find_moving_links(pattern: &Regex, content: &[u8]) -> Vec<MovingLink> {
+    let scheme = memchr::memmem::Finder::new("https://");
     let mut links = Vec::new();
     for (index, line) in content.split(|&b| b == b'\n').enumerate() {
-        for captures in pattern.captures_iter(line) {
+        // Links can touch, as in `[a](https://..)[b](https://..)`. Matching each one on
+        // its own keeps a match from running from one link into the next.
+        let mut starts: Vec<_> = scheme.find_iter(line).collect();
+        starts.push(line.len());
+        for range in starts.windows(2) {
+            let Some(captures) = pattern.captures(&line[range[0]..range[1]]) else {
+                continue;
+            };
             if is_commit_hash(&captures[1]) {
                 continue;
             }
-            let start = captures.get(0).map_or(0, |m| m.start());
             links.push(MovingLink {
                 line: index + 1,
-                column: String::from_utf8_lossy(&line[..start]).chars().count() + 1,
+                column: String::from_utf8_lossy(&line[..range[0]]).chars().count() + 1,
                 url: String::from_utf8_lossy(&captures[0]).into_owned(),
             });
         }
@@ -126,6 +133,28 @@ mod tests {
                 "https://github.com/o/r/blob/main/a.rs#L1-L9",
                 "https://github.com/o/r/blob/dev/b.rs#L2",
             ]
+        );
+    }
+
+    #[test]
+    fn test_reports_a_link_touching_one_that_does_not_move() {
+        let found = links(
+            b"[a](https://github.com/o/r/blob/1234/a.rs)[b](https://github.com/o/r/blob/main/b.rs#L1)",
+        );
+        assert_eq!(
+            found,
+            [MovingLink {
+                line: 1,
+                column: 47,
+                url: "https://github.com/o/r/blob/main/b.rs#L1".into(),
+            }]
+        );
+        // The first link names no line, so only the second would be at fault.
+        assert_eq!(
+            links(
+                b"https://github.com/o/r/blob/main/a.rs,https://github.com/o/r/blob/1234/b.rs#L1"
+            ),
+            []
         );
     }
 
