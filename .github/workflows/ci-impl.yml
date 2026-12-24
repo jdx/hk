@@ -221,20 +221,29 @@ jobs:
           # The nogit files are few; sharding them would only add setup cost.
           command: BATS_SHARD= scripts/ci_attempt_notice "bats (nogit)" mise run --skip-deps test:bats:nogit
   ci-nolibgit2:
-    name: ci-nolibgit2 (${{ matrix.os }})
+    name: ci-nolibgit2 (${{ matrix.os }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     needs: build
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            runner: namespace-profile-endev-macos-arm64
-          - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64
+        # Unsharded, this pass outgrew its 15-minute attempt limit on hosted
+        # macOS, so untrusted runs split it across two runners like the libgit2
+        # pass above. The trusted macOS runner is fast enough to run it whole.
+        include: >-
+          ${{ fromJSON(inputs.trusted && '[
+            {"os": "macos-latest", "runner": "namespace-profile-endev-macos-arm64"},
+            {"os": "ubuntu-latest", "runner": "namespace-profile-endev-linux-amd64"}
+          ]' || '[
+            {"os": "macos-latest", "shard": "1/2", "suffix": "-shard1"},
+            {"os": "macos-latest", "shard": "2/2", "suffix": "-shard2"},
+            {"os": "ubuntu-latest"}
+          ]') }}
     runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
     timeout-minutes: ${{ !inputs.trusted && matrix.os == 'macos-latest' && 40 || 30 }}
+    env:
+      BATS_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,7 +302,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: test-timings-nolibgit2-${{ matrix.os }}
+          name: test-timings-nolibgit2-${{ matrix.os }}${{ matrix.suffix }}
           path: target/test-timings/
           if-no-files-found: ignore
   ci-other:
