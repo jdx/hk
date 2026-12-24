@@ -1,7 +1,7 @@
 ---
 title: "CLI reference: the bosun's calls"
 description: "Every call the bosun can pipe: the commands, options, and examples of the hk CLI."
-sourceHash: ed76d081b228
+sourceHash: da8b55a0e7ca
 pirateUntranslated: 2
 ---
 
@@ -101,6 +101,7 @@ New aboard, sailor? Get under way with [getting started](/getting_started), a se
 - [`hk util check-portable-filenames <FILES>…`](/cli/util/check-portable-filenames.md)
 - [`hk util check-shebang-scripts-are-executable <FILES>…`](/cli/util/check-shebang-scripts-are-executable.md)
 - [`hk util check-symlinks <FILES>…`](/cli/util/check-symlinks.md)
+- [`hk util check-vcs-permalinks [--additional-github-domain <DOMAIN>] <FILES>…`](/cli/util/check-vcs-permalinks.md)
 - [`hk util destroyed-symlinks [FILES]…`](/cli/util/destroyed-symlinks.md)
 - [`hk util detect-private-key <FILES>…`](/cli/util/detect-private-key.md)
 - [`hk util end-of-file-fixer [-d --diff] [-f --fix] <FILES>…`](/cli/util/end-of-file-fixer.md)

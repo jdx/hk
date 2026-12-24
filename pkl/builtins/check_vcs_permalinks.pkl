@@ -1,0 +1,36 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+import "./test/helpers.pkl"
+
+@Builtins.meta {
+  category = "Special Purpose"
+  description = "Detect GitHub links to a line on a branch, which should be permalinks"
+}
+check_vcs_permalinks = new Config.Step {
+  types = List("text")
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv = List("hk", "util", "check-vcs-permalinks", "{{files}}")
+    }
+    effect = "read"
+  }
+  diagnostic_format = "gcc"
+  tests {
+    local const testMaker = new helpers.TestMaker {}
+    ["check bad file"] =
+      testMaker.checkFail("https://github.com/jdx/hk/blob/main/src/main.rs#L1\n", 1)
+    ["check bad file reports diagnostics"] =
+      testMaker.checkDiagnostics(
+        "intro\nsee https://github.com/jdx/hk/blob/main/src/main.rs#L1\n",
+        1,
+        List(new Config.StepTestDiagnostic {
+          path = "file.txt"
+          line = 2
+          column = 5
+          severity = "error"
+        }),
+      )
+    ["check good file"] =
+      testMaker.checkPass("https://github.com/jdx/hk/blob/94ef132/src/main.rs#L1\n")
+  }
+}

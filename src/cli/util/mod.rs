@@ -9,6 +9,7 @@ mod check_merge_conflict;
 mod check_portable_filenames;
 mod check_shebang_scripts_are_executable;
 mod check_symlinks;
+mod check_vcs_permalinks;
 mod commit_scan;
 mod destroyed_symlinks;
 mod detect_private_key;
@@ -39,6 +40,7 @@ pub use check_merge_conflict::CheckMergeConflict;
 pub use check_portable_filenames::CheckPortableFilenames;
 pub use check_shebang_scripts_are_executable::CheckShebangScriptsAreExecutable;
 pub use check_symlinks::CheckSymlinks;
+pub use check_vcs_permalinks::CheckVcsPermalinks;
 pub use destroyed_symlinks::DestroyedSymlinks;
 pub use detect_private_key::DetectPrivateKey;
 pub use end_of_file_fixer::EndOfFileFixer;
@@ -94,6 +96,8 @@ enum UtilCommands {
     CheckShebangScriptsAreExecutable(CheckShebangScriptsAreExecutable),
     /// Check for broken symlinks
     CheckSymlinks(CheckSymlinks),
+    /// Check for GitHub links to a line on a branch instead of a permalink
+    CheckVcsPermalinks(CheckVcsPermalinks),
     /// Check for symlinks replaced by regular files containing their target path
     DestroyedSymlinks(DestroyedSymlinks),
     /// Detect private keys in files
@@ -140,6 +144,7 @@ impl Util {
             UtilCommands::CheckPortableFilenames(cmd) => cmd.run().await,
             UtilCommands::CheckShebangScriptsAreExecutable(cmd) => cmd.run().await,
             UtilCommands::CheckSymlinks(cmd) => cmd.run().await,
+            UtilCommands::CheckVcsPermalinks(cmd) => cmd.run().await,
             UtilCommands::DestroyedSymlinks(cmd) => cmd.run().await,
             UtilCommands::DetectPrivateKey(cmd) => cmd.run().await,
             UtilCommands::EndOfFileFixer(cmd) => cmd.run().await,

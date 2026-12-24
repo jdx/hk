@@ -1,0 +1,178 @@
+use crate::Result;
+use regex::bytes::Regex;
+use std::fs;
+use std::path::PathBuf;
+
+/// Check for GitHub links to a line on a branch instead of a permalink
+///
+/// Such a link can point at a different line once the branch moves. A link is
+/// reported when it names a line (`#L12`) and its ref isn't a commit hash.
+/// Refs containing a dot, such as the tag `v1.2.0`, are taken for release tags and
+/// allowed. Press `y` on the GitHub page to turn its address into a permalink.
+#[derive(Debug, usage_rs::Args)]
+#[usage(effect = "read")]
+pub struct CheckVcsPermalinks {
+    /// GitHub Enterprise domain to check in addition to github.com. Repeatable.
+    #[usage(long, value_name = "DOMAIN", delimiter = ',')]
+    pub additional_github_domain: Option<Vec<String>>,
+
+    /// Files to check
+    #[usage(arg, required)]
+    pub files: Vec<PathBuf>,
+}
+
+impl CheckVcsPermalinks {
+    pub async fn run(&self) -> Result<()> {
+        let pattern = link_pattern(self.additional_github_domain.as_deref().unwrap_or_default())?;
+        let mut found = false;
+
+        for path in &self.files {
+            for link in find_moving_links(&pattern, &fs::read(path)?) {
+                println!(
+                    "{}:{}:{}: link to a line on a branch, not a permalink: {}",
+                    path.display(),
+                    link.line,
+                    link.column,
+                    link.url
+                );
+                found = true;
+            }
+        }
+
+        if found {
+            return Err(eyre::eyre!(
+                "Non-permanent GitHub links found. Press y on the GitHub page to get a permalink"
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// A link whose target line can change
+#[derive(Debug, PartialEq)]
+struct MovingLink {
+    line: usize,
+    column: usize,
+    url: String,
+}
+
+/// Matches links to a line of a file, capturing the ref. This is pre-commit-hooks'
+/// pattern without its lookahead for commit hashes, which `is_commit_hash` covers.
+fn link_pattern(additional_domains: &[String]) -> Result<Regex> {
+    let domains = std::iter::once("github.com")
+        .chain(additional_domains.iter().map(String::as_str))
+        .map(regex::escape)
+        .collect::<Vec<_>>()
+        .join("|");
+    // `(?-u)` matches bytes, so a file doesn't have to be valid UTF-8.
+    Ok(Regex::new(&format!(
+        r"(?-u)https://(?:{domains})/[^/\s]+/[^/\s]+/blob/([^/.\s]+)/[^#\s]+#L\d+(?:-L\d+)?"
+    ))?)
+}
+
+/// Whether a ref is a full or abbreviated commit hash
+fn is_commit_hash(git_ref: &[u8]) -> bool {
+    (4..=64).contains(&git_ref.len()) && git_ref.iter().all(u8::is_ascii_hexdigit)
+}
+
+fn find_moving_links(pattern: &Regex, content: &[u8]) -> Vec<MovingLink> {
+    let mut links = Vec::new();
+    for (index, line) in content.split(|&b| b == b'\n').enumerate() {
+        for captures in pattern.captures_iter(line) {
+            if is_commit_hash(&captures[1]) {
+                continue;
+            }
+            let start = captures.get(0).map_or(0, |m| m.start());
+            links.push(MovingLink {
+                line: index + 1,
+                column: String::from_utf8_lossy(&line[..start]).chars().count() + 1,
+                url: String::from_utf8_lossy(&captures[0]).into_owned(),
+            });
+        }
+    }
+    links
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn links(content: &[u8]) -> Vec<MovingLink> {
+        find_moving_links(&link_pattern(&[]).unwrap(), content)
+    }
+
+    #[test]
+    fn test_reports_line_links_on_a_branch() {
+        assert_eq!(
+            links(b"intro\nsee https://github.com/asottile/test/blob/main/foo%20bar#L1.\n"),
+            [MovingLink {
+                line: 2,
+                column: 5,
+                url: "https://github.com/asottile/test/blob/main/foo%20bar#L1".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn test_reports_every_link_on_a_line() {
+        let found = links(
+            b"[a](https://github.com/o/r/blob/main/a.rs#L1-L9) [b](https://github.com/o/r/blob/dev/b.rs#L2)",
+        );
+        let urls: Vec<_> = found.iter().map(|l| l.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://github.com/o/r/blob/main/a.rs#L1-L9",
+                "https://github.com/o/r/blob/dev/b.rs#L2",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_reports_branches_with_slashes_and_hex_like_names() {
+        assert_eq!(
+            links(b"https://github.com/o/r/blob/feature/x/a.rs#L1").len(),
+            1
+        );
+        // Three characters are too few for an abbreviated hash.
+        assert_eq!(links(b"https://github.com/o/r/blob/abc/a.rs#L1").len(), 1);
+    }
+
+    #[test]
+    fn test_allows_links_that_do_not_move() {
+        for ok in [
+            // commit hashes, full and abbreviated
+            "https://github.com/o/r/blob/1234567890123456789012345678901234567890/a.rs#L1",
+            "https://github.com/o/r/blob/1234/a.rs#L1",
+            "https://github.com/o/r/blob/ABCDEF0/a.rs#L1",
+            // tags
+            "https://github.com/o/r/blob/v1.0.0/a.rs#L1",
+            // no line number
+            "https://github.com/o/r/blob/main/a.rs",
+            "https://github.com/o/r/blob/main/README.md#usage",
+            // not a link
+            "https://github.com/ yes / no ? /blob/main/foo#L1",
+            // other hosts, including one that only a `.` wildcard would match
+            "https://example.com/o/r/blob/main/a.rs#L1",
+            "https://githubxcom/o/r/blob/main/a.rs#L1",
+        ] {
+            assert_eq!(links(ok.as_bytes()), [], "{ok}");
+        }
+    }
+
+    #[test]
+    fn test_additional_domains() {
+        let content = b"https://git.example.com/o/r/blob/main/a.rs#L1\nhttps://github.com/o/r/blob/main/a.rs#L1\n";
+        assert_eq!(links(content).len(), 1);
+        let pattern = link_pattern(&["git.example.com".to_string()]).unwrap();
+        assert_eq!(find_moving_links(&pattern, content).len(), 2);
+    }
+
+    #[test]
+    fn test_handles_files_that_are_not_utf8() {
+        let found = links(b"\xff\xfe https://github.com/o/r/blob/main/\xffa.rs#L1\r\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].line, found[0].column), (1, 4));
+    }
+}
