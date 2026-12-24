@@ -230,11 +230,23 @@ impl Step {
     /// generated ones. Asked when the selection is empty: a step with no other
     /// filter must not then run as though it had been given no files.
     pub(crate) fn selects_only_generated(&self, files: &[PathBuf]) -> Result<bool> {
-        Ok(self.allow_generated != Some(true)
-            && !self
-                .with_generated_allowed()
-                .filter_files(files)?
-                .is_empty())
+        let allow_generated = self
+            .allow_generated
+            .unwrap_or_else(|| !Settings::get().skip_generated);
+        if allow_generated {
+            return Ok(false);
+        }
+        // A generated binary or symlink counts too, although the step would
+        // not have been given it anyway.
+        let mut step = self.with_generated_allowed();
+        step.allow_binary = true;
+        step.allow_symlinks = true;
+        let mut selected = step.filter_files(files)?;
+        if selected.is_empty() {
+            return Ok(false);
+        }
+        crate::git_attributes::retain_not_generated(&mut selected);
+        Ok(selected.is_empty())
     }
 
     /// Filter a list of files based on the step's configuration.

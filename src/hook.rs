@@ -1914,21 +1914,9 @@ impl Hook {
         // Stashing swaps out unstaged `.gitattributes` edits, which can change
         // the files a step selects, so `--safe` vets the commands again. A
         // refusal runs no step, but still goes on to restore the stash.
-        let mut result = if opts.safe && stash_lock.is_some() {
-            validate_safe_commands(
-                &hook_ctx.groups,
-                self.report.as_ref(),
-                &hook_ctx.files(),
-                run_type,
-                &hook_ctx.skip_steps,
-            )
-            .map(drop)
-        } else {
-            Ok(())
-        };
-        let vetted = result.is_ok();
+        let mut result = Ok(());
         let multiple_groups = hook_ctx.groups.len() > 1;
-        for (i, group) in hook_ctx.groups.iter().enumerate().filter(|_| vetted) {
+        for (i, group) in hook_ctx.groups.iter().enumerate() {
             debug!("running group: {i}");
             let mut ctx = StepGroupContext::new(hook_ctx.clone(), fail_fast);
             if multiple_groups && let Some(name) = &group.name {
@@ -3204,6 +3192,10 @@ fn runnable_command_effects(
     for group in groups {
         let files_in_contention = group.files_in_contention_for(files, run_type)?;
         for (step_name, step) in &group.steps {
+            // Skipping generated files never narrows what is vetted: stashing
+            // can change `.gitattributes`, and a fixer can add files that a
+            // step selects after all.
+            let step = step.with_generated_allowed();
             let jobs = step.build_step_jobs(files, run_type, &files_in_contention, skip_steps)?;
             if jobs.iter().all(|job| job.skip_reason.is_some()) {
                 continue;

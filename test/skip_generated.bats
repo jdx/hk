@@ -169,3 +169,51 @@ PKL
     # The stash is restored.
     assert_equal "$(cat .gitattributes)" '/skills/** linguist-generated'
 }
+
+@test "a generated binary or symlink alone does not run an unfiltered step" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks { ["check"] { steps { ["any"] { check = "echo ran: {{files}}" } } } }
+PKL
+    printf 'a\0b' > skills/binary.bin
+    ln -s generated.md skills/link.md
+    run hk check skills/binary.bin
+    assert_success
+    refute_output --partial 'ran:'
+    run hk check skills/link.md
+    assert_success
+    refute_output --partial 'ran:'
+}
+
+@test "--sandbox warns about what runs after stashing" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks {
+    ["pre-commit"] {
+        stash = "git"
+        steps { ["unknown"] { glob = "skills/*.md"; check = "echo ran: {{files}}" } }
+    }
+}
+PKL
+    : > .gitattributes
+    git add -A
+    git commit -qm init
+    echo c >> skills/generated.md
+    git add skills/generated.md
+    echo '/skills/** linguist-generated' > .gitattributes
+    run hk run pre-commit --sandbox
+    assert_output --partial 'run outside the sandbox: unknown.check'
+}
+
+@test "--safe vets a step whose only files are generated" {
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+skip_generated = true
+hooks { ["check"] { steps { ["unknown"] { glob = "skills/*.md"; check = "echo ran" } } } }
+PKL
+    run hk check --safe skills/generated.md
+    assert_failure
+    assert_output --partial 'unknown.check'
+}
