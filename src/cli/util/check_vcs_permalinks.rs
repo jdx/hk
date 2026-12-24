@@ -2,6 +2,7 @@ use crate::Result;
 use regex::bytes::Regex;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 /// Check for GitHub links to a line on a branch instead of a permalink
 ///
@@ -65,9 +66,10 @@ fn link_pattern(additional_domains: &[String]) -> Result<Regex> {
         .map(regex::escape)
         .collect::<Vec<_>>()
         .join("|");
-    // `(?-u)` matches bytes, so a file doesn't have to be valid UTF-8.
+    // `(?-u)` matches bytes, so a file doesn't have to be valid UTF-8. Quotes and angle
+    // brackets can't appear in a URL, so they end it.
     Ok(Regex::new(&format!(
-        r"(?-u)^https://(?:{domains})/[^/\s]+/[^/\s]+/blob/([^/.\s]+)/[^#\s]+#L\d+(?:-L\d+)?"
+        r#"(?-u)^(?i:https://(?:{domains}))/[^/\s]+/[^/\s]+/blob/([^/.\s]+)/[^#\s"<>]+#L\d+(?:-L\d+)?"#
     ))?)
 }
 
@@ -77,23 +79,35 @@ fn is_commit_hash(git_ref: &[u8]) -> bool {
 }
 
 fn find_moving_links(pattern: &Regex, content: &[u8]) -> Vec<MovingLink> {
-    let scheme = memchr::memmem::Finder::new("https://");
+    static SCHEME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?-u)(?i:https://)").expect("valid regex"));
     let mut links = Vec::new();
     for (index, line) in content.split(|&b| b == b'\n').enumerate() {
         // Links can touch, as in `[a](https://..)[b](https://..)`. Matching each one on
         // its own keeps a match from running from one link into the next.
-        let mut starts: Vec<_> = scheme.find_iter(line).collect();
+        let mut starts: Vec<_> = SCHEME.find_iter(line).map(|m| m.start()).collect();
         starts.push(line.len());
+        // Characters counted so far, so a line full of links is only decoded once.
+        let (mut counted, mut chars) = (0, 0);
         for range in starts.windows(2) {
-            let Some(captures) = pattern.captures(&line[range[0]..range[1]]) else {
+            let (start, mut end) = (range[0], range[1]);
+            // In `[a](https://..)[b](#L1)`, the fragment belongs to the second link.
+            if let Some(next_target) = memchr::memmem::find(&line[start..end], b"](") {
+                end = start + next_target;
+            }
+            let Some(captures) = pattern.captures(&line[start..end]) else {
                 continue;
             };
             if is_commit_hash(&captures[1]) {
                 continue;
             }
+            chars += String::from_utf8_lossy(&line[counted..start])
+                .chars()
+                .count();
+            counted = start;
             links.push(MovingLink {
                 line: index + 1,
-                column: String::from_utf8_lossy(&line[..range[0]]).chars().count() + 1,
+                column: chars + 1,
                 url: String::from_utf8_lossy(&captures[0]).into_owned(),
             });
         }
@@ -156,6 +170,39 @@ mod tests {
             ),
             []
         );
+    }
+
+    #[test]
+    fn test_does_not_borrow_the_fragment_of_what_follows() {
+        for ok in [
+            "[a](https://github.com/o/r/blob/main/a.rs)[b](#L1)",
+            r##"{"a":"https://github.com/o/r/blob/main/a.rs","b":"#L1"}"##,
+            "<https://github.com/o/r/blob/main/a.rs>#L1",
+        ] {
+            assert_eq!(links(ok.as_bytes()), [], "{ok}");
+        }
+        // Brackets and parentheses in a path are part of the link.
+        assert_eq!(
+            links(b"https://github.com/o/r/blob/main/app/(group)/[id]/page.tsx#L1").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_ignores_the_case_of_the_scheme_and_host() {
+        let found = links(b"HTTPS://GitHub.com/o/r/blob/main/a.rs#L1");
+        assert_eq!(found[0].url, "HTTPS://GitHub.com/o/r/blob/main/a.rs#L1");
+        let pattern = link_pattern(&["GIT.Example.com".to_string()]).unwrap();
+        let content = b"https://git.example.com/o/r/blob/main/a.rs#L1";
+        assert_eq!(find_moving_links(&pattern, content).len(), 1);
+    }
+
+    #[test]
+    fn test_counts_columns_in_characters_across_links() {
+        let link = "https://github.com/o/r/blob/main/a.rs#L1";
+        let found = links(format!("\u{e9} {link} \u{e9} {link}").as_bytes());
+        let columns: Vec<_> = found.iter().map(|l| l.column).collect();
+        assert_eq!(columns, [3, 3 + link.len() + 3]);
     }
 
     #[test]

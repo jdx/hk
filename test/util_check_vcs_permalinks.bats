@@ -60,3 +60,18 @@ HK
     assert_output --partial 'bad.md:1:1: link to a line on a branch'
     refute_output --partial 'good.md:'
 }
+
+@test "check_vcs_permalinks builtin checks a file named like an option" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+hooks {
+    ["check"] { steps { ["permalinks"] = Builtins.check_vcs_permalinks } }
+}
+EOF
+    echo "https://github.com/jdx/hk/blob/main/README.md#L1" > ./--help
+    git add -A
+    run hk check --all
+    assert_failure
+    assert_output --partial "link to a line on a branch"
+}
