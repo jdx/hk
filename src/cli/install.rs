@@ -152,19 +152,12 @@ impl Install {
 
         // Clean up any prior installation so modes don't accumulate.
         if use_config_hooks {
-            // Git can refuse to write the config (see `remove_local_hooks`),
-            // so delete the shims only once the config hooks replace them.
+            let shims = local_shims()?;
             remove_local_config_entries()?;
-            let installed = install_local_config(&events, &command, path_fallback.as_deref())
-                .and_then(|()| remove_local_shims());
-            if let Err(err) = installed {
-                undo_config_hooks_with_shims(&events);
-                return Err(err);
-            }
+            install_local_config(&events, &command, path_fallback.as_deref(), &shims)?;
             note_global_overlap(&events);
             Ok(())
         } else {
-            remove_local_hooks()?;
             // Shims are written as text; a directory name that is not valid
             // UTF-8 would be altered, so leave the fallback out of them
             // rather than point it wrong. Config hooks carry the raw bytes.
@@ -661,12 +654,29 @@ fn install_local_config(
     events: &[String],
     command: &OsStr,
     path_fallback: Option<&Path>,
+    shims: &[PathBuf],
 ) -> Result<()> {
     let command = with_path_fallback(command, path_fallback);
+    // Replace one event's shim at a time, so a failure anywhere leaves each
+    // event with one hook without having to undo a config write: whatever made
+    // Git refuse one, such as `config.lock`, would block the undo as well.
     for event in events {
         write_config_hook("--local", &command, event, false)?;
         info!("Installed hk hook via git config: hook.hk-{event}.command");
+        if let Some(shim) = shims.iter().find(|shim| shim.ends_with(event))
+            && let Err(err) = remove_shims(std::slice::from_ref(shim))
+        {
+            undo_config_hook_with_shim(event);
+            return Err(err);
+        }
     }
+    // Shims for events that hk.pkl no longer has.
+    let stale: Vec<PathBuf> = shims
+        .iter()
+        .filter(|shim| !events.iter().any(|event| shim.ends_with(event)))
+        .cloned()
+        .collect();
+    remove_shims(&stale)?;
     Ok(())
 }
 
@@ -677,16 +687,11 @@ fn install_local_shims(
     force: bool,
 ) -> Result<()> {
     let hooks = legacy_hooks_dir(true)?;
+    let old_shims = local_shims()?;
+    // Write every new shim to a temp file before removing the installed hooks,
+    // so an unusable hooks directory fails while they are still in place.
+    let mut staged = Vec::new();
     for event in events {
-        let hook_file = hooks.join(event);
-        // Another process can change the hook after the up-front check, so
-        // look again right before writing.
-        if !force && let Some(problem) = legacy_target_problem(&hook_file)? {
-            bail!("{problem}; pass `--force` to replace it");
-        }
-        // Write a new file and rename it over the hook. A rename replaces a
-        // symlink (even a dangling one) instead of following it, so the
-        // link's target is never written.
         // The temp file has a random name and is created exclusively, so a
         // symlink planted at a guessed name can't redirect the write.
         let mut temp = tempfile::Builder::new()
@@ -705,6 +710,19 @@ fn install_local_shims(
         }
         #[cfg(not(unix))]
         xx::file::make_executable(temp.path())?;
+        staged.push((hooks.join(event), temp));
+    }
+    remove_local_config_entries()?;
+    remove_shims(&old_shims)?;
+    for (hook_file, temp) in staged {
+        // Another process can change the hook after the up-front check, so
+        // look again right before writing.
+        if !force && let Some(problem) = legacy_target_problem(&hook_file)? {
+            bail!("{problem}; pass `--force` to replace it");
+        }
+        // Write a new file and rename it over the hook. A rename replaces a
+        // symlink (even a dangling one) instead of following it, so the
+        // link's target is never written.
         temp.persist(&hook_file).map_err(|err| err.error)?;
         info!("Installed hk hook: {}", hook_file.display());
     }
@@ -752,36 +770,36 @@ fn remove_local_config_entries() -> Result<usize> {
 /// Remove every hk hook from this repository, config entries and shims, and
 /// return how many there were.
 ///
-/// The config goes first because Git can refuse to write it: Git 2.98+ does
-/// for a read-only file, and any version does while `config.lock` exists.
-/// Failing there leaves the shims in place, so the repository keeps its hooks.
+/// The shims are only looked up at first, so an unreadable hooks directory
+/// fails before anything changes. Then the config goes first, because Git can
+/// refuse to write it: Git 2.98+ does for a read-only file, and any version
+/// does while `config.lock` exists. Failing there leaves the shims in place, so
+/// the repository keeps its hooks.
 pub(crate) fn remove_local_hooks() -> Result<usize> {
-    Ok(remove_local_config_entries()? + remove_local_shims()?)
+    let shims = local_shims()?;
+    Ok(remove_local_config_entries()? + remove_shims(&shims)?)
 }
 
-/// After a failed switch from shims to config hooks, drop the config hook of
-/// every event Git still runs a shim for, so it does not run hk twice.
+/// After failing to delete an event's shim, drop its new config hook if Git
+/// still runs the shim, so it does not run hk twice.
 /// Best effort: the failure that got here is the one worth reporting.
-fn undo_config_hooks_with_shims(events: &[String]) {
+fn undo_config_hook_with_shim(event: &str) {
     // Ask git where it looks for hooks. With `core.hooksPath` set that is not
     // always where hk writes shims, and a shim git ignores replaces nothing.
     let Ok(hooks) = git_path("hooks") else {
         return;
     };
-    for event in events {
-        let shim = Path::new(&hooks).join(event);
-        // Git also skips a hook file that is not executable.
-        if !is_executable_file(&shim)
-            || !xx::file::read_to_string(&shim).is_ok_and(|content| is_hk_shim(&content))
-        {
-            continue;
-        }
-        // Fails when this event was never written, which is fine.
-        let section = format!("hook.hk-{event}");
-        let _ = Command::new("git")
-            .args(["config", "--local", "--remove-section", section.as_str()])
-            .output();
+    let shim = Path::new(&hooks).join(event);
+    // Git also skips a hook file that is not executable.
+    if !is_executable_file(&shim)
+        || !xx::file::read_to_string(&shim).is_ok_and(|content| is_hk_shim(&content))
+    {
+        return;
     }
+    let section = format!("hook.hk-{event}");
+    let _ = Command::new("git")
+        .args(["config", "--local", "--remove-section", section.as_str()])
+        .output();
 }
 
 /// `git rev-parse --git-path <name>`, which resolves the shared files of
@@ -905,34 +923,30 @@ pub(crate) fn remove_config_entries(scope: &str) -> Result<usize> {
     Ok(removed)
 }
 
-fn remove_local_shims() -> Result<usize> {
+/// The hook scripts in this repository that hk wrote.
+fn local_shims() -> Result<Vec<PathBuf>> {
     let git_path = match git_util::find_git_path() {
         Ok(p) => p,
-        Err(_) => return Ok(0),
+        Err(_) => return Ok(vec![]),
     };
     let hooks = match git_util::worktree_hooks_path() {
         Some(path) => path,
         None => git_util::resolve_git_hooks_dir(&git_path)?,
     };
     if !hooks.is_dir() {
-        return Ok(0);
+        return Ok(vec![]);
     }
-    let mut removed = 0;
-    for p in xx::file::ls(&hooks)? {
-        let content = match xx::file::read_to_string(&p) {
-            Ok(content) => content,
-            Err(_) => continue,
-        };
-        // Match the HK=0 guard that every hk-written shim has. This is more
-        // specific than `hk run` alone, which could appear in an unrelated
-        // user-written hook.
-        if is_hk_shim(&content) {
-            xx::file::remove_file(&p)?;
-            info!("removed hook: {}", xx::file::display_path(&p));
-            removed += 1;
-        }
+    let mut shims = xx::file::ls(&hooks)?;
+    shims.retain(|p| xx::file::read_to_string(p).is_ok_and(|content| is_hk_shim(&content)));
+    Ok(shims)
+}
+
+fn remove_shims(shims: &[PathBuf]) -> Result<usize> {
+    for shim in shims {
+        xx::file::remove_file(shim)?;
+        info!("removed hook: {}", xx::file::display_path(shim));
     }
-    Ok(removed)
+    Ok(shims.len())
 }
 
 fn run_git<I, S>(args: I) -> Result<()>
