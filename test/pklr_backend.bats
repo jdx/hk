@@ -133,3 +133,61 @@ EOF
     assert_success
     assert_output --partial "ok - formatter :: check formatted file"
 }
+
+# The guide (docs/pkl_introduction.md, "Evaluators") quotes the errors in the
+# tests below. Each heredoc holds the form the guide offers as the fix, which
+# scripts/validate-apple-pkl.py also evaluates with Apple Pkl; the form pklr
+# rejects is made from it with sed.
+
+@test "pklr: a function held in a property is called with apply" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local lint = (cmd) -> "echo \(cmd)"
+hooks { ["check"] { steps { ["a"] { check = lint.apply("eslint") } } } }
+EOF
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/lint\.apply(/lint(/' hk.pkl
+    run hk validate
+    assert_failure
+    assert_output --partial 'Cannot find method `lint`'
+}
+
+@test "pklr: a method is passed to map through a function" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+local function ext(name) = "*.\(name)"
+hooks { ["check"] { steps { ["a"] { glob = List("js", "ts").map((name) -> ext(name)); check = "true" } } } }
+EOF
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/(name) -> ext(name)/ext/' hk.pkl
+    run hk validate
+    assert_failure
+    assert_output --partial 'Cannot find property `ext`'
+}
+
+@test "pklr: a local does not fill in a property of the amended module" {
+    cat <<'EOF' > team.pkl
+linter: String
+cmd = "echo \(linter)"
+EOF
+    cat <<'EOF' > mine.pkl
+amends "team.pkl"
+linter = "eslint"
+EOF
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "mine.pkl"
+hooks { ["check"] { steps { ["a"] { check = mine.cmd } } } }
+EOF
+    run hk validate
+    assert_success
+
+    sed -i.bak 's/^linter/local linter/' mine.pkl
+    run hk validate
+    assert_failure
+    assert_output --partial 'Tried to read property `linter` but its value is undefined'
+}

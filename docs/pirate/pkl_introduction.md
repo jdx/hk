@@ -1,6 +1,6 @@
 ---
 description: Learn the Pkl ye need to draw hk's charts, muster the same hands across hooks, and find out why the charts won't evaluate.
-sourceHash: 7ddaa2a5f23e
+sourceHash: 6673a28ef609
 ---
 
 # Pkl essentials for the chart room
@@ -226,6 +226,12 @@ For features beyond these examples, steer by the [Pkl language reference](https:
 ## Evaluators aboard {#evaluators}
 
 hk sails with [pklr](https://github.com/jdx/pklr) built in, and always uses it to evaluate project, local, and global configuration. The standalone Pkl CLI is still handy for inspecting modules, but hk does not need it to run, and never falls back to it as an evaluator.
+
+The evaluator keeps to the scoping rules of Pkl itself, the chart-maker's own law. Some charts that hk 2.18 and earlier accepted now fail to load, as they do with the Pkl CLI:
+
+- **``Cannot find method `lint`.``** A property that holds a function is called with `apply`: after `local lint = (cmd) -> "npx \(cmd)"`, write `lint.apply("eslint")`, not `lint("eslint")`.
+- **``Cannot find property `ext`.``** Ye can't pass a method along by name. Wrap it in a function: `names.map((name) -> ext(name))`, not `names.map(ext)`.
+- **``Tried to read property `linter` but its value is undefined.``** A `local` property does not set the property of the same name in the module it amends. Drop `local`, matey, and it does.
 
 ## Caching the charts {#caching}
 
