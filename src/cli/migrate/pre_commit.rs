@@ -112,6 +112,7 @@ const BUILTINS: &[(&str, &[(&str, &str)])] = &[
                 "check_shebang_scripts_are_executable",
             ),
             ("check-symlinks", "check_symlinks"),
+            ("check-vcs-permalinks", "check_vcs_permalinks"),
             ("debug-statements", "python_debug_statements"),
             ("destroyed-symlinks", "destroyed_symlinks"),
             ("detect-private-key", "detect_private_key"),
@@ -1143,6 +1144,23 @@ repos:
         assert!(matches!(
             step(&m, "pre-commit", "check-illegal-windows-names").action,
             Action::Builtin("check_portable_filenames")
+        ));
+    }
+
+    #[test]
+    fn vcs_permalinks_become_the_builtin() {
+        let m = migrate(
+            r#"
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v5.0.0
+  hooks:
+  - id: check-vcs-permalinks
+"#,
+        );
+        assert!(matches!(
+            step(&m, "pre-commit", "check-vcs-permalinks").action,
+            Action::Builtin("check_vcs_permalinks")
         ));
     }
 

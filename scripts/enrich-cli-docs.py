@@ -84,6 +84,8 @@ EXAMPLES = {
                                                  "hk util check-shebang-scripts-are-executable scripts/check.sh"),
     "util/check-symlinks": ("Check the supplied symbolic link targets.",
                            "hk util check-symlinks bin/tool"),
+    "util/check-vcs-permalinks": ("Check files for links that name a line on a branch. Add the domain of a GitHub Enterprise server to check its links too.",
+                                 "hk util check-vcs-permalinks README.md\nhk util check-vcs-permalinks --additional-github-domain git.example.com README.md"),
     "util/destroyed-symlinks": ("Check the whole repository, or narrow the check to specific paths.",
                                "hk util destroyed-symlinks\nhk util destroyed-symlinks docs/link.md"),
     "util/detect-private-key": ("Check the supplied files for recognized private-key markers.",

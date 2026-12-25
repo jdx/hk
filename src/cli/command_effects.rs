@@ -63,6 +63,7 @@ pub const EFFECTS: &[(&str, SpecCommandEffect)] = &[
     ("util check-portable-filenames", Read),
     ("util check-shebang-scripts-are-executable", Read),
     ("util check-symlinks", Read),
+    ("util check-vcs-permalinks", Read),
     ("util destroyed-symlinks", Read),
     ("util detect-private-key", Read),
     // The Write entries below rewrite the files they inspect.

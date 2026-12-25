@@ -695,6 +695,18 @@ By default, the header length is not limited.
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <FILES>... help="Files to check"
     }
+    cmd check-vcs-permalinks help="Check for GitHub links to a line on a branch instead of a permalink" effect=read {
+        long_help #"""
+Check for GitHub links to a line on a branch instead of a permalink
+
+Such a link can point at a different line once the branch moves. A link is reported when it names a line (`#L12`) and its ref isn't a commit hash. Refs containing a dot, such as the tag `v1.2.0`, are taken for release tags and allowed. Only the part between `/blob/` and the next slash is read as the ref, since a URL doesn't say where a ref like `feature/x` ends. Press `y` on the GitHub page to turn its address into a permalink.
+"""#
+        flag --additional-github-domain help="GitHub Enterprise domain to check in addition to github.com. Repeatable." var=#true delimiter=, {
+            arg <DOMAIN>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <FILES>... help="Files to check"
+    }
     cmd destroyed-symlinks help="Check for symlinks replaced by regular files containing their target path" effect=read {
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[FILES]..." help="Files to check. Defaults to the whole repository."

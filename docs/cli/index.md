@@ -99,6 +99,7 @@ Start with [getting started](/getting_started) for an end-to-end setup. Command-
 - [`hk util check-portable-filenames <FILES>…`](/cli/util/check-portable-filenames.md)
 - [`hk util check-shebang-scripts-are-executable <FILES>…`](/cli/util/check-shebang-scripts-are-executable.md)
 - [`hk util check-symlinks <FILES>…`](/cli/util/check-symlinks.md)
+- [`hk util check-vcs-permalinks [--additional-github-domain <DOMAIN>] <FILES>…`](/cli/util/check-vcs-permalinks.md)
 - [`hk util destroyed-symlinks [FILES]…`](/cli/util/destroyed-symlinks.md)
 - [`hk util detect-private-key <FILES>…`](/cli/util/detect-private-key.md)
 - [`hk util end-of-file-fixer [-d --diff] [-f --fix] <FILES>…`](/cli/util/end-of-file-fixer.md)

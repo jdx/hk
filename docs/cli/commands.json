@@ -8403,6 +8403,68 @@
             "examples": [],
             "headings": []
           },
+          "check-vcs-permalinks": {
+            "full_cmd": ["util", "check-vcs-permalinks"],
+            "usage": "util check-vcs-permalinks [--additional-github-domain <DOMAIN>] <FILES>…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "FILES",
+                "usage": "<FILES>…",
+                "help": "Files to check",
+                "help_first_line": "Files to check",
+                "required": true,
+                "double_dash": "Optional",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "additional-github-domain",
+                "usage": "--additional-github-domain <DOMAIN>",
+                "help": "GitHub Enterprise domain to check in addition to github.com. Repeatable.",
+                "help_first_line": "GitHub Enterprise domain to check in addition to github.com. Repeatable.",
+                "short": [],
+                "long": ["additional-github-domain"],
+                "var": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "DOMAIN",
+                  "usage": "<DOMAIN>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "delimiter": ",",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Check for GitHub links to a line on a branch instead of a permalink",
+            "help_long": "Check for GitHub links to a line on a branch instead of a permalink\n\nSuch a link can point at a different line once the branch moves. A link is reported when it names a line (`#L12`) and its ref isn't a commit hash. Refs containing a dot, such as the tag `v1.2.0`, are taken for release tags and allowed. Only the part between `/blob/` and the next slash is read as the ref, since a URL doesn't say where a ref like `feature/x` ends. Press `y` on the GitHub page to turn its address into a permalink.",
+            "name": "check-vcs-permalinks",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "destroyed-symlinks": {
             "full_cmd": ["util", "destroyed-symlinks"],
             "usage": "util destroyed-symlinks [FILES]…",
