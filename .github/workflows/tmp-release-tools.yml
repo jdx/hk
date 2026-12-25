@@ -1,0 +1,62 @@
+name: tmp release tools check
+on:
+  push:
+    branches: [claude/skill-fetch-soft-fail-4scpv6]
+permissions:
+  contents: read
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  MISE_SKILLS_FETCH: "false"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      HK_REQUIRE_EMBEDDED_PKL: "1"
+      MBX_DISABLE: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          min_version: 2026.12.11
+          cache: false
+          install_args: pkl mr-boxington
+      - run: mise run pkl:gen
+      - run: cargo check --bin hk
+        shell: bash
+      - run: mise ls --installed
+        shell: bash
+  pkl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          min_version: 2026.12.11
+          cache: false
+          install_args: pkl
+      - run: VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" mise run pkl:dist
+      - run: ls -R docs/public/pkl; mise ls --installed
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          min_version: 2026.12.11
+          cache: false
+          install_args: communique
+      - run: communique --version; mise ls --installed
