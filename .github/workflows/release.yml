@@ -23,6 +23,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # Each job installs only the tools it runs, so a download that a build has no
+  # use for cannot fail a release. Left on, auto-install would have `mise run`
+  # install the rest of mise.toml first.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
   build-binaries:
@@ -88,6 +92,7 @@ jobs:
         with:
           min_version: 2026.12.11
           cache: false
+          install_args: pkl mr-boxington
       # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
       # task early-exits.
       - name: Generate pkl builtins for the embedded package
@@ -284,6 +289,7 @@ jobs:
         with:
           min_version: 2026.12.11
           cache: false
+          install_args: pkl
       - name: Package Pkl
         env:
           INPUTS_VERSION: ${{ inputs.version }}
@@ -381,10 +387,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
-        with:
-          min_version: 2026.12.11
-          cache: false
       - name: Extract release notes from CHANGELOG.md
         run: |
           awk '/^## \[/{if(found) exit; found=1} found{print}' CHANGELOG.md > release-notes.md
@@ -499,6 +501,7 @@ jobs:
         with:
           min_version: 2026.12.11
           cache: false
+          install_args: pkl mr-boxington
       # Builtins.pkl is generated and gitignored; the crate must ship it so
       # `cargo install hk` embeds the Pkl package like the release binaries.
       - run: mise run pkl:gen
@@ -526,6 +529,8 @@ jobs:
         with:
           min_version: 2026.12.11
           cache: false
+          # communique searches the repository with rg.
+          install_args: communique ripgrep
       - name: Enhance release notes with communique
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
