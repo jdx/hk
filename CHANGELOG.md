@@ -1,5 +1,59 @@
 # Changelog
 
+## [2.19.0](https://github.com/jdx/hk/compare/v2.18.0..v2.19.0) - 2026-12-25
+
+### 🚀 Features
+
+- **(builtins)** check header length and body blank line in check_conventional_commit by [@jdx](https://github.com/jdx) in [#2102](https://github.com/jdx/hk/pull/2102)
+- **(builtins)** add bun_lint linter by [@jdx](https://github.com/jdx) in [#2110](https://github.com/jdx/hk/pull/2110)
+- **(builtins)** add check_vcs_permalinks to catch GitHub links to a moving line by [@jdx](https://github.com/jdx) in [#2144](https://github.com/jdx/hk/pull/2144)
+- **(check)** show findings inline in GitHub Actions without a flag by [@jdx](https://github.com/jdx) in [#2141](https://github.com/jdx/hk/pull/2141)
+- **(run)** run commit-msg for each commit in a --from-ref range by [@jdx](https://github.com/jdx) in [#2105](https://github.com/jdx/hk/pull/2105)
+- **(step)** add skip_generated to leave linguist-generated files alone by [@jdx](https://github.com/jdx) in [#2132](https://github.com/jdx/hk/pull/2132)
+
+### 🐛 Bug Fixes
+
+- **(config)** re-evaluate hk.pkl when files loaded with read() change by [@jdx](https://github.com/jdx) in [#2118](https://github.com/jdx/hk/pull/2118)
+- **(install)** keep existing hooks when Git refuses to write its config by [@jdx](https://github.com/jdx) in [#2133](https://github.com/jdx/hk/pull/2133)
+- **(install)** keep one hook per event when switching hook types fails by [@jdx](https://github.com/jdx) in [#2135](https://github.com/jdx/hk/pull/2135)
+- **(run)** don't abort when git pushes over SSH and output is large by [@jdx](https://github.com/jdx) in [#2124](https://github.com/jdx/hk/pull/2124)
+- **(stash)** warn when unstaged config changes affect a stashing run by [@jdx](https://github.com/jdx) in [#2111](https://github.com/jdx/hk/pull/2111)
+- **(stash)** commit and push hundreds of files on Windows with stash = "git" by [@jdx](https://github.com/jdx) in [#2128](https://github.com/jdx/hk/pull/2128)
+- **(step)** use each workspace's mise tools under HK_MISE by [@jdx](https://github.com/jdx) in [#2117](https://github.com/jdx/hk/pull/2117)
+- **(step)** reuse cached results when a step's env blanks the ref range by [@jdx](https://github.com/jdx) in [#2131](https://github.com/jdx/hk/pull/2131)
+
+### 📚 Documentation
+
+- **(pkl)** show how to fix hk.pkl files that pklr 8 rejects by [@jdx](https://github.com/jdx) in [#2138](https://github.com/jdx/hk/pull/2138)
+- refresh competitor benchmark for v2.18.0 by [@jdx](https://github.com/jdx) in [#2123](https://github.com/jdx/hk/pull/2123)
+- tell agents to end fix replies with a 👍 request by [@jdx](https://github.com/jdx) in [#2140](https://github.com/jdx/hk/pull/2140)
+
+### 🛡️ Security
+
+- shard the macOS libgit2 bats run across two runners by [@jdx](https://github.com/jdx) in [#2103](https://github.com/jdx/hk/pull/2103)
+- ask for a 👍 instead of a comment on other people's reports by [@jdx](https://github.com/jdx) in [#2126](https://github.com/jdx/hk/pull/2126)
+- shard the nolibgit2 bats tests on hosted macOS by [@jdx](https://github.com/jdx) in [#2137](https://github.com/jdx/hk/pull/2137)
+
+### 🔍 Other Changes
+
+- set minimum_release_age = "0s" for arbitre by [@jdx](https://github.com/jdx) in [#2098](https://github.com/jdx/hk/pull/2098)
+- ask for a 👍 instead of a write-up in fix comments by [@jdx](https://github.com/jdx) in [#2125](https://github.com/jdx/hk/pull/2125)
+- restore the release label when updating a release PR by [@jdx](https://github.com/jdx) in [#2142](https://github.com/jdx/hk/pull/2142)
+
+### 📦️ Dependency Updates
+
+- bump mbx to 2.4.0 by [@jdx](https://github.com/jdx) in [#2100](https://github.com/jdx/hk/pull/2100)
+- update jdx crates by [@renovate[bot]](https://github.com/renovate[bot]) in [#2112](https://github.com/jdx/hk/pull/2112)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2116](https://github.com/jdx/hk/pull/2116)
+- update github actions by [@renovate[bot]](https://github.com/renovate[bot]) in [#2114](https://github.com/jdx/hk/pull/2114)
+- update mise tools by [@renovate[bot]](https://github.com/renovate[bot]) in [#2113](https://github.com/jdx/hk/pull/2113)
+- update rust crates by [@renovate[bot]](https://github.com/renovate[bot]) in [#2115](https://github.com/jdx/hk/pull/2115)
+- update rust crate pklr to v7.1.0 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2119](https://github.com/jdx/hk/pull/2119)
+- update git2 to 0.22 for RUSTSEC-2026-0706 by [@jdx](https://github.com/jdx) in [#2120](https://github.com/jdx/hk/pull/2120)
+- update rust crate expr-lang to v2.1.1 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2136](https://github.com/jdx/hk/pull/2136)
+- update rust crate pklr to v8 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2139](https://github.com/jdx/hk/pull/2139)
+- update rust crate demand to v2.4.4 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2143](https://github.com/jdx/hk/pull/2143)
+
 ## [2.18.0](https://github.com/jdx/hk/compare/v2.17.0..v2.18.0) - 2026-12-18
 
 ### 🚀 Features
