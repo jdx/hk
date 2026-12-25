@@ -162,12 +162,13 @@ jobs:
           echo "comparing against $base on $BASE_REF"
 
       # Both commits are measured here, in one step, even when `perf` already
-      # measured the base on main. Counts from another job, or from another step
-      # of this one, are not comparable at the 1% gate: hk inherits the step's
-      # environment and handles all of it each time it starts a git command, so
-      # two more variables cost `stash` over 1%, and main's binary comes from a
-      # different build cache. One step gives both sides the same environment,
-      # checkout path and cache. Do not set a variable for only one of them.
+      # measured the base on main. hk inherits the environment tak runs in and
+      # copies all of it for every git command it starts, so each extra variable
+      # raises the counts: two more (this step's BASE_SHA and HEAD_SHA, say) add
+      # about 0.9% to `stash`, most of the 1% gate. Another job, or another step
+      # of this one, has a different environment, and main also builds from its
+      # own cache. One step gives both sides the same environment, checkout path
+      # and build cache. Do not set a variable for only one of them.
       #
       # The tools stay the pull request's. mise drops its own install
       # directories from PATH when it builds a task's environment, so the pull
@@ -202,8 +203,8 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
         run: |
-          # The step above ends on the pull request; a compare run
-          # from any other commit would compare the wrong commit against the base.
+          # The step above ends on the pull request; a compare run from any
+          # other commit would compare the wrong commit against the base.
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           set +e
           # `--remote .` keeps main's published notes out. tak would merge them
