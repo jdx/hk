@@ -23,8 +23,6 @@ env:
   CARGO_NET_RETRY: 10
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  # No job reads the agent skills some tools ship, so do not download them.
-  MISE_SKILLS_FETCH: "false"
   # The jobs for one OS share a cache volume. mbx's default store budget on a
   # 50 GB volume is 5 GiB, which those jobs' stores can exceed between them,
   # and its cleanup would then evict objects the next run needs.

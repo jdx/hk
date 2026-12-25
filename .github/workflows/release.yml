@@ -24,9 +24,8 @@ env:
   CARGO_TERM_COLOR: always
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   # Each job installs only the tools it runs, so a download that a build has no
-  # use for cannot fail a release. That includes agent skills, and `mise run`,
-  # which would otherwise install the rest of mise.toml first.
-  MISE_SKILLS_FETCH: "false"
+  # use for cannot fail a release. Left on, auto-install would have `mise run`
+  # install the rest of mise.toml first.
   MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
