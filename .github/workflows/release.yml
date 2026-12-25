@@ -529,7 +529,8 @@ jobs:
         with:
           min_version: 2026.12.11
           cache: false
-          install_args: communique
+          # communique searches the repository with rg.
+          install_args: communique ripgrep
       - name: Enhance release notes with communique
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
