@@ -111,8 +111,7 @@ jobs:
           # attribute a number to a commit nobody can check out. It would also
           # make the footer below name a commit the measurement is not of.
           ref: ${{ needs.authorize.outputs.head_sha }}
-          # Needed twice over: to find the merge base, and for the sparkline,
-          # which walks twenty commits of trunk history.
+          # Needed to find the merge base, which is then checked out here too.
           fetch-depth: 0
           persist-credentials: false
 
@@ -150,12 +149,6 @@ jobs:
       - name: Verify valgrind
         run: valgrind --version
 
-      # `--record` writes a git note locally and nothing more. There is no
-      # `tak push` in this workflow and there should never be one.
-      - name: Measure this pull request
-        run: |
-          taskset -c 0-3 mise run perf:record
-
       - name: Find the base commit
         id: base
         env:
@@ -168,45 +161,35 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
           echo "comparing against $base on $BASE_REF"
 
-      # The base needs a measurement from this runner class, or the comparison
-      # below compares nothing. `perf` measures main, but GitHub keeps only one
-      # pending run per concurrency group, so a busy day leaves most of main's
-      # commits unmeasured, and a stacked pull request's base never is. When
-      # main's notes already hold the base, they are used as they are; otherwise
-      # the base is measured here, in this checkout, so the build reuses every
-      # crate the two commits share and both sides run from the same path.
+      # Both commits are measured here, in one step, even when `perf` already
+      # measured the base on main. hk inherits the environment tak runs in and
+      # copies all of it for every git command it starts, so each extra variable
+      # raises the counts: two more (this step's BASE_SHA and HEAD_SHA, say) add
+      # about 0.9% to `stash`, most of the 1% gate. Another job, or another step
+      # of this one, has a different environment, and main also builds from its
+      # own cache. One step gives both sides the same environment, checkout path
+      # and build cache. Do not set a variable for only one of them.
       #
       # The tools stay the pull request's. mise drops its own install
       # directories from PATH when it builds a task's environment, so the pull
       # request's mise.toml and mise.lock go back over the base's before the
       # task runs: the base is built and measured with the same tool versions
       # and task definition as the pull request, and auto-install is off so the
-      # task never installs anything. The note stays local to this job, like
-      # the one above.
-      - name: Measure the base commit
+      # task never installs anything.
+      #
+      # `--record` writes a git note locally and nothing more. There is no
+      # `tak push` in this workflow and there should never be one.
+      - name: Measure the base and this pull request
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
         run: |
-          base_notes=
-          if git fetch --quiet --depth 1 origin "+refs/notes/tak:refs/notes/perf-pr-base"; then
-            base_notes="$(git notes --ref=perf-pr-base show "$BASE_SHA" 2>/dev/null || true)"
-            # Fold main's notes into the local ref now, so the compare below
-            # finds the base even if its own fetch of the notes fails. The runner
-            # has no git identity, so name one for the merge commit, as tak does.
-            git -c user.name=tak -c user.email=tak@localhost \
-              notes --ref=tak merge --quiet --strategy=cat_sort_uniq refs/notes/perf-pr-base \
-              || echo "::warning::could not merge main's notes; the compare fetches them itself"
-          fi
-          if grep -qF "\"runner\":\"$TAK_RUNNER\"" <<<"$base_notes"; then
-            echo "main already measured $BASE_SHA on $TAK_RUNNER"
-            exit 0
-          fi
-          echo "no measurement of $BASE_SHA on $TAK_RUNNER; measuring it here"
-          trap 'git checkout --quiet --force --detach "$HEAD_SHA"' EXIT
-          git checkout --quiet --force --detach "$BASE_SHA"
-          git checkout --quiet "$HEAD_SHA" -- mise.toml mise.lock
-          taskset -c 0-3 mise run perf:record
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            echo "measuring $sha"
+            git checkout --quiet --force --detach "$sha"
+            git checkout --quiet "$HEAD_SHA" -- mise.toml mise.lock
+            taskset -c 0-3 mise run perf:record
+          done
 
       # Deliberately not `continue-on-error`. That would hide a compare that
       # died for an unrelated reason behind a green check. The exit code is
@@ -220,11 +203,13 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
         run: |
-          # The step above checks the pull request out again; a compare run
-          # from any other commit would compare the wrong commit against the base.
+          # The step above ends on the pull request; a compare run from any
+          # other commit would compare the wrong commit against the base.
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           set +e
-          tak compare "$BASE_SHA" > /tmp/tak-report.md
+          # `--remote .` keeps main's published notes out. tak would merge them
+          # with the counts above and take the lower of the two for the base.
+          tak compare --remote . "$BASE_SHA" > /tmp/tak-report.md
           echo $? > /tmp/tak-gate-status
           set -e
           cat /tmp/tak-report.md
