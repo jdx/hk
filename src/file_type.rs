@@ -477,10 +477,19 @@ fn detect_shebang(path: &Path) -> Option<HashSet<String>> {
 fn detect_by_content(path: &Path) -> Option<HashSet<String>> {
     let mut types = HashSet::new();
 
-    // Try magic number detection first. infer also sniffs a few text formats
-    // (HTML, XML, shebang scripts); those fall through to the null-byte scan.
+    // Try magic number detection first. Two groups of matches don't prove a
+    // file is binary, so they fall through to the null-byte scan:
+    // - Text: HTML, XML, shebang scripts
+    // - App: PEM keys and certificates are text, and executables such as LLVM
+    //   bitcode (`BC`) and PE (`MZ`) match on two letters any text can start
+    //   with. Real executables contain null bytes.
     let kind = infer::get_from_path(path).ok().flatten();
-    if let Some(kind) = kind.filter(|k| k.matcher_type() != infer::MatcherType::Text) {
+    if let Some(kind) = kind.filter(|k| {
+        !matches!(
+            k.matcher_type(),
+            infer::MatcherType::Text | infer::MatcherType::App
+        )
+    }) {
         types.insert("binary".to_string());
 
         // Map infer's MIME types to our type tags
@@ -1264,6 +1273,51 @@ mod tests {
             for tag in ["text", "html", "xml"] {
                 assert!(!types.contains(tag), "{name}: got {types:?}");
             }
+        }
+    }
+
+    #[test]
+    fn test_text_with_app_signature_is_text() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        for (name, content) in [
+            ("id_rsa", "-----BEGIN PRIVATE KEY-----\nMIIEvQ==\n"),
+            ("cert.pem", "-----BEGIN CERTIFICATE-----\nMIIDdz==\n"),
+            ("credentials", "BCRYPT_PEPPER=secret\n"),
+            ("notes", "MZ is the PE signature\n"),
+        ] {
+            let path = temp_dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+
+            // Ensure the fixture reaches the app-matcher null-byte fallback.
+            let kind = infer::get_from_path(&path).unwrap().unwrap();
+            assert_eq!(kind.matcher_type(), infer::MatcherType::App, "{name}");
+
+            let types = get_file_types(&path);
+            assert!(types.contains("text"), "{name}: got {types:?}");
+            assert!(!types.contains("binary"), "{name}: got {types:?}");
+        }
+    }
+
+    #[test]
+    fn test_executable_content_without_extension_is_binary() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut elf = b"\x7fELF\x02\x01\x01".to_vec();
+        elf.resize(64, 0);
+        for (name, content) in [
+            ("elf", elf.as_slice()),
+            ("pe", b"MZ\x90\0\x03\0\0\0"),
+            ("wasm", b"\0asm\x01\0\0\0"),
+            ("der", b"\x30\x82\x01\x0a\x02\x82\x01\x01\0"),
+        ] {
+            let path = temp_dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+
+            let kind = infer::get_from_path(&path).unwrap().unwrap();
+            assert_eq!(kind.matcher_type(), infer::MatcherType::App, "{name}");
+
+            let types = get_file_types(&path);
+            assert!(types.contains("binary"), "{name}: got {types:?}");
+            assert!(!types.contains("text"), "{name}: got {types:?}");
         }
     }
 
