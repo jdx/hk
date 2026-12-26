@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.19.1](https://github.com/jdx/hk/compare/v2.19.0..v2.19.1) - 2026-12-26
+
+### 🔍 Other Changes
+
+- **(release)** install only the tools each release job uses by [@jdx](https://github.com/jdx) in [#2145](https://github.com/jdx/hk/pull/2145)
+- cancel a pull request's perf measurement once it is merged or closed by [@jdx](https://github.com/jdx) in [#2148](https://github.com/jdx/hk/pull/2148)
+- compare instruction counts measured in the same environment by [@jdx](https://github.com/jdx) in [#2147](https://github.com/jdx/hk/pull/2147)
+
 ## [2.19.0](https://github.com/jdx/hk/compare/v2.18.0..v2.19.0) - 2026-12-25
 
 ### 🚀 Features
