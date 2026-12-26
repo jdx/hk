@@ -421,3 +421,26 @@ EOF
     refute_output --partial "src/test.js"
     refute_output --partial "lib/test.py"
 }
+
+@test "types: detect_private_key checks a file that starts with a private key" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+import "$PKL_PATH/Builtins.pkl"
+
+hooks {
+  ["check"] {
+    steps {
+      ["detect_private_key"] = Builtins.detect_private_key
+    }
+  }
+}
+EOF
+    printf -- '-----BEGIN %s-----\nMIIEvQ==\n-----END %s-----\n' \
+        "PRIVATE KEY" "PRIVATE KEY" > id_rsa
+    git add -A
+
+    run hk check --all
+    assert_failure
+    assert_output --partial "Private keys detected in files"
+    assert_output --partial "id_rsa"
+}
