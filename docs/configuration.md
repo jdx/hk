@@ -192,7 +192,7 @@ local eslint = new Step {
 - `glob` filters the files selected for the run. With no match, the step is skipped.
 - `check` should return a nonzero status for problems and leave files unchanged.
 - `fix` should apply available fixes and report any problems that remain.
-- `{{files}}` expands to the selected file arguments.
+- `{{files}}` expands to the selected file arguments. A path that starts with `-` is passed as `./-x`, so a file named `--help` is never read as an option.
 
 A step without file patterns can run even when no files are selected. Use that for whole-project commands, and declare ordering when they read or write beyond a known file set.
 

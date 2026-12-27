@@ -1,4 +1,4 @@
-use std::{path::Path, sync::LazyLock};
+use std::{borrow::Cow, path::Path, sync::LazyLock};
 
 use crate::{Result, git_util, step::ShellType};
 use itertools::Itertools;
@@ -18,6 +18,17 @@ static BASE_CONTEXT: LazyLock<tera::Context> = LazyLock::new(|| {
     ctx.insert("root", &root.display().to_string());
     ctx
 });
+
+/// `path` as a command argument that can't be mistaken for an option: a leading
+/// `-` gets a `./` prefix, so a file named `--help` or `-x` is still read as a
+/// file, even by tools that don't support `--`.
+pub(crate) fn path_arg(path: &str) -> Cow<'_, str> {
+    if path.starts_with('-') {
+        Cow::Owned(format!("./{path}"))
+    } else {
+        Cow::Borrowed(path)
+    }
+}
 
 #[derive(Clone)]
 pub struct Context {
@@ -64,7 +75,7 @@ impl Context {
         self.insert("files_list", &files_list);
         let quoted_files = files
             .iter()
-            .map(|m| shell_type.quote(m.as_ref().to_str().unwrap()))
+            .map(|m| shell_type.quote(&path_arg(m.as_ref().to_str().unwrap())))
             .join(" ");
         self.insert("files", &quoted_files);
         self
@@ -104,7 +115,7 @@ impl Context {
         self.insert("workspace_files_list", &files_list);
         let files = files_list
             .iter()
-            .map(|file| shell_type.quote(file))
+            .map(|file| shell_type.quote(&path_arg(file)))
             .join(" ");
         self.insert("workspace_files", &files);
         self
@@ -121,7 +132,10 @@ impl Context {
             ("workspace_files_list", "workspace_files"),
         ] {
             if let Some(items) = self.string_list(list) {
-                let quoted = items.iter().map(|f| shell_type.quote_display(f)).join(" ");
+                let quoted = items
+                    .iter()
+                    .map(|f| shell_type.quote_display(&path_arg(f)))
+                    .join(" ");
                 ctx.insert(joined, &quoted);
             }
         }
@@ -284,6 +298,26 @@ mod tests {
             ctx.for_display().string_list("files_list"),
             Some(vec!["a b.txt".to_string(), "…".to_string()])
         );
+    }
+
+    #[test]
+    fn files_starting_with_a_dash_are_not_options() {
+        let mut ctx = Context::default();
+        ctx.with_files(ShellType::Bash, &["--help", "a-b.txt", "sub/-x"]);
+        ctx.with_workspace_files(ShellType::Bash, Path::new("sub"), &["sub/-x"]);
+
+        for ctx in [ctx.for_user(ShellType::Bash), ctx] {
+            assert_eq!(
+                ctx.string("files").as_deref(),
+                Some("./--help a-b.txt sub/-x")
+            );
+            assert_eq!(ctx.string("workspace_files").as_deref(), Some("./-x"));
+            // The raw list keeps the names as they are, for use on stdin.
+            assert_eq!(
+                ctx.string_list("files_list"),
+                Some(vec!["--help".into(), "a-b.txt".into(), "sub/-x".into()])
+            );
+        }
     }
 
     #[test]

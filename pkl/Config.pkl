@@ -631,12 +631,13 @@ open class Step {
   ///
   /// Template variables:
   ///
-  /// - `{{files}}`: A list of files to run the linter on.
+  /// - `{{files}}`: A list of files to run the linter on. A path that starts with `-` is written
+  ///   as `./-x`, so the command can't read it as an option.
   /// - `{{workspace}}`: When `workspace_indicator` is set and matched, this is the workspace directory path
   ///   (e.g., `.` for the repo root or `packages/app`).
   /// - `{{workspace_indicator}}`: Full path to the matched workspace indicator file
   ///   (e.g., `packages/app/package.json`).
-  /// - `{{workspace_files}}`: A list of files relative to `{{workspace}}`.
+  /// - `{{workspace_files}}`: A list of files relative to `{{workspace}}`, written like `{{files}}`.
   ///
   /// To bypass the shell and pass files as separate arguments, use `Command`:
   ///

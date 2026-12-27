@@ -588,7 +588,11 @@ impl Command {
                                 "structured argv placeholder `{arg}` is unavailable in this step context"
                             )
                         })?;
-                        rendered.extend(values);
+                        rendered.extend(
+                            values
+                                .iter()
+                                .map(|value| tera::path_arg(value).into_owned()),
+                        );
                     } else {
                         rendered.push(tera::render(arg, tctx)?);
                     }
@@ -844,8 +848,8 @@ mod tests {
         });
         let mut tctx = tera::Context::default();
         tctx.insert("color", "blue");
-        tctx.insert("files_list", &vec!["a b.txt", "semi;colon.txt"]);
-        tctx.insert("workspace_files_list", &vec!["src/lib.rs"]);
+        tctx.insert("files_list", &vec!["a b.txt", "semi;colon.txt", "--help"]);
+        tctx.insert("workspace_files_list", &vec!["src/lib.rs", "-x"]);
 
         assert_eq!(
             command.render(&tctx, None).unwrap(),
@@ -854,7 +858,9 @@ mod tests {
                 "--label=blue".to_string(),
                 "a b.txt".to_string(),
                 "semi;colon.txt".to_string(),
+                "./--help".to_string(),
                 "src/lib.rs".to_string(),
+                "./-x".to_string(),
             ])
         );
     }

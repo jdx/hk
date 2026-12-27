@@ -21,7 +21,10 @@ impl CheckCaseConflict {
         // file that's already tracked by git)
         let all_files: Vec<PathBuf> = repo_files
             .into_iter()
-            .chain(self.files.iter().cloned())
+            .chain(self.files.iter().map(|file| {
+                // hk passes `-x` as `./-x`; git lists it without the `./`.
+                file.strip_prefix(".").unwrap_or(file).to_path_buf()
+            }))
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
