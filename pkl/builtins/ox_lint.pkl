@@ -37,15 +37,28 @@ ox_lint = new Config.Step {
     )
   // Without `--deny-warnings`,
   // the exit code will be 0 even if there is code that violates the rules.
+  // Without `--no-error-on-unmatched-pattern`,
+  // oxlint fails when its `ignorePatterns` exclude every file it is given.
   check = new Config.CommandSpec {
     command = new Config.Command {
-      argv = List("oxlint", "--deny-warnings", "--format", "sarif", "{{files}}")
+      argv =
+        List(
+          "oxlint",
+          "--deny-warnings",
+          "--no-error-on-unmatched-pattern",
+          "--format",
+          "sarif",
+          "{{files}}",
+        )
     }
     effect = "read"
   }
   diagnostic_format = "sarif"
   fix = new Config.CommandSpec {
-    command = new Config.Command { argv = List("oxlint", "--deny-warnings", "--fix", "{{files}}") }
+    command = new Config.Command {
+      argv =
+        List("oxlint", "--deny-warnings", "--no-error-on-unmatched-pattern", "--fix", "{{files}}")
+    }
     effect = "write"
   }
   tests {
@@ -66,5 +79,11 @@ ox_lint = new Config.Step {
       )
     ["fix bad file"] = testMaker.fixPass(bad, good)
     ["fix good file"] = testMaker.fixPass(good, good)
+    local const ignoredMaker = (testMaker) {
+      files = List("foo.ts")
+      extra_files { [".oxlintrc.json"] = "{ \"ignorePatterns\": [\"foo.ts\"] }\n" }
+    }
+    ["check ignored file"] = ignoredMaker.checkPass(bad)
+    ["fix ignored file"] = ignoredMaker.fixPass(bad, bad)
   }
 }
