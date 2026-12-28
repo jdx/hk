@@ -79,7 +79,7 @@ jobs:
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
       # The action restores Cargo's pruned target tree from the GitHub cache and,
       # like rust-cache above, saves a new entry only on main-branch pushes.
-      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           version: 1.30.0
           cache-generation: ci-v3
@@ -177,7 +177,7 @@ jobs:
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
       # The action restores Cargo's pruned target tree from the GitHub cache and,
       # like rust-cache above, saves a new entry only on main-branch pushes.
-      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           version: 1.30.0
           cache-generation: ci-v3
@@ -276,7 +276,7 @@ jobs:
         run: '[System.Diagnostics.Stopwatch]::GetTimestamp() | Set-Content "$env:RUNNER_TEMP/cache-benchmark-start"'
       # The action restores Cargo's pruned target tree from the GitHub cache and,
       # like rust-cache above, saves a new entry only on main-branch pushes.
-      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           version: 1.30.0
           cache-generation: ci-v3
