@@ -306,6 +306,10 @@ pub struct Step {
     /// Globs of every file the check depends on, used in place of the job's files for `cache`
     pub cache_inputs: Option<Vec<String>>,
 
+    /// Which checkouts share the passes recorded for `cache`
+    #[serde(default)]
+    pub cache_scope: CacheScope,
+
     /// Root directory override
     pub root: Option<PathBuf>,
 
@@ -375,6 +379,17 @@ impl fmt::Display for RunType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// Which checkouts of a repository share a step's cached passes.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheScope {
+    /// Only the checkout that recorded the pass (default)
+    #[default]
+    Worktree,
+    /// Every linked worktree of the repository
+    Repository,
 }
 
 /// How command output should be captured for the end-of-run summary.

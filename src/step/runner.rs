@@ -26,7 +26,7 @@ use super::command::argv_runner;
 use super::expr_env::eval_condition;
 use super::shell::{ShellType, split_shell};
 use super::types::{
-    CheckFirstCmd, Command, CommandEffect, CommandPrefix, DiagnosticFormat, Pattern,
+    CacheScope, CheckFirstCmd, Command, CommandEffect, CommandPrefix, DiagnosticFormat, Pattern,
     RenderedCommand, RunType, Step,
 };
 use crate::error::Error;
@@ -383,6 +383,7 @@ impl Step {
             .render_dir(&tctx)
             .wrap_err_with(|| format!("{self}: failed to render dir template"))?;
         let current_dir = std::env::current_dir()?;
+        let worktree_root = current_dir.clone();
         // Where mise would be asked for this job's tools and env vars, when
         // that is somewhere other than the directory hk runs from.
         let mise_dir = self.mise_env_dir(
@@ -410,6 +411,14 @@ impl Step {
             }
         }
         let mise_dir = mise_dir.filter(|_| *env::HK_MISE);
+        // hk runs from the root of the worktree.
+        let cache_repository = if self.cache && self.cache_scope == CacheScope::Repository {
+            env::REPO_DIRS.as_ref().and_then(|repo| {
+                super::result_cache::Repository::new(&repo.common_dir, &worktree_root)
+            })
+        } else {
+            None
+        };
         let mise_env = if let Some(mise_dir) = &mise_dir {
             // Keeps the directory the environment came from with it: the result
             // cache is keyed on where it came from, not where it was asked for.
@@ -522,6 +531,7 @@ impl Step {
             super::result_cache::key(&super::result_cache::Inputs {
                 step: &self.name,
                 command: &run,
+                repository: cache_repository.as_ref(),
                 dir: &command_dir,
                 mise_dir: mise_env.as_ref().map(|(dir, _)| dir.as_path()),
                 env: &rendered_env,

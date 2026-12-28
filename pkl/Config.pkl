@@ -592,6 +592,31 @@ open class Step {
   /// selected. Files that git ignores are not included.
   cache_inputs: List<String>?
 
+  /// Which checkouts share the passes that `cache` records.
+  ///
+  /// - `"worktree"`: only the checkout that recorded the pass
+  /// - `"repository"`: every linked worktree (`git worktree add`) of the same repository
+  ///
+  /// With `"repository"`, the working directory in the key is relative to the worktree, so a
+  /// check that passed in one worktree is skipped in another with the same file contents. The
+  /// command still runs in its own worktree. Clones at different paths do not share passes.
+  ///
+  /// Use it only for a check whose result is the same in every worktree. hk does not notice
+  /// differences it has no key for: ignored files such as `node_modules` or `.env`, installed
+  /// tool versions, or Git state such as the branch. Declare the files that decide them, such as
+  /// lockfiles, in `cache_inputs`. A command or `env` value that contains the worktree's absolute
+  /// path is never shared.
+  ///
+  /// ```pkl
+  /// ["test"] {
+  ///     check = "cargo test"
+  ///     cache = true
+  ///     cache_inputs = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "mise.toml")
+  ///     cache_scope = "repository"
+  /// }
+  /// ```
+  cache_scope: "worktree" | "repository" = "worktree"
+
   /// A command to run that does not modify files.
   /// This typically is a "check" command like `eslint` or `prettier --check`
   /// that returns a non-zero exit code if there are errors.

@@ -112,6 +112,7 @@ const STEP_KEYS: &[&str] = &[
     "allow_generated",
     "cache",
     "cache_inputs",
+    "cache_scope",
     "root",
     "hide",
     "tests",
