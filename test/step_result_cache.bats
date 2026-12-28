@@ -242,12 +242,13 @@ hooks {
                 dir = "pkg"
                 check = "pwd -P >> \$RUNS"
                 cache = true
-                $1
+                // EXTRA
             }
         }
     }
 }
 PKL
+    EXTRA="$1" perl -0pi -e 's{// EXTRA}{$ENV{EXTRA}}' hk.pkl
     echo ok > pkg/a.txt
     git add hk.pkl pkg
     git commit -m init
