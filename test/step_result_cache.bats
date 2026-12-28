@@ -273,8 +273,20 @@ PKL
     setup_worktree 'cache_scope = "repository"
                 cache_inputs = List("pkg/*.txt")'
     cd "$WORKTREE"
-    HK_LIBGIT2=0 hk check --all
+    hk check --all
     cd -
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 1
+}
+
+# hk finds the directories of a SHA-256 repository with the git CLI, whatever
+# HK_LIBGIT2 says.
+@test "cache_scope = repository shares a pass in a SHA-256 repository" {
+    git init -q --object-format=sha256 "$TEST_TEMP_DIR/sha256"
+    cd "$TEST_TEMP_DIR/sha256"
+    setup_worktree 'cache_scope = "repository"'
+    hk check --all
+    cd "$WORKTREE"
     hk check --all
     assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 1
 }

@@ -599,7 +599,7 @@ open class Step {
   ///
   /// With `"repository"`, the working directory in the key is relative to the worktree, so a
   /// check that passed in one worktree is skipped in another with the same file contents. The
-  /// command still runs in its own worktree. Separate clones never share passes.
+  /// command still runs in its own worktree. Clones at different paths do not share passes.
   ///
   /// Use it only for a check whose result is the same in every worktree. hk does not notice
   /// differences it has no key for: ignored files such as `node_modules` or `.env`, installed

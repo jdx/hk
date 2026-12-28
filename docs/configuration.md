@@ -545,13 +545,14 @@ By default the key includes the absolute working directory, so each checkout kee
 }
 ```
 
-The key then holds the repository and the working directory relative to the worktree. The rest of the key is unchanged, and the command still runs in its own worktree. Separate clones never share passes, and worktrees that use different `HK_CACHE_DIR` values do not either.
+The key then holds the repository and the working directory relative to the worktree. The rest of the key is unchanged, and the command still runs in its own worktree. The repository is identified by the path of its Git directory, so clones at different paths do not share passes. Worktrees that use different `HK_CACHE_DIR` values do not either.
 
 Use it only for a check whose result is the same in every worktree with the same keyed files. hk does not notice other differences:
 
 - Files Git ignores, such as `node_modules`, `.env`, or `mise.local.toml`. List what decides them, such as the lockfile, in `cache_inputs`, and keep each worktree's installed dependencies up to date with it.
 - Installed tool versions and environment variables set outside the step's `env`.
 - Git state, such as the branch, the index, or the commit history.
+- A file edited and changed back while the check runs. hk compares contents before and after the check, so it records a pass for contents the check may not have read.
 
 A command, `stdin`, or `env` value that contains the worktree's absolute path makes a different key in each worktree, so its passes are not shared. A pass is recorded when the check finishes: two worktrees that start the same check at the same time both run it.
 
