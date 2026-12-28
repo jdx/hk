@@ -519,7 +519,7 @@ A check whose result depends on more than its file list, such as `cargo clippy` 
 
 Both examples assume that tool configuration, tool versions, and other inputs outside the key stay unchanged. If they can change, declare the relevant files in `cache_inputs` and keep installed tool versions aligned with a keyed version pin, or disable caching.
 
-hk does not look up tool versions. List the file that pins them, such as `mise.toml`, in `cache_inputs`. With `cache_inputs` unset, the key covers only the job's files, so a command that reads anything else should not set `cache`.
+hk does not look up tool versions. List the file that pins them, such as `mise.toml`, in `cache_inputs`. With `cache_inputs` unset, the key covers only the job's files, so a command that reads anything else should not set `cache`. A check that runs with no files selected has nothing to key on and is not cached.
 
 The key also covers the command's environment, including [`HK_FROM_REF` and `HK_TO_REF`](/hooks#reference-range). A run with a ref range, such as `pre-push`, therefore does not reuse a pass from `hk check --all`. If the check does not use the range, blank both in the step's `env` to share the pass:
 
@@ -531,6 +531,31 @@ env {
 ```
 
 A command or `stdin` that uses `{{from_ref}}` or `{{to_ref}}` is still keyed on the range.
+
+#### Share passes between worktrees {#cache-scope}
+
+By default the key includes the absolute working directory, so each checkout keeps its own passes. Set `cache_scope = "repository"` to share a step's passes between the linked worktrees (`git worktree add`) of one repository, for example when several coding agents each work in their own:
+
+```pkl
+["test"] {
+    check = "cargo test"
+    cache = true
+    cache_inputs = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "mise.toml")
+    cache_scope = "repository"
+}
+```
+
+The key then holds the repository and the working directory relative to the worktree. The rest of the key is unchanged, and the command still runs in its own worktree. Separate clones never share passes, and worktrees that use different `HK_CACHE_DIR` values do not either.
+
+Use it only for a check whose result is the same in every worktree with the same keyed files. hk does not notice other differences:
+
+- Files Git ignores, such as `node_modules`, `.env`, or `mise.local.toml`. List what decides them, such as the lockfile, in `cache_inputs`, and keep each worktree's installed dependencies up to date with it.
+- Installed tool versions and environment variables set outside the step's `env`.
+- Git state, such as the branch, the index, or the commit history.
+
+A command, `stdin`, or `env` value that contains the worktree's absolute path makes a different key in each worktree, so its passes are not shared. A pass is recorded when the check finishes: two worktrees that start the same check at the same time both run it.
+
+#### Where passes are kept {#cache-entries}
 
 Entries are small files in `HK_CACHE_DIR/results`. They expire after 14 days, at most 2000 are kept, and concurrent hk processes can share them. `HK_CACHE=0` turns the cache off. A skipped step reads "passed before, unchanged" in its progress line.
 

@@ -224,3 +224,84 @@ commit_change() {
     hk check --from-ref HEAD~1
     assert_equal "$(runs)" 2
 }
+
+# Commits hk.pkl and a.txt, then adds a linked worktree at $WORKTREE. The step
+# logs where it ran, outside both worktrees so the log is never an input.
+setup_worktree() {
+    export RUNS="$TEST_TEMP_DIR/runs.log"
+    WORKTREE="$TEST_TEMP_DIR/linked"
+    mkdir -p pkg
+    cat <<PKL > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+
+hooks {
+    ["check"] {
+        steps {
+            ["lint"] {
+                glob = "**/*.txt"
+                dir = "pkg"
+                check = "pwd -P >> \$RUNS"
+                cache = true
+                $1
+            }
+        }
+    }
+}
+PKL
+    echo ok > pkg/a.txt
+    git add hk.pkl pkg
+    git commit -m init
+    git worktree add "$WORKTREE" -b linked
+}
+
+@test "cache_scope = repository shares a pass between linked worktrees" {
+    setup_worktree 'cache_scope = "repository"'
+    hk check --all
+    cd "$WORKTREE"
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 1
+
+    # Different contents run the check, in the worktree itself.
+    echo changed > pkg/a.txt
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 2
+    assert_equal "$(tail -1 "$RUNS")" "$(cd pkg && pwd -P)"
+}
+
+@test "cache_scope = repository shares a pass keyed on cache_inputs" {
+    setup_worktree 'cache_scope = "repository"
+                cache_inputs = List("pkg/*.txt")'
+    cd "$WORKTREE"
+    HK_LIBGIT2=0 hk check --all
+    cd -
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 1
+}
+
+@test "linked worktrees do not share a pass by default" {
+    setup_worktree ""
+    hk check --all
+    cd "$WORKTREE"
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 2
+}
+
+@test "cache_scope = repository does not share a pass with a separate clone" {
+    setup_worktree 'cache_scope = "repository"'
+    hk check --all
+    git clone . "$TEST_TEMP_DIR/clone"
+    cd "$TEST_TEMP_DIR/clone"
+    hk check --all
+    assert_equal "$(wc -l < "$RUNS" | tr -d ' ')" 2
+}
+
+@test "a check that runs with no files selected is not cached" {
+    write_config "cache = true"
+    perl -pi -e 's/^\s*glob = .*\n//; s/; ! grep -q bad \{\{files\}\}//' hk.pkl
+    echo runs.log > .gitignore
+    git add hk.pkl .gitignore
+    git commit -m init
+    hk check
+    hk check
+    assert_equal "$(runs)" 2
+}

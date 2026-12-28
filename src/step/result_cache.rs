@@ -8,7 +8,8 @@
 //! hk version, the step's rendered command, working directory, environment,
 //! shell and stdin, and the content (not the mtime) of the files the check
 //! reads: the job's files, or, when the step sets `cache_inputs`, the files
-//! those globs match. Entries are renamed into place, so concurrent hk
+//! those globs match. With `cache_scope = "repository"` the directories are
+//! keyed relative to the worktree, so linked worktrees share entries. Entries are renamed into place, so concurrent hk
 //! processes never see a partial entry, and the directory is pruned to
 //! [`MAX_ENTRIES`] on write.
 
@@ -22,10 +23,42 @@ const MAX_ENTRIES: usize = 2000;
 /// Entries not used for this long are deleted.
 const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
+/// The repository a `cache_scope = "repository"` step shares its passes in.
+pub struct Repository {
+    /// The git directory shared by the repository's linked worktrees.
+    common_dir: PathBuf,
+    /// The root of the current worktree.
+    root: PathBuf,
+}
+
+impl Repository {
+    /// `None` when either directory cannot be resolved; the pass is then keyed
+    /// on absolute directories, as with the default scope.
+    pub fn new(common_dir: &Path, root: &Path) -> Option<Self> {
+        Some(Self {
+            common_dir: common_dir.canonicalize().ok()?,
+            root: root.canonicalize().ok()?,
+        })
+    }
+
+    /// `dir` relative to the worktree. A directory outside the worktree stays
+    /// absolute: `../x` is a different directory in each worktree. Resolving
+    /// symlinks and `..` first keeps such a directory from looking inside.
+    fn relative(&self, dir: &Path) -> PathBuf {
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        match dir.strip_prefix(&self.root) {
+            Ok(relative) => relative.to_path_buf(),
+            Err(_) => dir,
+        }
+    }
+}
+
 /// What a check's result is keyed on, besides the contents of its files.
 pub struct Inputs<'a> {
     pub step: &'a str,
     pub command: &'a str,
+    /// Set to share the pass between the repository's linked worktrees.
+    pub repository: Option<&'a Repository>,
     pub dir: &'a Path,
     /// The directory the mise environment came from, under `HK_MISE`.
     pub mise_dir: Option<&'a Path>,
@@ -96,9 +129,28 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     add(&mut buf, "hk", env!("CARGO_PKG_VERSION").as_bytes());
     add(&mut buf, "step", inputs.step.as_bytes());
     add(&mut buf, "command", inputs.command.as_bytes());
-    add(&mut buf, "dir", inputs.dir.to_string_lossy().as_bytes());
+    let keyed_dir = |dir: &Path| match inputs.repository {
+        Some(repository) => repository.relative(dir),
+        None => dir.to_path_buf(),
+    };
+    if let Some(repository) = inputs.repository {
+        add(
+            &mut buf,
+            "repository",
+            repository.common_dir.to_string_lossy().as_bytes(),
+        );
+    }
+    add(
+        &mut buf,
+        "dir",
+        keyed_dir(inputs.dir).to_string_lossy().as_bytes(),
+    );
     if let Some(mise_dir) = inputs.mise_dir {
-        add(&mut buf, "mise_dir", mise_dir.to_string_lossy().as_bytes());
+        add(
+            &mut buf,
+            "mise_dir",
+            keyed_dir(mise_dir).to_string_lossy().as_bytes(),
+        );
     }
     for (k, v) in inputs.env {
         add(&mut buf, &format!("env:{k}"), v.as_bytes());
@@ -117,6 +169,11 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     if inputs.cache_inputs.is_some() && files.is_empty() {
         // A typo in the globs would otherwise key on nothing and skip forever.
         eyre::bail!("cache_inputs matched no files");
+    }
+    if files.is_empty() {
+        // A step without file filters also runs when nothing is selected. That
+        // key would hold no contents, so any later state would count as passed.
+        eyre::bail!("no files to key the result on");
     }
     files.sort();
     files.dedup();
@@ -206,6 +263,7 @@ mod tests {
         Inputs {
             step: "s",
             command,
+            repository: None,
             dir: Path::new("/repo"),
             mise_dir: None,
             env: &[],
@@ -230,6 +288,54 @@ mod tests {
         assert_ne!(k1, key(&inputs("lint --strict", &files)).unwrap());
         std::fs::write(&f, "two").unwrap();
         assert_ne!(k1, key(&inputs("lint", &files)).unwrap());
+    }
+
+    #[test]
+    fn repository_scope_keys_directories_relative_to_the_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mkdir = |path: &str| {
+            let dir = tmp.path().join(path);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        };
+        let (git, other_git) = (mkdir("git"), mkdir("other-git"));
+        let (a, b) = (mkdir("a"), mkdir("b"));
+        for dir in ["a/pkg", "b/pkg", "b/lib", "outside"] {
+            mkdir(dir);
+        }
+        let file = tmp.path().join("f.txt");
+        std::fs::write(&file, "one").unwrap();
+        let files = [file];
+        let key_in = |common_dir: &Path, root: &Path, dir: PathBuf, mise_dir: Option<&Path>| {
+            let repository = Repository::new(common_dir, root).unwrap();
+            key(&Inputs {
+                repository: Some(&repository),
+                dir: &dir,
+                mise_dir,
+                ..inputs("lint", &files)
+            })
+            .unwrap()
+        };
+        let in_a = key_in(&git, &a, a.join("pkg"), None);
+        assert_eq!(in_a, key_in(&git, &b, b.join("pkg"), None));
+        assert_ne!(in_a, key_in(&git, &b, b.join("lib"), None));
+        assert_ne!(in_a, key_in(&other_git, &b, b.join("pkg"), None));
+
+        let mise_a = key_in(&git, &a, a.clone(), Some(&a.join("pkg")));
+        assert_eq!(mise_a, key_in(&git, &b, b.clone(), Some(&b.join("pkg"))));
+        assert_ne!(mise_a, key_in(&git, &b, b.clone(), Some(&b.join("lib"))));
+
+        // Outside the worktree, the directory itself is the identity.
+        let repository = Repository::new(&git, &a).unwrap();
+        assert_eq!(
+            repository.relative(&a.join("../outside")),
+            tmp.path().join("outside").canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_check_with_no_files_is_not_cached() {
+        assert!(key(&inputs("lint", &[])).is_none());
     }
 
     #[test]
