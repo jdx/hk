@@ -112,7 +112,23 @@ pub fn hunks_overlap(base: &str, fixer: &str, worktree: &str) -> bool {
     })
 }
 
+/// Whether every line of `lines` is in `other`, in the same order, so that
+/// `other` already makes the addition `lines` makes. Blank lines alone match
+/// almost any text, so they only count at the start of `other`.
+fn contains_addition(other: &[String], lines: &[String]) -> bool {
+    if lines.iter().all(|line| line.trim().is_empty()) {
+        return other.starts_with(lines);
+    }
+    let mut rest = other.iter();
+    lines.iter().all(|line| rest.any(|o| o == line))
+}
+
 /// Merge fixer and worktree hunks with preference to Worktree on overlap.
+///
+/// Lines both insert at the same place are kept from both, except when one
+/// insertion contains the other: then only the longer one is applied, since
+/// both made the same addition. At the end of the file the fixer's lines come
+/// first, so that lines appended in the worktree stay last.
 pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&str>) -> String {
     match (fixer, worktree) {
         (None, None) => base.to_string(),
@@ -152,8 +168,22 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
                 let fh = fixer_hunks.get(fi);
                 let wh = work_hunks.get(wi);
 
+                let both_insert = matches!((fh, wh), (Some(fh), Some(wh))
+                    if fh.start == wh.start && fh.start == fh.end && wh.start == wh.end);
+                if both_insert && let (Some(fh), Some(wh)) = (fh, wh) {
+                    if contains_addition(&wh.lines, &fh.lines) {
+                        fi += 1;
+                        continue;
+                    }
+                    if contains_addition(&fh.lines, &wh.lines) {
+                        wi += 1;
+                        continue;
+                    }
+                }
+
                 // Choose next hunk to apply; if overlapping, prefer worktree
                 let take_worktree = match (fh, wh) {
+                    (Some(fh), Some(_)) if both_insert && fh.start == a.len() => false,
                     (Some(fh), Some(wh)) => {
                         wh.start < fh.end && fh.start < wh.end || wh.start <= fh.start
                     }
@@ -205,6 +235,100 @@ mod tests {
         // Insertions at the same place
         assert!(hunks_overlap(base, "a\nx\nb\nc\n", "a\ny\nb\nc\n"));
         assert!(!hunks_overlap(base, base, "a\nb\nC\n"));
+    }
+
+    #[test]
+    fn merge_applies_an_addition_both_sides_made_once() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            (
+                "at the end",
+                "a\nb\n",
+                "a\nb\nc\n",
+                "a\nb\nc\nd\n",
+                "a\nb\nc\nd\n",
+            ),
+            (
+                "mid-file",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nc\nd\nb\n",
+                "a\nc\nd\nb\n",
+            ),
+            (
+                "not first",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nx\nc\nd\nb\n",
+                "a\nx\nc\nd\nb\n",
+            ),
+            (
+                "interleaved",
+                "a\n",
+                "a\nc\ne\n",
+                "a\nc\nd\ne\n",
+                "a\nc\nd\ne\n",
+            ),
+            (
+                "fixer adds more",
+                "a\nb\n",
+                "a\nc\nd\nb\n",
+                "a\nc\nb\n",
+                "a\nc\nd\nb\n",
+            ),
+            ("identical", "a\nb\n", "a\nc\nb\n", "a\nc\nb\n", "a\nc\nb\n"),
+            ("empty base", "", "c\n", "c\nd\n", "c\nd\n"),
+            (
+                "with another fixer change",
+                "a\nb\n",
+                "A\nb\nc\n",
+                "a\nb\nc\nd\n",
+                "A\nb\nc\nd\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_different_additions_from_both_sides() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            ("at the end", "a\n", "a\nc\n", "a\nd\n", "a\nc\nd\n"),
+            (
+                "mid-file",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nd\nb\n",
+                "a\nd\nc\nb\n",
+            ),
+            (
+                "sharing only some lines",
+                "a\n",
+                "a\nf {\n}\n",
+                "a\ng {\n}\n",
+                "a\nf {\n}\ng {\n}\n",
+            ),
+            (
+                "a blank line inside the other addition",
+                "a\nb\n",
+                "a\n\nb\n",
+                "a\nc\n\nd\nb\n",
+                "a\nc\n\nd\n\nb\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
     }
 
     #[test]

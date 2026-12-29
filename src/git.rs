@@ -886,12 +886,30 @@ fn resolve_restore_text(
     // Merge relative to the INDEX snapshot at stash time when available.
     // This ensures that fixer changes applied to staged content are preserved,
     // while unstaged changes (worktree-only diffs relative to index) are kept.
-    let base_for_merge = index.unwrap_or(base);
-    let mut merged = merge::three_way_merge_hunks(base_for_merge, fixer, work);
+    let mut base_for_merge = std::borrow::Cow::Borrowed(index.unwrap_or(base));
+    // When the fixer and the worktree both ended the index's last line with a
+    // newline, that is no longer a change to merge. Leaving it in would make
+    // the last line look edited, and add the newline twice.
+    if let (Some(f), Some(w)) = (fixer, work)
+        && !base_for_merge.is_empty()
+        && !base_for_merge.ends_with('\n')
+        && f.ends_with('\n')
+        && w.strip_prefix(base_for_merge.as_ref())
+            .is_some_and(|tail| tail.starts_with('\n'))
+    {
+        base_for_merge.to_mut().push('\n');
+    }
+    let mut merged = merge::three_way_merge_hunks(&base_for_merge, fixer, work);
 
     // Special-case: if the only worktree difference relative to the index snapshot
     // is a pure tail insertion, prefer the fixer result and append the tail.
-    if let (Some(f), Some(w), Some(i)) = (fixer, work, index) {
+    // Whole lines added after a complete last line are left to the merge, which
+    // does the same but does not repeat lines the fixer also added.
+    let appends_lines = work
+        .and_then(|w| w.strip_prefix(base_for_merge.as_ref()))
+        .is_some_and(|tail| !tail.is_empty())
+        && (base_for_merge.is_empty() || base_for_merge.ends_with('\n'));
+    if !appends_lines && let (Some(f), Some(w), Some(i)) = (fixer, work, index) {
         // Try strict prefix first
         let mut tail_opt = w.strip_prefix(i);
         // If that fails, allow a single trailing newline discrepancy, but only
@@ -5191,6 +5209,33 @@ mod tests {
                 "tail insertion keeps the fixer result and appends the tail",
                 "a\nb\n",
                 Some("a\nb\n"),
+                Some("a\nb\nc\n"),
+                Some("A\nb\n"),
+                "A\nb\nc\n",
+                false,
+            ),
+            (
+                "a tail the fixer also added is not repeated",
+                "a\nb\n",
+                Some("a\nb\n"),
+                Some("a\nb\nc\nd\n"),
+                Some("A\nb\nc\n"),
+                "A\nb\nc\nd\n",
+                false,
+            ),
+            (
+                "a different tail from the fixer is kept before the worktree's",
+                "a\n",
+                Some("a\n"),
+                Some("a\nd\n"),
+                Some("a\nc\n"),
+                "a\nc\nd\n",
+                false,
+            ),
+            (
+                "a final newline the fixer also added is not repeated",
+                "a\nb",
+                Some("a\nb"),
                 Some("a\nb\nc\n"),
                 Some("A\nb\n"),
                 "A\nb\nc\n",
