@@ -3640,16 +3640,16 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xx"
-version = "2.7.1"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21e14c57d35fc68378fd08deb273d2854bfcbf198dacd580f7a2cdf6a435f16"
+checksum = "1e9730badcb7aef15f6fa020f634ed9eda5d292e21accce3de8731a4c29b74da"
 dependencies = [
  "duct",
  "filetime",
  "getrandom 0.4.4",
  "homedir",
+ "jdx-err",
  "log",
- "miette",
  "rand",
  "regex",
  "sha2",
