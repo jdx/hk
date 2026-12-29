@@ -129,8 +129,14 @@ fn same_lines(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_line(a, b))
 }
 
+fn words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 fn has_words(line: &str) -> bool {
-    line.contains(char::is_alphanumeric)
+    !words(line).is_empty()
 }
 
 /// Whether a hunk that changes the lines `replaced` into `edited` and `added`
@@ -139,24 +145,27 @@ fn has_words(line: &str) -> bool {
 ///
 /// - `edited` must look like `replaced`, and more so than `added` does.
 /// - No text of `added` may come from `replaced`, as when a formatter splits
-///   `f() {}` into `f() {` and `}`. Only letters and digits count here, since
-///   a formatter may also add punctuation.
+///   `f() {}` into `f() {` and `}`. Only the words of a line count here, since
+///   a formatter may also add punctuation, unless it has none.
 fn is_addition(replaced: &[&str], edited: &[String], added: &[String]) -> bool {
     // Comparing long texts by character is slow
     const MAX_COMPARED: usize = 10_000;
     let squash = |text: &str| -> String { text.split_whitespace().collect() };
-    let words = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
     let replaced = replaced.concat();
     let replaced_words = words(&replaced);
-    if !added.iter().any(|line| has_words(line))
-        || added
-            .iter()
-            .map(|line| words(line))
-            .any(|line| !line.is_empty() && replaced_words.contains(&line))
-    {
+    let replaced = squash(&replaced);
+    let from_replaced = |line: &String| {
+        let words = words(line);
+        if words.is_empty() {
+            let line = squash(line);
+            !line.is_empty() && replaced.contains(&line)
+        } else {
+            replaced_words.windows(words.len()).any(|w| w == words)
+        }
+    };
+    if !added.iter().any(|line| has_words(line)) || added.iter().any(from_replaced) {
         return false;
     }
-    let replaced = squash(&replaced);
     let (edited, added) = (squash(&edited.concat()), squash(&added.concat()));
     if replaced.len() + edited.len() + added.len() > MAX_COMPARED {
         return false;
@@ -538,6 +547,13 @@ mod tests {
                 "a\nversion = 1\nimport c\nimport d\n",
                 "a\nversion = 2\nimport c\nimport d\n",
             ),
+            (
+                "an addition that is only part of a replaced word",
+                "a\nuser_name = 1\n",
+                "a\nuser_name = 2\nname();\n",
+                "a\nuser_name = 1\nname();\nd\n",
+                "a\nuser_name = 2\nname();\nd\n",
+            ),
             // Not an addition by the fixer: the worktree's line stays
             (
                 "only an edit",
@@ -616,6 +632,13 @@ mod tests {
                 "long_statement(); b()\nb();\n",
                 "long_statement();\nb();\n",
                 "long_statement();\nb();\nb();\n",
+            ),
+            (
+                "the fixer splits and adds a statement",
+                "f() {}\n",
+                "f() {\n}\nfoo();\n",
+                "f() {}\ng() {\n}\nfoo();\n",
+                "f() {\n}\nfoo();\ng() {\n}\nfoo();\n",
             ),
             (
                 "added brackets",
