@@ -75,3 +75,13 @@ assert_restored() {
     run_generator git 'a\nb\n' 'a\nb\nc\n' 'a\nb\nd\n'
     assert_restored 'a\nb\nc\n' 'a\nb\nc\nd\n'
 }
+
+@test "stash=git: a shared line is not repeated when the step also changes the line before it" {
+    run_generator git 'a\nb\n' 'a\nB\nc\n' 'a\nb\nc\nd\n'
+    assert_restored 'a\nB\nc\n' 'a\nB\nc\nd\n'
+}
+
+@test "stash=git: a step's last line without a newline is not joined with an appended line" {
+    run_generator git 'a\n' 'a\nc' 'a\nd\n'
+    assert_restored 'a\nc' 'a\nc\nd\n'
+}

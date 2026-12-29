@@ -112,15 +112,93 @@ pub fn hunks_overlap(base: &str, fixer: &str, worktree: &str) -> bool {
     })
 }
 
+/// Whether two lines are equal, whatever ends them: the last line of a file
+/// may have no newline.
+fn same_line(a: &str, b: &str) -> bool {
+    a.strip_suffix('\n').unwrap_or(a) == b.strip_suffix('\n').unwrap_or(b)
+}
+
+fn same_lines(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_line(a, b))
+}
+
 /// Whether every line of `lines` is in `other`, in the same order, so that
 /// `other` already makes the addition `lines` makes. Blank lines alone match
 /// almost any text, so they only count at the start of `other`.
 fn contains_addition(other: &[String], lines: &[String]) -> bool {
     if lines.iter().all(|line| line.trim().is_empty()) {
-        return other.starts_with(lines);
+        return other
+            .get(..lines.len())
+            .is_some_and(|start| same_lines(start, lines));
     }
     let mut rest = other.iter();
-    lines.iter().all(|line| rest.any(|o| o == line))
+    lines.iter().all(|line| rest.any(|o| same_line(o, line)))
+}
+
+/// Removes lines that `edit` adds after the lines it replaces when `insertion`,
+/// which inserts right after them, adds them too. One of the two keeps them.
+/// The caller must apply both, `edit` first.
+fn share_addition_after(edit: &mut Hunk, insertion: &mut Hunk) {
+    let replaced = edit.end - edit.start;
+    let Some(added) = edit.lines.get(replaced..).filter(|added| !added.is_empty()) else {
+        return;
+    };
+    if contains_addition(&insertion.lines, added) {
+        edit.lines.truncate(replaced);
+    } else if contains_addition(added, &insertion.lines) {
+        insertion.lines.clear();
+    } else if let Some(shared) = (1..=added.len().min(insertion.lines.len()))
+        .rev()
+        .find(|n| same_lines(&added[added.len() - n..], &insertion.lines[..*n]))
+    {
+        edit.lines.truncate(edit.lines.len() - shared);
+    }
+}
+
+/// Like [`share_addition_after`], for lines added before the lines `edit`
+/// replaces. The caller must apply both, `insertion` first.
+fn share_addition_before(insertion: &mut Hunk, edit: &mut Hunk) {
+    let replaced = edit.end - edit.start;
+    let count = edit.lines.len().saturating_sub(replaced);
+    if count == 0 {
+        return;
+    }
+    let added = &edit.lines[..count];
+    if contains_addition(&insertion.lines, added) {
+        edit.lines.drain(..count);
+    } else if contains_addition(added, &insertion.lines) {
+        insertion.lines.clear();
+    } else if let Some(shared) = (1..=count.min(insertion.lines.len()))
+        .rev()
+        .find(|n| same_lines(&insertion.lines[insertion.lines.len() - n..], &added[..*n]))
+    {
+        edit.lines.drain(..shared);
+    }
+}
+
+/// Keeps one copy of an addition both sides made when one of them also
+/// changed the line next to it, which puts the addition in the same hunk.
+fn share_additions_next_to_edits(fixer_hunks: &mut [Hunk], work_hunks: &mut [Hunk]) {
+    let inserts = |h: &Hunk| h.start == h.end;
+    for f in fixer_hunks {
+        // The merge drops a fixer hunk that overlaps a worktree one, so lines
+        // must not be left to it.
+        if !inserts(f)
+            && work_hunks
+                .iter()
+                .any(|w| f.start < w.end && w.start < f.end)
+        {
+            continue;
+        }
+        for w in work_hunks.iter_mut() {
+            match (inserts(f), inserts(w)) {
+                (false, true) if w.start == f.end => share_addition_after(f, w),
+                (false, true) if w.start == f.start => share_addition_before(w, f),
+                (true, false) if f.start == w.end => share_addition_after(w, f),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Merge fixer and worktree hunks with preference to Worktree on overlap.
@@ -145,7 +223,8 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
             let mut fi = 0usize;
             let mut wi = 0usize;
             let mut fixer_hunks = diff_hunks(base, f, HunkSource::Fixer);
-            let work_hunks = diff_hunks(base, w, HunkSource::Worktree);
+            let mut work_hunks = diff_hunks(base, w, HunkSource::Worktree);
+            share_additions_next_to_edits(&mut fixer_hunks, &mut work_hunks);
 
             while fi < fixer_hunks.len() || wi < work_hunks.len() {
                 while fi < fixer_hunks.len() && fixer_hunks[fi].start < idx {
@@ -218,6 +297,12 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
             if idx < a.len() {
                 result.extend(a[idx..].iter().map(|s| (*s).to_string()));
             }
+            // A last line without a newline may now have lines after it
+            if let Some((_, before_last)) = result.split_last_mut() {
+                for line in before_last.iter_mut().filter(|l| !l.ends_with('\n')) {
+                    line.push('\n');
+                }
+            }
             result.concat()
         }
     }
@@ -285,6 +370,103 @@ mod tests {
                 "a\nb\nc\nd\n",
                 "A\nb\nc\nd\n",
             ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_shares_an_addition_next_to_an_edited_line() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            (
+                "fixer edits before",
+                "a\nb\n",
+                "a\nB\nc\n",
+                "a\nb\nc\nd\n",
+                "a\nB\nc\nd\n",
+            ),
+            (
+                "fixer adds more",
+                "a\nb\n",
+                "a\nB\nc\nd\n",
+                "a\nb\nc\n",
+                "a\nB\nc\nd\n",
+            ),
+            (
+                "fixer splits the line",
+                "a\nb\n",
+                "a\nB\nB2\nc\n",
+                "a\nb\nc\nd\n",
+                "a\nB\nB2\nc\nd\n",
+            ),
+            (
+                "fixer edits after",
+                "a\nb\n",
+                "a\nc\nB\n",
+                "a\nd\nc\nb\n",
+                "a\nd\nc\nB\n",
+            ),
+            (
+                "worktree edits before",
+                "a\nb\n",
+                "a\nb\nc\n",
+                "a\nW\nc\nd\n",
+                "a\nW\nc\nd\n",
+            ),
+            (
+                "worktree edits after",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nc\nW\n",
+                "a\nc\nW\n",
+            ),
+            // Not an addition by the fixer: the worktree's line stays
+            (
+                "only an edit",
+                "a\nb;;\n",
+                "a\nb;\n",
+                "a\nb;;\nb;\n",
+                "a\nb;\nb;\n",
+            ),
+            (
+                "different additions",
+                "a\nb\n",
+                "a\nB\nf {\n}\n",
+                "a\nb\ng {\n}\n",
+                "a\nB\nf {\n}\ng {\n}\n",
+            ),
+            // The fixer hunk overlaps a worktree edit and is dropped
+            (
+                "dropped fixer hunk",
+                "a\nb\nx\n",
+                "a\nB\nX\nc\n",
+                "a\nW\nx\nc\n",
+                "a\nW\nx\nc\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_does_not_join_lines_without_a_final_newline() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            ("different additions", "a\n", "a\nc", "a\nd\n", "a\nc\nd\n"),
+            ("shared addition", "a\n", "a\nc", "a\nc\nd\n", "a\nc\nd\n"),
+            ("fixer removes the newline", "a\n", "a", "a\nd\n", "a\nd\n"),
+            ("no newline at the end", "a\n", "a\nc\n", "a\nd", "a\nc\nd"),
         ];
         for (name, base, fixer, work, merged) in cases {
             assert_eq!(
