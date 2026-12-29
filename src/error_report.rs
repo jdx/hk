@@ -15,5 +15,9 @@ pub fn renderer() -> Renderer {
 }
 
 pub fn render_plain(report: &Report) -> String {
-    renderer().color(ColorChoice::Never).render(report)
+    let rendered = renderer().color(ColorChoice::Never).render(report);
+    rendered
+        .strip_prefix("error: ")
+        .unwrap_or(&rendered)
+        .to_string()
 }
