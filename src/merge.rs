@@ -1,3 +1,5 @@
+use similar::TextDiff;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HunkSource {
     Fixer,
@@ -116,8 +118,9 @@ pub fn hunks_overlap(base: &str, fixer: &str, worktree: &str) -> bool {
 /// may have no newline.
 fn same_line(a: &str, b: &str) -> bool {
     fn text(line: &str) -> &str {
-        let line = line.strip_suffix('\n').unwrap_or(line);
-        line.strip_suffix('\r').unwrap_or(line)
+        line.strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line)
     }
     text(a) == text(b)
 }
@@ -130,18 +133,35 @@ fn has_words(line: &str) -> bool {
     line.contains(char::is_alphanumeric)
 }
 
-/// Whether `added`, the lines a hunk has beyond the number of `replaced` lines,
-/// are an addition rather than part of the replacement, as when a formatter
-/// splits `f() {}` into `f() {` and `}`. A line whose text was already in the
-/// replaced lines came from them, and one without words does not tell.
-fn is_addition(replaced: &[&str], added: &[String]) -> bool {
+/// Whether a hunk that changes the lines `replaced` into `edited` and `added`
+/// edits the first and adds the second. Nothing in a hunk says which of its
+/// lines are which, so this needs evidence, and is false when it is not clear:
+///
+/// - `edited` must look like `replaced`, and more so than `added` does.
+/// - No text of `added` may come from `replaced`, as when a formatter splits
+///   `f() {}` into `f() {` and `}`.
+fn is_addition(replaced: &[&str], edited: &[String], added: &[String]) -> bool {
+    // Comparing long texts by character is slow
+    const MAX_COMPARED: usize = 10_000;
     let squash = |text: &str| -> String { text.split_whitespace().collect() };
     let replaced = squash(&replaced.concat());
-    added.iter().any(|line| has_words(line))
-        && !added
+    if !added.iter().any(|line| has_words(line))
+        || added
             .iter()
             .map(|line| squash(line))
             .any(|line| !line.is_empty() && replaced.contains(&line))
+    {
+        return false;
+    }
+    let (edited, added) = (squash(&edited.concat()), squash(&added.concat()));
+    if replaced.len() + edited.len() + added.len() > MAX_COMPARED {
+        return false;
+    }
+    let replaced = replaced.to_lowercase();
+    let likeness =
+        |text: &str| TextDiff::from_chars(replaced.as_str(), text.to_lowercase().as_str()).ratio();
+    let edited = likeness(&edited);
+    edited >= 0.5 && edited > likeness(&added)
 }
 
 /// Whether every line of `lines` is in `other`, in the same order, so that
@@ -163,13 +183,13 @@ fn contains_addition(other: &[String], lines: &[String]) -> bool {
 /// The caller must apply both, `edit` first.
 fn share_addition_after(base: &[&str], edit: &mut Hunk, insertion: &mut Hunk) {
     let replaced = edit.end - edit.start;
-    let Some(added) = edit
-        .lines
-        .get(replaced..)
-        .filter(|added| is_addition(&base[edit.start..edit.end], added))
-    else {
+    if edit.lines.len() <= replaced {
         return;
-    };
+    }
+    let (edited, added) = edit.lines.split_at(replaced);
+    if !is_addition(&base[edit.start..edit.end], edited, added) {
+        return;
+    }
     if contains_addition(&insertion.lines, added) {
         edit.lines.truncate(replaced);
     } else if insertion.lines.iter().any(|line| has_words(line))
@@ -184,8 +204,8 @@ fn share_addition_after(base: &[&str], edit: &mut Hunk, insertion: &mut Hunk) {
 fn share_addition_before(base: &[&str], insertion: &mut Hunk, edit: &mut Hunk) {
     let replaced = edit.end - edit.start;
     let count = edit.lines.len().saturating_sub(replaced);
-    let added = &edit.lines[..count];
-    if !is_addition(&base[edit.start..edit.end], added) {
+    let (added, edited) = edit.lines.split_at(count);
+    if !is_addition(&base[edit.start..edit.end], edited, added) {
         return;
     }
     if contains_addition(&insertion.lines, added) {
@@ -449,15 +469,44 @@ mod tests {
                 "worktree edits before",
                 "a\nb\n",
                 "a\nb\nc\n",
-                "a\nW\nc\nd\n",
-                "a\nW\nc\nd\n",
+                "a\nb!\nc\nd\n",
+                "a\nb!\nc\nd\n",
             ),
             (
                 "worktree edits after",
                 "a\nb\n",
                 "a\nc\nb\n",
-                "a\nc\nW\n",
-                "a\nc\nW\n",
+                "a\nc\nb!\n",
+                "a\nc\nb!\n",
+            ),
+            // Either of the fixer's lines may be the edited one
+            (
+                "the last line is the edit",
+                "a\nb;;\n",
+                "a\nc\nb;\n",
+                "a\nb;;\nb;\n",
+                "a\nc\nb;\nb;\n",
+            ),
+            (
+                "the first line is the edit",
+                "a\nb;;\n",
+                "a\nb;\nc\n",
+                "a\nb;\nb;;\n",
+                "a\nb;\nb;\nc\n",
+            ),
+            (
+                "neither line looks like the replaced one",
+                "a\nold\n",
+                "a\nc\nx\n",
+                "a\nold\nx\n",
+                "a\nc\nx\nx\n",
+            ),
+            (
+                "a likely edit and a likely addition",
+                "a\nversion = 1\n",
+                "a\nversion = 2\nimport c\n",
+                "a\nversion = 1\nimport c\nimport d\n",
+                "a\nversion = 2\nimport c\nimport d\n",
             ),
             // Not an addition by the fixer: the worktree's line stays
             (
