@@ -96,3 +96,8 @@ assert_restored() {
     run_generator git 'f() {}\n' 'f() {\n}\n' 'f() {}\ng() {\n}\n'
     assert_restored 'f() {\n}\n' 'f() {\n}\ng() {\n}\n'
 }
+
+@test "stash=git: lines the step inserts before an unstaged edit are kept" {
+    run_generator git 'a\nb\n' 'a\nc\nd\nb\n' 'a\nc\nb!\n'
+    assert_restored 'a\nc\nd\nb\n' 'a\nc\nd\nb!\n'
+}
