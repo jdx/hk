@@ -77,7 +77,7 @@ tracing-serde      = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url                = "2"
 usage-rs           = { version = "7", features = ["diagnostics", "completions"] }
-xx                 = { version = "2", features = ["hash"] }
+xx                 = { version = "3", features = ["hash"] }
 zip                = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
