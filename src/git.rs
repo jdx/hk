@@ -893,11 +893,12 @@ fn resolve_restore_text(
     if let (Some(f), Some(w)) = (fixer, work)
         && !base_for_merge.is_empty()
         && !base_for_merge.ends_with('\n')
-        && f.ends_with('\n')
-        && w.strip_prefix(base_for_merge.as_ref())
-            .is_some_and(|tail| tail.starts_with('\n'))
+        && let Some(tail) = w.strip_prefix(base_for_merge.as_ref())
+        && let Some(newline) = ["\n", "\r\n"]
+            .into_iter()
+            .find(|newline| tail.starts_with(newline) && f.ends_with(newline))
     {
-        base_for_merge.to_mut().push('\n');
+        base_for_merge.to_mut().push_str(newline);
     }
     let mut merged = merge::three_way_merge_hunks(&base_for_merge, fixer, work);
 
@@ -909,7 +910,8 @@ fn resolve_restore_text(
         .and_then(|w| w.strip_prefix(base_for_merge.as_ref()))
         .is_some_and(|tail| !tail.is_empty())
         && (base_for_merge.is_empty() || base_for_merge.ends_with('\n'));
-    if !appends_lines && let (Some(f), Some(w), Some(i)) = (fixer, work, index) {
+    if !appends_lines && let (Some(f), Some(w), Some(_)) = (fixer, work, index) {
+        let i = base_for_merge.as_ref();
         // Try strict prefix first
         let mut tail_opt = w.strip_prefix(i);
         // If that fails, allow a single trailing newline discrepancy, but only
@@ -5239,6 +5241,33 @@ mod tests {
                 Some("a\nb\nc\n"),
                 Some("A\nb\n"),
                 "A\nb\nc\n",
+                false,
+            ),
+            (
+                "only a final newline, which the fixer also added",
+                "a",
+                Some("a"),
+                Some("a\n"),
+                Some("a\n"),
+                "a\n",
+                true,
+            ),
+            (
+                "only a final CRLF, which the fixer also added",
+                "a",
+                Some("a"),
+                Some("a\r\n"),
+                Some("a\r\n"),
+                "a\r\n",
+                false,
+            ),
+            (
+                "a line after a final CRLF the fixer also added",
+                "a\r\nb",
+                Some("a\r\nb"),
+                Some("a\r\nb\r\nc\r\n"),
+                Some("a\r\nb\r\n"),
+                "a\r\nb\r\nc\r\n",
                 false,
             ),
             (

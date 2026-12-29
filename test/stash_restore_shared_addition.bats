@@ -86,3 +86,8 @@ assert_restored() {
     run_generator git 'a\n' 'a\nc' 'a\nd\n'
     assert_restored 'a\nc' 'a\nc\nd\n'
 }
+
+@test "stash=git: only a final newline added by both is not repeated" {
+    run_generator git 'a' 'a\n' 'a\n'
+    assert_restored 'a\n' 'a\n'
+}
