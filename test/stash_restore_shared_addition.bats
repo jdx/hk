@@ -77,11 +77,6 @@ assert_restored() {
     assert_restored 'a\nb\nc\n' 'a\nb\nc\nd\n'
 }
 
-@test "stash=git: a shared line is not repeated when the step also changes the line before it" {
-    run_generator git 'a\nb\n' 'a\nB\nc\n' 'a\nb\nc\nd\n'
-    assert_restored 'a\nB\nc\n' 'a\nB\nc\nd\n'
-}
-
 @test "stash=git: a step's last line without a newline is not joined with an appended line" {
     run_generator git 'a\n' 'a\nc' 'a\nd\n'
     assert_restored 'a\nc' 'a\nc\nd\n'
@@ -95,9 +90,4 @@ assert_restored() {
 @test "stash=git: a bracket from a line the step split stays when unstaged changes add one too" {
     run_generator git 'f() {}\n' 'f() {\n}\n' 'f() {}\ng() {\n}\n'
     assert_restored 'f() {\n}\n' 'f() {\n}\ng() {\n}\n'
-}
-
-@test "stash=git: lines the step inserts before an unstaged edit are kept" {
-    run_generator git 'a\nb\n' 'a\nc\nd\nb\n' 'a\nc\nb!\n'
-    assert_restored 'a\nc\nd\nb\n' 'a\nc\nd\nb!\n'
 }
