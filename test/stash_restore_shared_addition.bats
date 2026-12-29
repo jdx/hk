@@ -16,12 +16,13 @@ teardown() {
 # Commits $2, stages $3 as the generator's input, leaves $4 unstaged in the
 # generated file, and runs the hook with stash method $1.
 run_generator() {
+    local method="$1"
     cat <<PKL > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
   ["pre-commit"] {
     fix = true
-    stash = "$1"
+    stash = "$method"
     steps {
       ["generate"] {
         glob = "input.txt"
