@@ -112,7 +112,48 @@ pub fn hunks_overlap(base: &str, fixer: &str, worktree: &str) -> bool {
     })
 }
 
+/// Whether two lines are equal, whatever ends them: the last line of a file
+/// may have no newline.
+fn same_line(a: &str, b: &str) -> bool {
+    fn text(line: &str) -> &str {
+        line.strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line)
+    }
+    text(a) == text(b)
+}
+
+fn same_lines(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_line(a, b))
+}
+
+fn has_words(line: &str) -> bool {
+    line.contains(char::is_alphanumeric)
+}
+
+/// Whether every line of `lines` is in `other`, in the same order, so that
+/// `other` already makes the addition `lines` makes. Blank lines and brackets
+/// alone match almost any text, so they only count at the start of `other`.
+fn contains_addition(other: &[String], lines: &[String]) -> bool {
+    if !lines.iter().any(|line| has_words(line)) {
+        return other
+            .get(..lines.len())
+            .is_some_and(|start| same_lines(start, lines));
+    }
+    let mut rest = other.iter();
+    lines.iter().all(|line| rest.any(|o| same_line(o, line)))
+}
+
 /// Merge fixer and worktree hunks with preference to Worktree on overlap.
+///
+/// Lines both insert at the same place are kept from both, except when one
+/// insertion contains the other: then only the longer one is applied, since
+/// both made the same addition. At the end of the file the fixer's lines come
+/// first, so that lines appended in the worktree stay last.
+///
+/// An addition in the same hunk as an edited line is not compared, because the
+/// hunk does not say which of its lines are the edit and which are new. A line
+/// that both added there can appear twice, but none is dropped by mistake.
 pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&str>) -> String {
     match (fixer, worktree) {
         (None, None) => base.to_string(),
@@ -152,8 +193,22 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
                 let fh = fixer_hunks.get(fi);
                 let wh = work_hunks.get(wi);
 
+                let both_insert = matches!((fh, wh), (Some(fh), Some(wh))
+                    if fh.start == wh.start && fh.start == fh.end && wh.start == wh.end);
+                if both_insert && let (Some(fh), Some(wh)) = (fh, wh) {
+                    if contains_addition(&wh.lines, &fh.lines) {
+                        fi += 1;
+                        continue;
+                    }
+                    if contains_addition(&fh.lines, &wh.lines) {
+                        wi += 1;
+                        continue;
+                    }
+                }
+
                 // Choose next hunk to apply; if overlapping, prefer worktree
                 let take_worktree = match (fh, wh) {
+                    (Some(fh), Some(_)) if both_insert && fh.start == a.len() => false,
                     (Some(fh), Some(wh)) => {
                         wh.start < fh.end && fh.start < wh.end || wh.start <= fh.start
                     }
@@ -188,6 +243,16 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
             if idx < a.len() {
                 result.extend(a[idx..].iter().map(|s| (*s).to_string()));
             }
+            // A last line without a newline may now have lines after it
+            let newline = match result.iter().find(|line| line.ends_with('\n')) {
+                Some(line) if line.ends_with("\r\n") => "\r\n",
+                _ => "\n",
+            };
+            if let Some((_, before_last)) = result.split_last_mut() {
+                for line in before_last.iter_mut().filter(|l| !l.ends_with('\n')) {
+                    line.push_str(newline);
+                }
+            }
             result.concat()
         }
     }
@@ -205,6 +270,227 @@ mod tests {
         // Insertions at the same place
         assert!(hunks_overlap(base, "a\nx\nb\nc\n", "a\ny\nb\nc\n"));
         assert!(!hunks_overlap(base, base, "a\nb\nC\n"));
+    }
+
+    #[test]
+    fn merge_applies_an_addition_both_sides_made_once() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            (
+                "at the end",
+                "a\nb\n",
+                "a\nb\nc\n",
+                "a\nb\nc\nd\n",
+                "a\nb\nc\nd\n",
+            ),
+            (
+                "mid-file",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nc\nd\nb\n",
+                "a\nc\nd\nb\n",
+            ),
+            (
+                "not first",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nx\nc\nd\nb\n",
+                "a\nx\nc\nd\nb\n",
+            ),
+            (
+                "interleaved",
+                "a\n",
+                "a\nc\ne\n",
+                "a\nc\nd\ne\n",
+                "a\nc\nd\ne\n",
+            ),
+            (
+                "fixer adds more",
+                "a\nb\n",
+                "a\nc\nd\nb\n",
+                "a\nc\nb\n",
+                "a\nc\nd\nb\n",
+            ),
+            ("identical", "a\nb\n", "a\nc\nb\n", "a\nc\nb\n", "a\nc\nb\n"),
+            ("empty base", "", "c\n", "c\nd\n", "c\nd\n"),
+            (
+                "with another fixer change",
+                "a\nb\n",
+                "A\nb\nc\n",
+                "a\nb\nc\nd\n",
+                "A\nb\nc\nd\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_every_line_next_to_an_edited_line() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            (
+                "the fixer's bracket stays",
+                "f() {}\n",
+                "f() {\n}\n",
+                "f() {}\ng() {\n}\n",
+                "f() {\n}\ng() {\n}\n",
+            ),
+            (
+                "the worktree's bracket stays",
+                "f(x)\n",
+                "f(\n  x,\n)\n",
+                "f(x)\n)\n",
+                "f(\n  x,\n)\n)\n",
+            ),
+            (
+                "the worktree's statement stays",
+                "a; b;\n",
+                "a;\nb;\n",
+                "a; b;\nb;\n",
+                "a;\nb;\nb;\n",
+            ),
+            (
+                "the worktree splits",
+                "a; b;\n",
+                "a; b;\nb;\n",
+                "a;\nb;\n",
+                "a;\nb;\nb;\n",
+            ),
+            (
+                "the fixer splits and adds punctuation",
+                "long_statement(); b()\n",
+                "long_statement();\nb();\n",
+                "long_statement(); b()\nb();\n",
+                "long_statement();\nb();\nb();\n",
+            ),
+            (
+                "the worktree splits and adds punctuation",
+                "long_statement(); b()\n",
+                "long_statement(); b()\nb();\n",
+                "long_statement();\nb();\n",
+                "long_statement();\nb();\nb();\n",
+            ),
+            (
+                "the fixer splits and adds a statement",
+                "f() {}\n",
+                "f() {\n}\nfoo();\n",
+                "f() {}\ng() {\n}\nfoo();\n",
+                "f() {\n}\nfoo();\ng() {\n}\nfoo();\n",
+            ),
+            (
+                "the fixer splits and changes case",
+                "SELECT long_column FROM t; insert into u values (1)\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t; insert into u values (1)\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\nINSERT INTO u VALUES (1);\n",
+            ),
+            (
+                "the worktree splits and changes case",
+                "SELECT long_column FROM t; insert into u values (1)\n",
+                "SELECT long_column FROM t; insert into u values (1)\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\nINSERT INTO u VALUES (1);\n",
+            ),
+            (
+                "an addition next to an edit",
+                "b\n",
+                "B\nc\n",
+                "b\nc\nd\n",
+                "B\nc\nc\nd\n",
+            ),
+            (
+                "added brackets",
+                "if (x) y\n",
+                "if (x) {\n  y\n}\n",
+                "if (x) y\n}\n",
+                "if (x) {\n  y\n}\n}\n",
+            ),
+            (
+                "inserted before",
+                "a; b;\n",
+                "a;\nb;\n",
+                "a;\na; b;\n",
+                "a;\na;\nb;\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_crlf_line_endings() {
+        let base = "a\r\n";
+        for (fixer, work, merged) in [
+            ("a\r\nc", "a\r\nd\r\n", "a\r\nc\r\nd\r\n"),
+            ("a\r\nc", "a\r\nc\r\nd\r\n", "a\r\nc\r\nd\r\n"),
+        ] {
+            assert_eq!(three_way_merge_hunks(base, Some(fixer), Some(work)), merged);
+        }
+    }
+
+    #[test]
+    fn merge_does_not_join_lines_without_a_final_newline() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            ("different additions", "a\n", "a\nc", "a\nd\n", "a\nc\nd\n"),
+            ("shared addition", "a\n", "a\nc", "a\nc\nd\n", "a\nc\nd\n"),
+            ("fixer removes the newline", "a\n", "a", "a\nd\n", "a\nd\n"),
+            ("no newline at the end", "a\n", "a\nc\n", "a\nd", "a\nc\nd"),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_different_additions_from_both_sides() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            ("at the end", "a\n", "a\nc\n", "a\nd\n", "a\nc\nd\n"),
+            (
+                "mid-file",
+                "a\nb\n",
+                "a\nc\nb\n",
+                "a\nd\nb\n",
+                "a\nd\nc\nb\n",
+            ),
+            (
+                "sharing only some lines",
+                "a\n",
+                "a\nf {\n}\n",
+                "a\ng {\n}\n",
+                "a\nf {\n}\ng {\n}\n",
+            ),
+            (
+                "a blank line inside the other addition",
+                "a\nb\n",
+                "a\n\nb\n",
+                "a\nc\n\nd\nb\n",
+                "a\nc\n\nd\n\nb\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
     }
 
     #[test]
