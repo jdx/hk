@@ -91,3 +91,8 @@ assert_restored() {
     run_generator git 'a' 'a\n' 'a\n'
     assert_restored 'a\n' 'a\n'
 }
+
+@test "stash=git: a bracket from a line the step split stays when unstaged changes add one too" {
+    run_generator git 'f() {}\n' 'f() {\n}\n' 'f() {}\ng() {\n}\n'
+    assert_restored 'f() {\n}\n' 'f() {\n}\ng() {\n}\n'
+}

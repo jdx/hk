@@ -115,18 +115,40 @@ pub fn hunks_overlap(base: &str, fixer: &str, worktree: &str) -> bool {
 /// Whether two lines are equal, whatever ends them: the last line of a file
 /// may have no newline.
 fn same_line(a: &str, b: &str) -> bool {
-    a.strip_suffix('\n').unwrap_or(a) == b.strip_suffix('\n').unwrap_or(b)
+    fn text(line: &str) -> &str {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.strip_suffix('\r').unwrap_or(line)
+    }
+    text(a) == text(b)
 }
 
 fn same_lines(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_line(a, b))
 }
 
+fn has_words(line: &str) -> bool {
+    line.contains(char::is_alphanumeric)
+}
+
+/// Whether `added`, the lines a hunk has beyond the number of `replaced` lines,
+/// are an addition rather than part of the replacement, as when a formatter
+/// splits `f() {}` into `f() {` and `}`. A line whose text was already in the
+/// replaced lines came from them, and one without words does not tell.
+fn is_addition(replaced: &[&str], added: &[String]) -> bool {
+    let squash = |text: &str| -> String { text.split_whitespace().collect() };
+    let replaced = squash(&replaced.concat());
+    added.iter().any(|line| has_words(line))
+        && !added
+            .iter()
+            .map(|line| squash(line))
+            .any(|line| !line.is_empty() && replaced.contains(&line))
+}
+
 /// Whether every line of `lines` is in `other`, in the same order, so that
-/// `other` already makes the addition `lines` makes. Blank lines alone match
-/// almost any text, so they only count at the start of `other`.
+/// `other` already makes the addition `lines` makes. Blank lines and brackets
+/// alone match almost any text, so they only count at the start of `other`.
 fn contains_addition(other: &[String], lines: &[String]) -> bool {
-    if lines.iter().all(|line| line.trim().is_empty()) {
+    if !lines.iter().any(|line| has_words(line)) {
         return other
             .get(..lines.len())
             .is_some_and(|start| same_lines(start, lines));
@@ -139,37 +161,45 @@ fn contains_addition(other: &[String], lines: &[String]) -> bool {
 /// those of `insertion`, right after them, are the same addition: one of them
 /// contains the other. Additions that only share some lines are left alone.
 /// The caller must apply both, `edit` first.
-fn share_addition_after(edit: &mut Hunk, insertion: &mut Hunk) {
+fn share_addition_after(base: &[&str], edit: &mut Hunk, insertion: &mut Hunk) {
     let replaced = edit.end - edit.start;
-    let Some(added) = edit.lines.get(replaced..).filter(|added| !added.is_empty()) else {
+    let Some(added) = edit
+        .lines
+        .get(replaced..)
+        .filter(|added| is_addition(&base[edit.start..edit.end], added))
+    else {
         return;
     };
     if contains_addition(&insertion.lines, added) {
         edit.lines.truncate(replaced);
-    } else if contains_addition(added, &insertion.lines) {
+    } else if insertion.lines.iter().any(|line| has_words(line))
+        && contains_addition(added, &insertion.lines)
+    {
         insertion.lines.clear();
     }
 }
 
 /// Like [`share_addition_after`], for lines added before the lines `edit`
 /// replaces. The caller must apply both, `insertion` first.
-fn share_addition_before(insertion: &mut Hunk, edit: &mut Hunk) {
+fn share_addition_before(base: &[&str], insertion: &mut Hunk, edit: &mut Hunk) {
     let replaced = edit.end - edit.start;
     let count = edit.lines.len().saturating_sub(replaced);
-    if count == 0 {
+    let added = &edit.lines[..count];
+    if !is_addition(&base[edit.start..edit.end], added) {
         return;
     }
-    let added = &edit.lines[..count];
     if contains_addition(&insertion.lines, added) {
         edit.lines.drain(..count);
-    } else if contains_addition(added, &insertion.lines) {
+    } else if insertion.lines.iter().any(|line| has_words(line))
+        && contains_addition(added, &insertion.lines)
+    {
         insertion.lines.clear();
     }
 }
 
 /// Keeps one copy of an addition both sides made when one of them also
 /// changed the line next to it, which puts the addition in the same hunk.
-fn share_additions_next_to_edits(fixer_hunks: &mut [Hunk], work_hunks: &mut [Hunk]) {
+fn share_additions_next_to_edits(base: &[&str], fixer_hunks: &mut [Hunk], work_hunks: &mut [Hunk]) {
     let inserts = |h: &Hunk| h.start == h.end;
     for f in fixer_hunks {
         // The merge drops a fixer hunk that overlaps a worktree one, so lines
@@ -183,9 +213,9 @@ fn share_additions_next_to_edits(fixer_hunks: &mut [Hunk], work_hunks: &mut [Hun
         }
         for w in work_hunks.iter_mut() {
             match (inserts(f), inserts(w)) {
-                (false, true) if w.start == f.end => share_addition_after(f, w),
-                (false, true) if w.start == f.start => share_addition_before(w, f),
-                (true, false) if f.start == w.end => share_addition_after(w, f),
+                (false, true) if w.start == f.end => share_addition_after(base, f, w),
+                (false, true) if w.start == f.start => share_addition_before(base, w, f),
+                (true, false) if f.start == w.end => share_addition_after(base, w, f),
                 _ => {}
             }
         }
@@ -215,7 +245,7 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
             let mut wi = 0usize;
             let mut fixer_hunks = diff_hunks(base, f, HunkSource::Fixer);
             let mut work_hunks = diff_hunks(base, w, HunkSource::Worktree);
-            share_additions_next_to_edits(&mut fixer_hunks, &mut work_hunks);
+            share_additions_next_to_edits(&a, &mut fixer_hunks, &mut work_hunks);
 
             while fi < fixer_hunks.len() || wi < work_hunks.len() {
                 while fi < fixer_hunks.len() && fixer_hunks[fi].start < idx {
@@ -289,9 +319,13 @@ pub fn three_way_merge_hunks(base: &str, fixer: Option<&str>, worktree: Option<&
                 result.extend(a[idx..].iter().map(|s| (*s).to_string()));
             }
             // A last line without a newline may now have lines after it
+            let newline = match result.iter().find(|line| line.ends_with('\n')) {
+                Some(line) if line.ends_with("\r\n") => "\r\n",
+                _ => "\n",
+            };
             if let Some((_, before_last)) = result.split_last_mut() {
                 for line in before_last.iter_mut().filter(|l| !l.ends_with('\n')) {
-                    line.push('\n');
+                    line.push_str(newline);
                 }
             }
             result.concat()
@@ -455,6 +489,73 @@ mod tests {
                 merged,
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_every_line_when_an_edit_splits_a_line() {
+        // (name, base, fixer, worktree, merged)
+        let cases = [
+            (
+                "the fixer's bracket stays",
+                "f() {}\n",
+                "f() {\n}\n",
+                "f() {}\ng() {\n}\n",
+                "f() {\n}\ng() {\n}\n",
+            ),
+            (
+                "the worktree's bracket stays",
+                "f(x)\n",
+                "f(\n  x,\n)\n",
+                "f(x)\n)\n",
+                "f(\n  x,\n)\n)\n",
+            ),
+            (
+                "the worktree's statement stays",
+                "a; b;\n",
+                "a;\nb;\n",
+                "a; b;\nb;\n",
+                "a;\nb;\nb;\n",
+            ),
+            (
+                "the worktree splits",
+                "a; b;\n",
+                "a; b;\nb;\n",
+                "a;\nb;\n",
+                "a;\nb;\nb;\n",
+            ),
+            (
+                "added brackets",
+                "if (x) y\n",
+                "if (x) {\n  y\n}\n",
+                "if (x) y\n}\n",
+                "if (x) {\n  y\n}\n}\n",
+            ),
+            (
+                "inserted before",
+                "a; b;\n",
+                "a;\nb;\n",
+                "a;\na; b;\n",
+                "a;\na;\nb;\n",
+            ),
+        ];
+        for (name, base, fixer, work, merged) in cases {
+            assert_eq!(
+                three_way_merge_hunks(base, Some(fixer), Some(work)),
+                merged,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_keeps_crlf_line_endings() {
+        let base = "a\r\n";
+        for (fixer, work, merged) in [
+            ("a\r\nc", "a\r\nd\r\n", "a\r\nc\r\nd\r\n"),
+            ("a\r\nc", "a\r\nc\r\nd\r\n", "a\r\nc\r\nd\r\n"),
+        ] {
+            assert_eq!(three_way_merge_hunks(base, Some(fixer), Some(work)), merged);
         }
     }
 
