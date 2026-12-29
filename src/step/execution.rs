@@ -557,7 +557,9 @@ impl Step {
                                 // files go to staging like any fixer's.
                                 if step.check_is_fix() && !matches!(job.status, StepJobStatus::Pending)
                                 {
-                                    ran_fix.store(true, Ordering::Relaxed);
+                                    if !step.skipped_for_deleted_files(&job) {
+                                        ran_fix.store(true, Ordering::Relaxed);
+                                    }
                                     return Ok(job.files.clone());
                                 }
                                 return Ok(vec![]);
@@ -898,9 +900,7 @@ impl Step {
                     ctx.hook_ctx.inc_completed_jobs(1);
                     if !matches!(job.status, StepJobStatus::Pending) {
                         files_to_return.extend(job.files.clone());
-                        // A step with file filters is skipped when its files
-                        // were all deleted before it could run.
-                        if !job.files.is_empty() || !step.has_filters() {
+                        if !step.skipped_for_deleted_files(&job) {
                             ran_fix.store(true, Ordering::Relaxed);
                         }
                     }

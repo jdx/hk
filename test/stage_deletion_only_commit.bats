@@ -115,3 +115,54 @@ D  input/b"
     assert_output " M generated.txt
 D  input/b"
 }
+
+# "format" waits for "remove", which deletes the only file it would fix.
+# Its fix never runs, so the edit to other.txt is the user's own.
+fix_skipped_after_deletion() {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+  ["fix"] {
+    fix = true
+    stage = true
+    steps {
+      ["remove"] {
+        glob = "a.txt"
+        fix = "rm a.txt"
+        stage = List("none")
+      }
+      ["format"] {
+        glob = "a.txt"
+        depends = "remove"
+        $1
+        stage = List("other.txt")
+      }
+    }
+  }
+}
+EOF
+    echo a > a.txt
+    echo original > other.txt
+    git add .
+    git commit -m "init"
+    echo changed > a.txt
+    echo edited > other.txt
+
+    run hk run fix -v
+    assert_success
+    assert_output --partial "all files deleted before execution"
+
+    run git status --porcelain
+    assert_success
+    assert_output " D a.txt
+ M other.txt"
+}
+
+@test "a fix skipped because its files were deleted stages nothing" {
+    fix_skipped_after_deletion 'fix = "echo ran >> {{files}}"'
+}
+
+@test "a check that is also the fix, skipped because its files were deleted, stages nothing" {
+    fix_skipped_after_deletion 'check = "echo ran >> {{files}}"
+        fix = "echo ran >> {{files}}"'
+}

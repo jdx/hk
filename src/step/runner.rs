@@ -251,6 +251,12 @@ impl Step {
         (self.command_field(command) == "check").then_some(format)
     }
 
+    /// Whether `job`, once started, runs no command because its files were all
+    /// deleted while it waited. A step without file filters runs regardless.
+    pub(super) fn skipped_for_deleted_files(&self, job: &StepJob) -> bool {
+        job.files.is_empty() && self.has_filters()
+    }
+
     async fn run_command(&self, ctx: &StepContext, job: &mut StepJob) -> Result<()> {
         if ctx.hook_ctx.failed.is_cancelled() {
             trace!("{self}: skipping step due to previous failure");
@@ -314,7 +320,7 @@ impl Step {
         // Use symlink_metadata to check if the path exists as a file/symlink (even if broken)
         crate::par::retain(&mut job.files, |f| f.symlink_metadata().is_ok());
         // Skip this job if all files were deleted
-        if job.files.is_empty() && self.has_filters() {
+        if self.skipped_for_deleted_files(job) {
             debug!("{self}: all files deleted before execution");
             self.mark_skipped(ctx, &SkipReason::NoFilesToProcess)?;
             return Ok(());
