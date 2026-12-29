@@ -31,6 +31,7 @@ SHELL_EXPANSIONS = {
     "$second_effect": "write",
     "$oversized": "x",
     "$step_exclude": 'exclude = List("vendor")',
+    "$step_body": 'fix = "true"',
     "$stash_method": "git",
     "$method": "git",
     "$(pwd)": "/tmp/hk-apple-pkl",

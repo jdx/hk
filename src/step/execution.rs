@@ -21,6 +21,7 @@ use jdx_err::WrapErr;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
@@ -509,8 +510,14 @@ impl Step {
         let all_job_files: IndexSet<PathBuf> =
             jobs.iter().flat_map(|j| j.files.iter().cloned()).collect();
 
+        // Set when a job ran its fix. The files jobs return don't tell: a step
+        // without file filters also runs with no files, as for a commit that
+        // only deletes files, and can still change files that `stage` names.
+        let ran_fix = Arc::new(AtomicBool::new(false));
+
         let mut set = tokio::task::JoinSet::new();
         for job in jobs {
+            let ran_fix = ran_fix.clone();
             let ctx = ctx.clone();
             let step = job.step.clone();
             let mut job = job;
@@ -550,6 +557,13 @@ impl Step {
                                 // files go to staging like any fixer's.
                                 if step.check_is_fix() && !matches!(job.status, StepJobStatus::Pending)
                                 {
+                                    // `check_diff` or `check_list_files` runs in
+                                    // place of the check, and is not the fix.
+                                    if matches!(check_first_cmd, Some(CheckFirstCmd::Check(_)))
+                                        && !step.skipped_for_deleted_files(&job)
+                                    {
+                                        ran_fix.store(true, Ordering::Relaxed);
+                                    }
                                     return Ok(job.files.clone());
                                 }
                                 return Ok(vec![]);
@@ -814,6 +828,7 @@ impl Step {
                                                     );
                                                 }
                                                 ctx.hook_ctx.inc_completed_jobs(1);
+                                                ran_fix.store(true, Ordering::Relaxed);
                                                 return Ok(applied_files);
                                             }
                                             Ok(false) => {
@@ -889,6 +904,9 @@ impl Step {
                     ctx.hook_ctx.inc_completed_jobs(1);
                     if !matches!(job.status, StepJobStatus::Pending) {
                         files_to_return.extend(job.files.clone());
+                        if !step.skipped_for_deleted_files(&job) {
+                            ran_fix.store(true, Ordering::Relaxed);
+                        }
                     }
                     result?;
                     last_job = Some(job);
@@ -963,11 +981,16 @@ impl Step {
                 }
             };
         let actual_job_files: IndexSet<PathBuf> = job_files.into_iter().flatten().collect();
-        // Skip staging if no jobs actually processed any files (e.g., all jobs skipped by condition)
-        if non_skip_jobs > 0
-            && !actual_job_files.is_empty()
-            && matches!(ctx.hook_ctx.run_type, RunType::Fix)
-        {
+        // Skip staging if no job ran its fix (e.g., all jobs skipped by condition).
+        // Without job files there is only something to stage if explicit `stage`
+        // patterns name it; the default stages the job's own files.
+        let stages_patterns = self
+            .stage
+            .as_ref()
+            .is_some_and(|stage| *stage != *DEFAULT_STAGE);
+        let staging_needed =
+            !actual_job_files.is_empty() || (stages_patterns && ran_fix.load(Ordering::Relaxed));
+        if non_skip_jobs > 0 && staging_needed && matches!(ctx.hook_ctx.run_type, RunType::Fix) {
             self.stage_files(&ctx, &all_job_files, &actual_job_files)
                 .await?;
         }
