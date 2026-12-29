@@ -1,6 +1,6 @@
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressStatus};
-use eyre::Context;
 use indexmap::{IndexMap, IndexSet};
+use jdx_err::Context;
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
 use tokio_util::sync::CancellationToken;
@@ -83,11 +83,11 @@ pub(crate) fn cancelled_by_user(hook_ctx: &HookContext) -> bool {
 /// failed. A step ends cancelled, never errored, and is never listed among the
 /// failed steps. Anything else, including a real failure that happened before
 /// the cancel, is an ordinary failure.
-pub(crate) fn is_cancelled_run_error(hook_ctx: &HookContext, err: &eyre::Report) -> bool {
+pub(crate) fn is_cancelled_run_error(hook_ctx: &HookContext, err: &jdx_err::Report) -> bool {
     cancellation_error(&hook_ctx.failed, err)
 }
 
-fn cancellation_error(failed: &CancellationToken, err: &eyre::Report) -> bool {
+fn cancellation_error(failed: &CancellationToken, err: &jdx_err::Report) -> bool {
     failed.is_cancelled() && crate::error::is_cancellation(err)
 }
 
@@ -105,7 +105,7 @@ fn cancellation_error(failed: &CancellationToken, err: &eyre::Report) -> bool {
 pub(crate) fn settle_joined_jobs<T>(
     hook_ctx: &HookContext,
     joined: Result<T>,
-    is_allowed: impl Fn(&eyre::Report) -> bool,
+    is_allowed: impl Fn(&jdx_err::Report) -> bool,
 ) -> Result<Option<T>> {
     settle(
         &hook_ctx.failed,
@@ -119,7 +119,7 @@ fn settle<T>(
     failed: &CancellationToken,
     aborted: &AtomicBool,
     joined: Result<T>,
-    is_allowed: impl Fn(&eyre::Report) -> bool,
+    is_allowed: impl Fn(&jdx_err::Report) -> bool,
 ) -> Result<Option<T>> {
     let user = user_cancelled(failed, aborted);
     match joined {
@@ -346,7 +346,7 @@ impl StepGroup {
         // only cancelled (a dependent that never started) can report before the
         // step whose command was killed, so wait for the rest and let a more
         // specific error, or the cancelled command's own, come first.
-        let mut cancelled: Option<eyre::Report> = None;
+        let mut cancelled: Option<jdx_err::Report> = None;
         while let Some(res) = set.join_next().await {
             match res {
                 Ok(Ok(())) => {}
@@ -577,8 +577,8 @@ mod tests {
     #[test]
     fn only_a_cancellation_under_a_cancelled_run_is_a_cancellation() {
         let failed = CancellationToken::new();
-        let cancelled = || eyre::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60");
-        let failure = || eyre::eyre!("tool exited 1");
+        let cancelled = || jdx_err::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60");
+        let failure = || jdx_err::err!("tool exited 1");
         // Nothing cancelled the run: even a cancellation-shaped error is not one.
         assert!(!cancellation_error(&failed, &cancelled()));
         assert!(!cancellation_error(&failed, &failure()));
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn user_cancel_decides_the_outcome_whatever_the_jobs_reported() {
-        let allowed = |e: &eyre::Report| e.to_string() == "allowed";
+        let allowed = |e: &jdx_err::Report| e.to_string() == "allowed";
         let token = |cancelled| {
             let t = CancellationToken::new();
             if cancelled {
@@ -619,7 +619,7 @@ mod tests {
         let err = settle(
             &token(false),
             &none,
-            Err::<i32, _>(eyre::eyre!("allowed")),
+            Err::<i32, _>(jdx_err::err!("allowed")),
             allowed,
         )
         .unwrap_err();
@@ -630,7 +630,7 @@ mod tests {
         let err = settle(
             &token(true),
             &none,
-            Err::<i32, _>(eyre::eyre!("allowed")),
+            Err::<i32, _>(jdx_err::err!("allowed")),
             allowed,
         )
         .unwrap_err();
@@ -639,7 +639,7 @@ mod tests {
         let err = settle(
             &token(true),
             &none,
-            Err::<i32, _>(eyre::eyre!("real")),
+            Err::<i32, _>(jdx_err::err!("real")),
             allowed,
         )
         .unwrap_err();
@@ -653,7 +653,7 @@ mod tests {
         let err = settle(
             &token(true),
             &aborted,
-            Err::<i32, _>(eyre::eyre!("allowed")),
+            Err::<i32, _>(jdx_err::err!("allowed")),
             allowed,
         )
         .unwrap_err();

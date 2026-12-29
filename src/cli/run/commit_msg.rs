@@ -29,7 +29,7 @@ impl CommitMsg {
         match self.commit_msg_file.take() {
             Some(file) => {
                 if self.hook.from_ref.is_some() || self.hook.to_ref.is_some() || self.hook.pr {
-                    return Err(eyre::eyre!(
+                    return Err(jdx_err::err!(
                         "`--from-ref`, `--to-ref` and `--pr` run the hook for each commit in a range and cannot be combined with a commit message file"
                     ));
                 }
@@ -43,7 +43,7 @@ impl CommitMsg {
         let hook = &self.hook;
         hook.validate_json()?;
         if hook.from_ref.is_none() && !hook.pr {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "pass a commit message file, or `--from-ref` or `--pr` to run the hook for each commit in a range"
             ));
         }
@@ -56,7 +56,7 @@ impl CommitMsg {
             || (hook.json && (hook.plan || hook.why.is_some()))
             || Settings::cli_output_format() != OutputFormat::Human
         {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "`--sarif`, `--junit-xml`, `--gitlab-code-quality`, `--format` and `--json` are not supported when running commit-msg for a ref range"
             ));
         }
@@ -68,7 +68,9 @@ impl CommitMsg {
             .is_some_and(|r| r.trim().is_empty())
             || hook.to_ref.as_deref().is_some_and(|r| r.trim().is_empty())
         {
-            return Err(eyre::eyre!("`--from-ref` and `--to-ref` must not be empty"));
+            return Err(jdx_err::err!(
+                "`--from-ref` and `--to-ref` must not be empty"
+            ));
         }
         let from = match &hook.from_ref {
             Some(from) => from.clone(),
@@ -85,7 +87,7 @@ impl CommitMsg {
                 // would skip every pushed commit.
                 let current = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
                 if !known && base == format!("origin/{}", current.trim()) {
-                    return Err(eyre::eyre!(
+                    return Err(jdx_err::err!(
                         "cannot tell which branch `--pr` should compare against (it resolved to `{base}`, the current branch); pass `--from-ref` or set `default_branch` in hk.pkl"
                     ));
                 }
@@ -133,7 +135,7 @@ async fn run_for_file(mut hook: HookOptions, file: &std::path::Path) -> Result<(
 fn git(args: &[&str]) -> Result<String> {
     let out = Command::new("git").args(args).output()?;
     if !out.status.success() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "git {} failed: {}",
             args.join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
@@ -166,7 +168,7 @@ fn commit_message(sha: &str) -> Result<Vec<u8>> {
         ])
         .output()?;
     if !out.status.success() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "git show failed for {sha}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ));

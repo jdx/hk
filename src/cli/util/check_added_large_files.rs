@@ -41,7 +41,7 @@ impl CheckAddedLargeFiles {
         }
 
         if found_large {
-            return Err(eyre::eyre!("Large files found"));
+            return Err(jdx_err::err!("Large files found"));
         }
 
         Ok(())

@@ -14,9 +14,9 @@ use crate::settings::Settings;
 use crate::stash_journal::{self, Action, StashKind};
 use crate::ui::style;
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressStatus};
-use eyre::{WrapErr, eyre};
 use git2::{Diff, ErrorCode, Repository, StatusOptions, StatusShow};
 use itertools::Itertools;
+use jdx_err::{WrapErr, err};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
@@ -107,7 +107,7 @@ pub fn resolve_commit(rev: &str) -> Result<Option<String>> {
         )),
         // With --quiet: `rev` is absent or is not a commit.
         Some(1) => Ok(None),
-        _ => Err(eyre!(
+        _ => Err(err!(
             "Failed to resolve '{rev}': {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )),
@@ -226,7 +226,7 @@ fn restore_operation_state(state: OperationState) -> Result<()> {
     if failed.is_empty() {
         Ok(())
     } else {
-        Err(eyre!(
+        Err(err!(
             "failed to restore the state of the operation in progress that the stash deleted: {}",
             failed.join("; ")
         ))
@@ -560,7 +560,7 @@ impl StashedChanges {
 
 /// The entries of `tree` and all its subtrees.
 fn read_tree(tree: &str) -> Result<std::collections::HashMap<PathBuf, TreeEntry>> {
-    let unexpected = || eyre!("unexpected git ls-tree output for {tree}");
+    let unexpected = || err!("unexpected git ls-tree output for {tree}");
     let mut entries = std::collections::HashMap::new();
     for record in git_read_bytes(["ls-tree", "-r", "-t", "-z", "--full-tree", tree])?
         .split(|&b| b == 0)
@@ -653,7 +653,7 @@ fn hash_worktree_files(
         let output = String::from_utf8(git_read_bytes(args)?)?;
         let objects = output.lines().collect_vec();
         if objects.len() != chunk.len() {
-            return Err(eyre!("unexpected git hash-object output"));
+            return Err(err!("unexpected git hash-object output"));
         }
         for (path, object) in chunk.into_iter().zip(objects) {
             hashes.insert(PathBuf::from(path), object.to_string());
@@ -696,7 +696,7 @@ fn stashed_changes(stash_ref: &str) -> Result<StashedChanges> {
             .map_or(true, |value| value.trim() != "false"),
         ..Default::default()
     };
-    let unexpected = || eyre!("unexpected git diff output for {stash_ref}");
+    let unexpected = || err!("unexpected git diff output for {stash_ref}");
     let index = format!("{stash_ref}^2");
     let raw = git_read_bytes([
         "diff",
@@ -1243,7 +1243,7 @@ impl Git {
             let cwd = std::env::current_dir()?;
             xx::file::find_up(&cwd, &[".git"])
                 .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-                .ok_or(eyre!("failed to find git repository"))?
+                .ok_or(err!("failed to find git repository"))?
         };
         // Always cd into the work tree root so libgit2 and shell-git return
         // relative paths that resolve against the correct directory.
@@ -2315,7 +2315,7 @@ impl Git {
                         break;
                     }
                     code => {
-                        return Err(eyre!(
+                        return Err(err!(
                             "git diff failed while checking stash pathspec with exit code {code:?}"
                         ));
                     }
@@ -2603,7 +2603,7 @@ impl Git {
             format!("failed to add intent-to-add files back to the index; their contents are kept in {stash_ref}")
         })?;
         if removed && !occupied.is_empty() {
-            return Err(eyre!(
+            return Err(err!(
                 "steps created {}, which were intent-to-add files; their contents before the hook are kept in {stash_ref}",
                 occupied.iter().map(display_path).join(", ")
             ));
@@ -2914,7 +2914,7 @@ impl Git {
                                 self.stash = None;
                                 self.stash_commit = None;
                                 self.intent_to_add = None;
-                                return Err(eyre!(
+                                return Err(err!(
                                     "intent-to-add stash {} holds paths that are not valid UTF-8; restore it with `git stash apply {}`",
                                     entry.commit,
                                     entry.commit
@@ -2987,7 +2987,7 @@ impl Git {
                 // worktrees and processes, so positions move and other entries
                 // may be named alike. Everything below reads that commit.
                 let Some(stash_ref) = self.stash_commit.clone() else {
-                    return Err(eyre!(
+                    return Err(err!(
                         "hk did not record the commit of its stash entry, so it restored nothing and left every stash entry alone; your unstaged changes are in `git for-each-ref refs/hk/stash`"
                     ));
                 };
@@ -3002,7 +3002,7 @@ impl Git {
                     };
                     self.stash_commit = None;
                     self.saved_worktree = None;
-                    return Err(eyre!(
+                    return Err(err!(
                         "hk's stash entry {stash_ref} is no longer in hk's stash entries ({STASH_REF_PREFIX}) or the stash list; something else deleted, dropped or popped it. hk restored nothing and left every stash entry alone.{recover}"
                     ));
                 };
@@ -3469,7 +3469,7 @@ impl Git {
                         match fields.as_slice() {
                             [_, "blob", object] => read_text(object),
                             [_, "tree" | "commit", _] => Ok(None),
-                            _ => Err(eyre!("unexpected git ls-tree output for {tree}")),
+                            _ => Err(err!("unexpected git ls-tree output for {tree}")),
                         }
                     };
                     // Existing inputs must be readable, even when their binary
@@ -3706,7 +3706,7 @@ impl Git {
                     error!(
                         "hk restored the other stashed changes, so `git stash pop` or `git stash apply` would apply those twice. Compare with `git stash show -p --include-untracked {stash_ref}`, and run `{drop}` only once every path above is recovered."
                     );
-                    return Err(eyre!(
+                    return Err(err!(
                         "Stash restoration failed - stash preserved at {stash_label}"
                     ));
                 } else if restoration_failed {
@@ -3724,7 +3724,7 @@ impl Git {
                         );
                     }
                     // Keep the stash around and return an error
-                    return Err(eyre!(
+                    return Err(err!(
                         "Stash restoration failed - stash preserved at {stash_label}"
                     ));
                 } else {
@@ -3871,10 +3871,10 @@ impl Git {
 
 /// `err`, together with any failure of restoring intent-to-add files that
 /// followed it: each names where its contents are kept.
-fn with_restore_error(err: eyre::Report, restore: Result<()>) -> eyre::Report {
+fn with_restore_error(err: jdx_err::Report, restore: Result<()>) -> jdx_err::Report {
     match restore {
         Ok(()) => err,
-        Err(restore_err) => eyre!("{err:#}\n{restore_err:#}"),
+        Err(restore_err) => err!("{err:#}\n{restore_err:#}"),
     }
 }
 
@@ -4078,7 +4078,7 @@ fn drop_stash_commit(hash: &str) -> Result<()> {
     for _ in 0..3 {
         let entries = stash_entries()?;
         let Some(name) = stash_name_in(&entries, hash) else {
-            return Err(eyre!(
+            return Err(err!(
                 "stash entry {hash} is no longer in the stash list, so hk left every stash entry alone"
             ));
         };
@@ -4089,7 +4089,7 @@ fn drop_stash_commit(hash: &str) -> Result<()> {
         }
         // The position named another entry by then
         let Some(dropped) = dropped else {
-            return Err(eyre!(
+            return Err(err!(
                 "git dropped a stash entry at {name} but did not say which, so hk cannot tell it was its own entry {hash}; check `git for-each-ref refs/hk/stash`"
             ));
         };
@@ -4103,13 +4103,13 @@ fn drop_stash_commit(hash: &str) -> Result<()> {
             store = store.args(["-m", subject.as_str()]);
         }
         if let Err(err) = store.arg(&dropped).run() {
-            return Err(eyre!(
+            return Err(err!(
                 "hk dropped stash entry {dropped}, which is not its own, because another process changed the stash at the same time, and could not put it back ({err}). Restore it with `git stash store {dropped}`"
             ));
         }
         debug!("stash {name} changed under hk; put back {dropped} and trying again");
     }
-    Err(eyre!(
+    Err(err!(
         "the stash kept changing, so hk left its own entry {hash} in the stash list; delete it with `git update-ref -d` once you have checked it"
     ))
 }
@@ -4149,7 +4149,7 @@ fn git_rev_exists(rev: &str) -> Result<bool> {
         // spawn failure above) is a real error, not evidence the rev is missing.
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(eyre!(
+        _ => Err(err!(
             "Failed to check rev '{rev}': {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )),
@@ -4165,9 +4165,9 @@ fn git_merge_base(from_ref: &str, to_ref: &str) -> Result<Option<String>> {
     match output.status.code() {
         Some(0) => String::from_utf8(output.stdout)
             .map(Some)
-            .map_err(|err| eyre!("git merge-base output is not valid UTF-8: {err}")),
+            .map_err(|err| err!("git merge-base output is not valid UTF-8: {err}")),
         Some(1) => Ok(None),
-        _ => Err(eyre!(
+        _ => Err(err!(
             "Failed to find merge base: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )),
@@ -4592,7 +4592,7 @@ fn read_status_libgit2(
 
 /// libgit2 cannot read some index formats git writes, such as a split index
 /// (`core.splitIndex`, whose `link` extension it rejects).
-fn libgit2_cannot_read_index(err: &eyre::Report) -> bool {
+fn libgit2_cannot_read_index(err: &jdx_err::Report) -> bool {
     err.chain()
         .filter_map(|e| e.downcast_ref::<git2::Error>())
         .any(|e| e.class() == git2::ErrorClass::Index)
@@ -4617,7 +4617,7 @@ struct SkippedPaths {
 /// not valid UTF-8 and recording them in `skipped`.
 fn parse_porcelain_status(output: &[u8], skipped: &mut SkippedPaths) -> Result<Vec<StatusEntry>> {
     let malformed = |line: &[u8]| {
-        eyre!(
+        err!(
             "unexpected git status entry: {}",
             String::from_utf8_lossy(line)
         )
@@ -4735,7 +4735,7 @@ fn ensure_checkout_keeps_files(paths: &[PathBuf], removed_first: &HashSet<PathBu
         if lost.starts_with(path) && is_gitlink(path)? {
             continue;
         }
-        return Err(eyre!(
+        return Err(err!(
             "cannot stash unstaged changes: restoring {} would delete {}, which is not stashed. Move it out of the way and try again",
             display_path(path),
             display_path(&lost),
@@ -4902,10 +4902,10 @@ mod tests {
 
     #[test]
     fn test_restore_error_is_reported_with_the_original_error() {
-        let err = with_restore_error(eyre!("stash failed"), Ok(()));
+        let err = with_restore_error(err!("stash failed"), Ok(()));
         assert_eq!(format!("{err:#}"), "stash failed");
-        let restore_err = Err(eyre!("kept in stash@{{1}}").wrap_err("failed to restore"));
-        let err = with_restore_error(eyre!("stash failed"), restore_err);
+        let restore_err = Err(err!("kept in stash@{{1}}").wrap_err("failed to restore"));
+        let err = with_restore_error(err!("stash failed"), restore_err);
         assert_eq!(
             format!("{err}"),
             "stash failed\nfailed to restore: kept in stash@{1}"

@@ -79,7 +79,7 @@ fn check_conventional_commit(
             || parse_commit_title(line, allowed_types, allowed_scopes).is_ok()
     });
     let Some(title) = title else {
-        return Err(eyre::eyre!("Empty commit message"));
+        return Err(jdx_err::err!("Empty commit message"));
     };
     let mut lines = lines.filter(|line| !is_comment_line(line, comment));
 
@@ -91,7 +91,7 @@ fn check_conventional_commit(
     if let Some(max) = max_header_length {
         let len = title.chars().count();
         if len > max {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "Header is too long: {len} characters, but the maximum is {max}"
             ));
         }
@@ -99,7 +99,7 @@ fn check_conventional_commit(
 
     // Per conventional commit spec: "The body MUST begin one blank line after the description."
     if lines.next().is_some_and(|line| !line.trim().is_empty()) {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "The body must begin one blank line after the description"
         ));
     }
@@ -193,15 +193,15 @@ fn parse_commit_title(
 
     // Ensure commit type is provided and isn't an empty string
     let Some(prefix) = parts.next() else {
-        return Err(eyre::eyre!("Missing commit type"));
+        return Err(jdx_err::err!("Missing commit type"));
     };
     if prefix.is_empty() {
-        return Err(eyre::eyre!("Missing commit type"));
+        return Err(jdx_err::err!("Missing commit type"));
     }
 
     let mut type_and_scope = prefix.trim_end_matches('!').splitn(2, '(');
     let Some(commit_type) = type_and_scope.next() else {
-        return Err(eyre::eyre!("Missing commit type"));
+        return Err(jdx_err::err!("Missing commit type"));
     };
 
     if !check_commit_type(commit_type, allowed_types) {
@@ -214,11 +214,11 @@ fn parse_commit_title(
             } else {
                 allowed_types.first().map_or("fix", String::as_str)
             };
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "Invalid commit type: '{commit_type}'. Start the title with a type, as in '<type>(<scope>): <description>' (for example '{example}: handle empty input'). Allowed types: {allowed}"
             ));
         }
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "Invalid commit type: '{commit_type}'. Allowed types: {allowed}"
         ));
     }
@@ -229,20 +229,20 @@ fn parse_commit_title(
         // `(`, so it must end with `)`, be non-empty inside, and contain no further
         // parentheses.
         let Some(inner) = scope.strip_suffix(')') else {
-            return Err(eyre::eyre!("Invalid scope, missing closing parentheses"));
+            return Err(jdx_err::err!("Invalid scope, missing closing parentheses"));
         };
         if inner.is_empty() {
-            return Err(eyre::eyre!("Invalid scope, empty scope"));
+            return Err(jdx_err::err!("Invalid scope, empty scope"));
         }
         if inner.contains('(') || inner.contains(')') {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "Invalid scope, unexpected parentheses after closing parenthesis"
             ));
         }
         if let Some(allowed_scopes) = allowed_scopes
             && !allowed_scopes.iter().any(|scope| scope == inner)
         {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "Invalid commit scope: '{inner}'. Allowed scopes: {}. Commits without a scope are also allowed",
                 allowed_scopes.join(", ")
             ));
@@ -251,17 +251,17 @@ fn parse_commit_title(
 
     // Ensure description has been provided and isn't an empty string
     let Some(description) = parts.next() else {
-        return Err(eyre::eyre!("Missing description"));
+        return Err(jdx_err::err!("Missing description"));
     };
     if description.strip_prefix(' ').unwrap_or_default().is_empty() {
-        return Err(eyre::eyre!("Missing description"));
+        return Err(jdx_err::err!("Missing description"));
     }
 
     Ok(false)
 }
 
 fn check_commit_type(commit_type: &str, allowed_types: &[String]) -> bool {
-    allowed_types.contains(&commit_type.to_string())
+    allowed_types.iter().any(|i| i == commit_type)
 }
 
 #[cfg(test)]

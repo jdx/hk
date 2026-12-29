@@ -1,5 +1,5 @@
 use crate::Result;
-use eyre::bail;
+use jdx_err::bail;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

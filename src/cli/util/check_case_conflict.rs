@@ -38,7 +38,7 @@ impl CheckCaseConflict {
                     println!("  {}", file.display());
                 }
             }
-            return Err(eyre::eyre!("Case conflicts found in file paths"));
+            return Err(jdx_err::err!("Case conflicts found in file paths"));
         }
 
         Ok(())

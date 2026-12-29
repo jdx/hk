@@ -22,7 +22,7 @@ impl PythonDebugStatements {
         }
 
         if found_debug {
-            return Err(eyre::eyre!("Debug statements found in Python files"));
+            return Err(jdx_err::err!("Debug statements found in Python files"));
         }
 
         Ok(())

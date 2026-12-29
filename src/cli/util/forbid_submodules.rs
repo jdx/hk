@@ -26,7 +26,7 @@ impl ForbidSubmodules {
         println!("To fix this, run `git rm <submodule>`.");
         println!("Also check `.gitmodules` for any unintended entries.");
 
-        Err(eyre::eyre!("Submodules found"))
+        Err(jdx_err::err!("Submodules found"))
     }
 }
 
@@ -45,7 +45,7 @@ fn find_submodules(paths: &[PathBuf]) -> Result<Vec<String>> {
 
     let output = Command::new("git").args(&args).output()?;
     if !output.status.success() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "git ls-files failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));

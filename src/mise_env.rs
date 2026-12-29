@@ -50,7 +50,7 @@ async fn fetch(dir: &Path) -> Result<IndexMap<String, String>> {
         .output()
         .await?;
     if !output.status.success() {
-        eyre::bail!(
+        jdx_err::bail!(
             "mise env exited with {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()

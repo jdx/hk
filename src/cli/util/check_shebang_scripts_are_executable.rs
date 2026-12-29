@@ -55,7 +55,7 @@ impl CheckShebangScriptsAreExecutable {
                 }
             }
             println!("If not, remove the shebang.");
-            return Err(eyre::eyre!("Non-executable files with shebangs found"));
+            return Err(jdx_err::err!("Non-executable files with shebangs found"));
         }
 
         Ok(())

@@ -112,7 +112,7 @@ fn validate_input_line(line: &str) -> Result<(), RejectionReason> {
 impl PrePush {
     pub async fn run(mut self) -> Result<()> {
         if self.hook.reads_file_list_from_stdin() {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "--files0-from - cannot be used with pre-push because the hook reads refs from stdin"
             ));
         }

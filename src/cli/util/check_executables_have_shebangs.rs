@@ -25,7 +25,7 @@ impl CheckExecutablesHaveShebangs {
         }
 
         if found_issues {
-            return Err(eyre::eyre!("Executable files without shebangs found"));
+            return Err(jdx_err::err!("Executable files without shebangs found"));
         }
 
         Ok(())

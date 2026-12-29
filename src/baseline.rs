@@ -162,7 +162,7 @@ impl Baseline {
     pub fn parse(text: &str) -> Result<Self> {
         let file: File = serde_json::from_str(text)?;
         if file.version != VERSION {
-            eyre::bail!(
+            jdx_err::bail!(
                 "unsupported baseline version {} (this hk reads version {VERSION})",
                 file.version
             );
@@ -178,14 +178,14 @@ impl Baseline {
             let count: &mut usize = entries.entry(key).or_default();
             *count = count
                 .checked_add(entry.count)
-                .ok_or_else(|| eyre::eyre!("finding counts are too large"))?;
+                .ok_or_else(|| jdx_err::err!("finding counts are too large"))?;
         }
         let baseline = Self { entries };
         baseline
             .entries
             .values()
             .try_fold(0usize, |sum, count| sum.checked_add(*count))
-            .ok_or_else(|| eyre::eyre!("finding counts are too large"))?;
+            .ok_or_else(|| jdx_err::err!("finding counts are too large"))?;
         Ok(baseline)
     }
 
@@ -212,9 +212,9 @@ impl Baseline {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::parse(&text)
                 .map(Some)
-                .map_err(|err| eyre::eyre!("failed to read baseline {}: {err}", path.display())),
+                .map_err(|err| jdx_err::err!("failed to read baseline {}: {err}", path.display())),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(eyre::eyre!(
+            Err(err) => Err(jdx_err::err!(
                 "failed to read baseline {}: {err}",
                 path.display()
             )),
@@ -230,7 +230,7 @@ impl Baseline {
             .values()
             .try_fold(0usize, |sum, count| sum.checked_add(*count))
             .ok_or_else(|| {
-                eyre::eyre!(
+                jdx_err::err!(
                     "failed to write baseline {}: finding counts are too large",
                     path.display()
                 )
@@ -274,7 +274,7 @@ impl Baseline {
             let _ = temp.keep();
             Ok(())
         };
-        write().map_err(|err| eyre::eyre!("failed to write baseline {}: {err}", path.display()))
+        write().map_err(|err| jdx_err::err!("failed to write baseline {}: {err}", path.display()))
     }
 
     pub fn total(&self) -> usize {

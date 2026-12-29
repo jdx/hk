@@ -21,7 +21,7 @@ impl CheckPortableFilenames {
                 println!("{}: {reason}", display(&path.to_string_lossy()));
             }
         }
-        Err(eyre::eyre!("Non-portable filenames found"))
+        Err(jdx_err::err!("Non-portable filenames found"))
     }
 }
 

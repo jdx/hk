@@ -63,11 +63,11 @@ impl Mcp {
         let service = HkMcpServer::new(root)
             .serve(stdio())
             .await
-            .map_err(|error| eyre::eyre!("failed to start MCP server: {error}"))?;
+            .map_err(|error| jdx_err::err!("failed to start MCP server: {error}"))?;
         service
             .waiting()
             .await
-            .map_err(|error| eyre::eyre!("MCP server failed: {error}"))?;
+            .map_err(|error| jdx_err::err!("MCP server failed: {error}"))?;
         Ok(())
     }
 }
@@ -75,9 +75,9 @@ impl Mcp {
 fn canonical_directory(path: &Path) -> Result<PathBuf> {
     let root = path
         .canonicalize()
-        .map_err(|error| eyre::eyre!("invalid MCP root {}: {error}", path.display()))?;
+        .map_err(|error| jdx_err::err!("invalid MCP root {}: {error}", path.display()))?;
     if !root.is_dir() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "MCP root is not a directory: {}",
             root.display()
         ));

@@ -272,7 +272,7 @@ impl StepJob {
     /// Never acquire more file locks while holding this exclusive guard.
     pub async fn lock_diff(&mut self, ctx: &StepContext) -> Result<OwnedRwLockWriteGuard<()>> {
         let StepJobStatus::Started(locks) = &mut self.status else {
-            eyre::bail!("cannot apply diff for a job that has not started");
+            jdx_err::bail!("cannot apply diff for a job that has not started");
         };
         locks.release_command_guard();
         Ok(ctx.hook_ctx.diff_lock.clone().write_owned().await)
@@ -295,7 +295,7 @@ impl StepJob {
     /// step's outcome is settled once every job has finished, because a
     /// sibling job's real failure must win over the cancellation however the
     /// two are ordered.
-    pub async fn status_error(&mut self, ctx: &StepContext, err: &eyre::Report) -> Result<()> {
+    pub async fn status_error(&mut self, ctx: &StepContext, err: &jdx_err::Report) -> Result<()> {
         if crate::step_group::is_cancelled_run_error(&ctx.hook_ctx, err) {
             self.status = StepJobStatus::Errored(err.to_string());
             if let Some(progress) = &mut self.progress {

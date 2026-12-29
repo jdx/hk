@@ -142,12 +142,12 @@ impl Settings {
     }
 
     /// Try to get settings, returning Result instead of panicking on config errors
-    pub fn try_get() -> Result<Arc<Settings>, eyre::Error> {
+    pub fn try_get() -> Result<Arc<Settings>, jdx_err::Error> {
         Self::get_snapshot()
     }
 
     /// Get the global settings snapshot
-    fn get_snapshot() -> Result<SettingsSnapshot, eyre::Error> {
+    fn get_snapshot() -> Result<SettingsSnapshot, jdx_err::Error> {
         // Check if we need to initialize
         let mut initialized = INITIALIZED.lock().unwrap();
         if !*initialized {
@@ -183,7 +183,7 @@ impl Settings {
     }
 
     /// The top-level `hk.pkl` settings with the running hook's settings on top.
-    fn collect_pkl_and_hook_map() -> Result<SourceMap, eyre::Error> {
+    fn collect_pkl_and_hook_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map = Self::collect_pkl_map()?;
         for (k, v) in HOOK_MAP.lock().unwrap().iter() {
             map.insert(k, v.clone());
@@ -223,7 +223,7 @@ impl Settings {
     /// fails to parse counts as unset, and the full settings load reports the
     /// error.
     pub fn pin_quiet_from_env_or_git() -> bool {
-        let read = |map: Result<SourceMap, eyre::Error>| match map.ok()?.get("quiet") {
+        let read = |map: Result<SourceMap, jdx_err::Error>| match map.ok()?.get("quiet") {
             Some(SettingValue::Bool(b)) => Some(*b),
             _ => None,
         };
@@ -253,7 +253,7 @@ impl Settings {
 
     /// `hk.stash` from Git config. Asks git, because libgit2 does not see
     /// command-line overrides such as `git -c hk.stash=none commit`.
-    pub fn git_stash() -> Result<Option<String>, eyre::Error> {
+    pub fn git_stash() -> Result<Option<String>, jdx_err::Error> {
         // `--get` prints nothing for both `stash` (true) and `stash =` (false);
         // this output separates the key from any value with a newline
         let out = std::process::Command::new("git")
@@ -263,7 +263,7 @@ impl Settings {
             Some(0) => {}
             // Unset
             Some(1) => return Ok(None),
-            _ => eyre::bail!(
+            _ => jdx_err::bail!(
                 "failed to read hk.stash from git config: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ),
@@ -281,7 +281,7 @@ impl Settings {
         }))
     }
 
-    fn collect_env_map() -> Result<SourceMap, eyre::Error> {
+    fn collect_env_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map = Self::read_env_map()?;
         if let Some(pinned) = PINNED_QUIET.get() {
             apply_pinned_quiet(&mut map, pinned.env);
@@ -289,7 +289,7 @@ impl Settings {
         Ok(map)
     }
 
-    fn collect_git_map() -> Result<SourceMap, eyre::Error> {
+    fn collect_git_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map = Self::read_git_map()?;
         if let Some(pinned) = PINNED_QUIET.get() {
             apply_pinned_quiet(&mut map, pinned.git);
@@ -309,7 +309,7 @@ impl Settings {
     }
 
     /// Build settings from all sources using the canonical path
-    fn build_from_all_sources() -> Result<Settings, eyre::Error> {
+    fn build_from_all_sources() -> Result<Settings, jdx_err::Error> {
         let defaults = generated::settings::Settings::default();
         let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;
@@ -494,7 +494,7 @@ impl Settings {
         )
     }
 
-    fn read_env_map() -> Result<SourceMap, eyre::Error> {
+    fn read_env_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map: SourceMap = SourceMap::new();
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
             for env_var in meta.sources.env {
@@ -505,7 +505,7 @@ impl Settings {
                         }
                         "usize" => {
                             let n = val.parse::<usize>().map_err(|_| {
-                                eyre::eyre!(
+                                jdx_err::err!(
                                     "Invalid value for {}: '{}' (expected positive integer)",
                                     env_var,
                                     val
@@ -515,7 +515,7 @@ impl Settings {
                         }
                         "u8" => {
                             let n = val.parse::<u8>().map_err(|_| {
-                                eyre::eyre!(
+                                jdx_err::err!(
                                     "Invalid value for {}: '{}' (expected integer 0-255)",
                                     env_var,
                                     val
@@ -546,7 +546,7 @@ impl Settings {
         Ok(map)
     }
 
-    fn read_git_map() -> Result<SourceMap, eyre::Error> {
+    fn read_git_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map: SourceMap = SourceMap::new();
         let cfg = git_config()?;
         for (setting_name, meta) in generated::SETTINGS_META.iter() {
@@ -610,7 +610,7 @@ impl Settings {
         Ok(map)
     }
 
-    fn collect_pkl_map() -> Result<SourceMap, eyre::Error> {
+    fn collect_pkl_map() -> Result<SourceMap, jdx_err::Error> {
         let mut map: SourceMap = SourceMap::new();
         let cfg = crate::config::Config::get()?;
         // Convert config to JSON for dynamic field access
@@ -729,13 +729,13 @@ static INITIALIZED: LazyLock<Mutex<bool>> = LazyLock::new(|| Mutex::new(false));
 
 impl Settings {
     /// Explain where a configuration value comes from, using collected source maps
-    pub fn explain_value(key: &str) -> Result<String, eyre::Error> {
+    pub fn explain_value(key: &str) -> Result<String, jdx_err::Error> {
         use std::fmt::Write;
 
         let field_name = key.replace('-', "_");
         let meta = generated::SETTINGS_META
             .get(field_name.as_str())
-            .ok_or_else(|| eyre::eyre!("Unknown configuration key: {}", key))?;
+            .ok_or_else(|| jdx_err::err!("Unknown configuration key: {}", key))?;
 
         let mut env_map = Self::collect_env_map()?;
         let git_map = Self::collect_git_map()?;

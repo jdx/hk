@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eyre::{Result, WrapErr, eyre};
+use jdx_err::{Result, WrapErr, err};
 use tokio_util::sync::CancellationToken;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -26,7 +26,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// Name of the lock file inside the common git directory.
 pub const LOCK_FILE_NAME: &str = "hk-stash.lock";
 
-/// Returned (inside the `eyre::Report`) when `cancel` fired while waiting.
+/// Returned (inside the `jdx_err::Report`) when `cancel` fired while waiting.
 #[derive(Debug)]
 pub struct Cancelled;
 
@@ -80,7 +80,7 @@ impl StashLock {
                 return Err(Cancelled.into());
             }
             if start.elapsed() >= timeout {
-                return Err(eyre!(
+                return Err(err!(
                     "timed out after {}s waiting for another hk process to finish stashing; \
                      it holds the lock {}. Wait for it to finish, or raise \
                      HK_STASH_LOCK_TIMEOUT (seconds) / `git config hk.stashLockTimeout`",

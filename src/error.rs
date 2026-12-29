@@ -5,7 +5,7 @@ pub enum Error {
     #[error("check list failed: {source}")]
     CheckListFailed {
         #[source]
-        source: eyre::Error,
+        source: jdx_err::Error,
         stdout: String,
         stderr: String,
         combined: String,
@@ -15,7 +15,7 @@ pub enum Error {
     FocusedCheckMismatch { step: String },
 }
 
-pub fn is_command_failure(error: &eyre::Report) -> bool {
+pub fn is_command_failure(error: &jdx_err::Report) -> bool {
     error.chain().any(|error| {
         matches!(
             error.downcast_ref::<Error>(),
@@ -28,7 +28,7 @@ pub fn is_command_failure(error: &eyre::Report) -> bool {
 }
 
 /// Whether the error is a command being cancelled, as opposed to failing.
-pub fn is_cancellation(error: &eyre::Report) -> bool {
+pub fn is_cancellation(error: &jdx_err::Report) -> bool {
     error.chain().any(|error| {
         matches!(
             error.downcast_ref::<ensembler::Error>(),
@@ -43,9 +43,9 @@ mod tests {
 
     #[test]
     fn cancellation_is_found_through_context() {
-        let err = eyre::Report::new(ensembler::Error::Cancelled).wrap_err("some command");
+        let err = jdx_err::Report::new(ensembler::Error::Cancelled).wrap_err("some command");
         assert!(is_cancellation(&err));
         assert!(!is_command_failure(&err));
-        assert!(!is_cancellation(&eyre::eyre!("other")));
+        assert!(!is_cancellation(&jdx_err::err!("other")));
     }
 }

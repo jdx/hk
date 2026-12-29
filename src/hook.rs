@@ -1,7 +1,7 @@
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressOutput, ProgressStatus};
-use eyre::WrapErr;
 use indexmap::IndexMap;
 use itertools::Itertools;
+use jdx_err::WrapErr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
 use std::{
@@ -733,7 +733,7 @@ impl Hook {
         self.name = hook_name.to_string();
         if let Some(report) = &self.report {
             validate_report_command(report)
-                .map_err(|err| eyre::eyre!("hook `{hook_name}`: report: {err}"))?;
+                .map_err(|err| jdx_err::err!("hook `{hook_name}`: report: {err}"))?;
         }
         for (name, step_or_group) in self.steps.iter_mut() {
             step_or_group.init(name)?;
@@ -852,7 +852,7 @@ impl Hook {
         } else {
             message.push_str(&format!("Available steps: {}", known.iter().join(", ")));
         }
-        eyre::bail!("{message}")
+        jdx_err::bail!("{message}")
     }
 
     /// Warn about `--skip-step` names that match no step. Unlike `--step`, a
@@ -924,13 +924,13 @@ impl Hook {
         } else {
             let env_stash = match &*env::HK_STASH {
                 Ok(method) => *method,
-                Err(err) => eyre::bail!("{err}"),
+                Err(err) => jdx_err::bail!("{err}"),
             };
             let stash = match env_stash {
                 Some(method) => Some(method),
                 None => Settings::git_stash()?
                     .map(|value| {
-                        env::parse_stash_method("hk.stash", &value).map_err(|e| eyre::eyre!(e))
+                        env::parse_stash_method("hk.stash", &value).map_err(|e| jdx_err::err!(e))
                     })
                     .transpose()?,
             };
@@ -1520,7 +1520,7 @@ impl Hook {
             .as_deref()
             .map(parse_timeout)
             .transpose()
-            .map_err(|err| eyre::eyre!("{self}: {err}"))?;
+            .map_err(|err| jdx_err::err!("{self}: {err}"))?;
         let timeout_message = timeout.map(|limit| format!("{self}: timed out after {limit:?}"));
         // parse_timeout rejects limits too large for an `Instant`
         let deadline = timeout.and_then(|limit| run_started.checked_add(limit));
@@ -1580,7 +1580,7 @@ impl Hook {
         // Recovery may have been cut short by the deadline, leaving a pending stash behind;
         // do not let a no-op hook pass over that.
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            let err = eyre::eyre!(timeout_message.clone().unwrap_or_default());
+            let err = jdx_err::err!(timeout_message.clone().unwrap_or_default());
             error!("{err}");
             crate::structured_output::emit_error_run(
                 output_format,
@@ -1779,7 +1779,7 @@ impl Hook {
                     .err()
                     .is_none_or(crate::error::is_cancellation)
             {
-                *result = Err(eyre::eyre!(timeout_message.clone().unwrap_or_default()));
+                *result = Err(jdx_err::err!(timeout_message.clone().unwrap_or_default()));
             }
         };
         let _timeout_watch = deadline.map(|deadline| {
@@ -1832,7 +1832,7 @@ impl Hook {
                         // Ctrl-C while waiting: nothing was stashed. Exit
                         // non-zero (so a git hook aborts) without a trace.
                         if timed_out.load(Ordering::SeqCst) {
-                            let err = eyre::eyre!(timeout_message.clone().unwrap_or_default());
+                            let err = jdx_err::err!(timeout_message.clone().unwrap_or_default());
                             error!("{err}");
                             crate::structured_output::emit_error_run(
                                 output_format,
@@ -1961,7 +1961,7 @@ impl Hook {
                     "Files were modified by fix commands (fail_on_fix=true):\n{}",
                     file_list
                 );
-                result = Err(eyre::eyre!(
+                result = Err(jdx_err::err!(
                     "fail_on_fix: files were modified by fix commands"
                 ));
             }
@@ -2412,7 +2412,10 @@ impl Hook {
                         "{self}: stopped by {signal} before the run finished (no step failed); exit {code}"
                     );
                 } else {
-                    error!("{self}: hook finished with error: {err:?}");
+                    error!(
+                        "{self}: hook finished with error: {}",
+                        crate::error_report::render_plain(err)
+                    );
                 }
                 error_logged = true;
             }
@@ -2854,7 +2857,7 @@ fn finish_baseline(
                     );
                 }
                 if !unrecorded.is_empty() {
-                    eyre::bail!(
+                    jdx_err::bail!(
                         "{}: a check failed on findings this update did not record, as the step's findings are not all known; fix what kept them from being read and update again",
                         unrecorded.join(", ")
                     );
@@ -2911,7 +2914,7 @@ fn load_baseline(
     // A baseline holds what `check` commands report; a fix run runs fixers.
     if run_type != RunType::Check {
         if matches!(mode, Mode::Update | Mode::Prune) {
-            eyre::bail!(
+            jdx_err::bail!(
                 "--update-baseline and --prune-baseline need a run of check commands, but this run fixes; pass --check"
             );
         }
@@ -2971,7 +2974,7 @@ fn lock_baseline(
             }
         }
         if Instant::now() >= give_up {
-            eyre::bail!(
+            jdx_err::bail!(
                 "gave up waiting for another baseline update or prune to finish; it holds {}",
                 path.display()
             );
@@ -3068,7 +3071,7 @@ fn validate_report_command(report: &Command) -> Result<()> {
         Command::Spec(spec) => validate_report_command(&spec.command),
         Command::Argv(command) => {
             if command.argv.first().is_none_or(|exe| exe.trim().is_empty()) {
-                eyre::bail!("structured argv command must contain an executable");
+                jdx_err::bail!("structured argv command must contain an executable");
             }
             Ok(())
         }
@@ -3232,7 +3235,7 @@ fn validate_safe_commands(
         }
     }
     if !blockers.is_empty() {
-        eyre::bail!(
+        jdx_err::bail!(
             "--safe refused to run:\n  {}",
             blockers.into_iter().join("\n  ")
         );

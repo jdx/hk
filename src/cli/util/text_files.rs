@@ -374,7 +374,7 @@ mod tests {
             |path| index(path),
             |_, i| {
                 if i == 700 {
-                    eyre::bail!("failed at {i}");
+                    jdx_err::bail!("failed at {i}");
                 }
                 seen.push(i);
                 Ok(())

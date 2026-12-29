@@ -35,7 +35,7 @@ impl CheckMergeConflict {
         }
 
         if found_conflicts {
-            return Err(eyre::eyre!("Merge conflict markers found in files"));
+            return Err(jdx_err::err!("Merge conflict markers found in files"));
         }
 
         Ok(())

@@ -181,7 +181,7 @@ impl StepContext {
     /// End the step because of `err`: cancelled when the error is a
     /// cancellation of the run (see `is_cancelled_run_error`), errored
     /// otherwise.
-    pub fn status_error(&self, err: &eyre::Report) {
+    pub fn status_error(&self, err: &jdx_err::Report) {
         if crate::step_group::is_cancelled_run_error(&self.hook_ctx, err) {
             self.status_aborted();
         } else {
@@ -339,8 +339,8 @@ mod tests {
         }
     }
 
-    fn cancelled_error() -> eyre::Report {
-        eyre::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60")
+    fn cancelled_error() -> jdx_err::Report {
+        jdx_err::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60")
     }
 
     #[test]
@@ -368,7 +368,7 @@ mod tests {
             if cancel {
                 ctx.hook_ctx.failed.cancel();
             }
-            ctx.status_error(&eyre::eyre!("tool exited 1"));
+            ctx.status_error(&jdx_err::err!("tool exited 1"));
             assert!(ctx.status.lock().unwrap().is_errored());
             assert!(ctx.hook_ctx.failed_steps.lock().unwrap().contains("lint"));
             assert!(ctx.hook_ctx.cancelled_steps.lock().unwrap().is_empty());
@@ -379,7 +379,7 @@ mod tests {
     fn a_cancel_after_a_real_failure_keeps_the_failure() {
         let ctx = step_context("lint");
         ctx.status_started();
-        ctx.status_error(&eyre::eyre!("tool exited 1"));
+        ctx.status_error(&jdx_err::err!("tool exited 1"));
         ctx.hook_ctx.failed.cancel();
         ctx.status_error(&cancelled_error());
         assert!(ctx.status.lock().unwrap().is_errored());
@@ -401,7 +401,7 @@ mod tests {
         let ctx = step_context("lint");
         ctx.status_started();
         ctx.hook_ctx.failed.cancel();
-        ctx.status_error(&eyre::eyre!("tool exited 1"));
+        ctx.status_error(&jdx_err::err!("tool exited 1"));
         assert!(ctx.status.lock().unwrap().is_errored());
         assert!(ctx.hook_ctx.failed_steps.lock().unwrap().contains("lint"));
         // The final settle of the cancellation does not undo the failure.

@@ -403,7 +403,7 @@ struct MissingReport {
 /// a report an earlier run left at `path` is removed so it is not uploaded in
 /// this run's place. Only a regular file is removed: `path` may be a device
 /// such as `/dev/stdout`, or a symlink to one.
-fn incomplete_sarif(path: &Path, missing: &[MissingReport]) -> eyre::Report {
+fn incomplete_sarif(path: &Path, missing: &[MissingReport]) -> jdx_err::Report {
     let steps = missing
         .iter()
         .map(|m| format!("step \"{}\" failed without printing {}", m.step, m.report))
@@ -416,7 +416,7 @@ fn incomplete_sarif(path: &Path, missing: &[MissingReport]) -> eyre::Report {
         },
         _ => String::new(),
     };
-    eyre::eyre!(
+    jdx_err::err!(
         "--sarif report not written to {}: it would be missing findings: {steps}{earlier}",
         path.display()
     )

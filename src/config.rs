@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use crate::pkl_modules::EMBEDDED_PKL_PACKAGE;
 use crate::{Result, cache::CacheManagerBuilder, env, hash, hook::Hook, version};
-use eyre::{WrapErr, bail, eyre};
+use jdx_err::{WrapErr, bail, err};
 
 pub const V2_MIGRATION_URL: &str = "https://hk.jdx.dev/migration-v2";
 
@@ -1378,7 +1378,7 @@ fn eval_pklr<T: DeserializeOwned>(path: &Path) -> Result<(T, EvalReads)> {
     }
     let (outcome, resources) = run_pklr_blocking(|| evaluator.eval_with_resource_reads(path))
         .map_err(|e| match pklr_syntax_error(&e) {
-            Some(err) => eyre::Report::new(err),
+            Some(err) => jdx_err::Report::new(err),
             None => handle_pklr_eval_error(&redact_url_credentials(&e.to_string()), path),
         })?;
     let value = serde_json::from_value(outcome.json)
@@ -1450,24 +1450,25 @@ fn build_pklr_http_client() -> Result<pklr::reqwest::Client> {
     let mut builder = pklr::reqwest::Client::builder();
     if let Some(proxy_url) = get_http_proxy() {
         let mut proxy = pklr::reqwest::Proxy::all(&proxy_url)
-            .map_err(|e| eyre::eyre!("invalid proxy URL: {e}"))?;
+            .map_err(|e| jdx_err::err!("invalid proxy URL: {e}"))?;
         if let Some(no_proxy) = get_no_proxy() {
             proxy = proxy.no_proxy(pklr::reqwest::NoProxy::from_string(&no_proxy));
         }
         builder = builder.proxy(proxy);
     }
     if let Some(ca_path) = env::HK_PKL_CA_CERTIFICATES.as_ref() {
-        let cert_pem = std::fs::read(ca_path)
-            .map_err(|e| eyre::eyre!("failed to read CA certificate {}: {e}", ca_path.display()))?;
+        let cert_pem = std::fs::read(ca_path).map_err(|e| {
+            jdx_err::err!("failed to read CA certificate {}: {e}", ca_path.display())
+        })?;
         let certs = pklr::reqwest::Certificate::from_pem_bundle(&cert_pem)
-            .map_err(|e| eyre::eyre!("invalid CA certificate: {e}"))?;
+            .map_err(|e| jdx_err::err!("invalid CA certificate: {e}"))?;
         for cert in certs {
             builder = builder.add_root_certificate(cert);
         }
     }
     builder
         .build()
-        .map_err(|e| eyre::eyre!("failed to build HTTP client: {e}"))
+        .map_err(|e| jdx_err::err!("failed to build HTTP client: {e}"))
 }
 
 /// Get the no_proxy list from environment variables.
@@ -1568,10 +1569,10 @@ fn pklr_syntax_error(error: &pklr::Error) -> Option<PklSyntaxError> {
     }
 }
 
-fn pklr_error_report(error: &pklr::Error) -> eyre::Report {
+fn pklr_error_report(error: &pklr::Error) -> jdx_err::Report {
     match pklr_syntax_error(error) {
-        Some(err) => eyre::Report::new(err),
-        None => eyre::eyre!("{error}"),
+        Some(err) => jdx_err::Report::new(err),
+        None => jdx_err::err!("{error}"),
     }
 }
 
@@ -1587,7 +1588,7 @@ pub(crate) fn redact_url_credentials(text: &str) -> String {
     USERINFO.replace_all(text, "${1}***@").into_owned()
 }
 
-fn handle_pklr_eval_error(error: &str, path: &Path) -> eyre::Report {
+fn handle_pklr_eval_error(error: &str, path: &Path) -> jdx_err::Report {
     if error.contains("unsupported package URI")
         || (error.contains("Module URI") && error.contains("has invalid syntax"))
     {
@@ -1630,7 +1631,7 @@ fn cannot_find_hk_type(error: &str) -> bool {
         .any(|name| error.contains(&format!("Cannot find type `{name}`.")))
 }
 
-fn handle_pklr_deserialize_error(error: &str, path: &Path) -> eyre::Report {
+fn handle_pklr_deserialize_error(error: &str, path: &Path) -> jdx_err::Report {
     if !pkl_file_has_amends(path) && error.contains("unknown field") {
         return missing_amends_error(path);
     }
@@ -1650,9 +1651,9 @@ fn pkl_file_has_amends(path: &Path) -> bool {
         })
 }
 
-fn missing_amends_error(path: &Path) -> eyre::Report {
+fn missing_amends_error(path: &Path) -> jdx_err::Report {
     let version = env!("CARGO_PKG_VERSION");
-    eyre::eyre!(
+    jdx_err::err!(
         "Missing 'amends' declaration in {}. \n\n\
         Your hk.pkl file should start with one of:\n\
         • amends \"hk:/Config.pkl\" (the modules of the installed hk)\n\
@@ -1663,9 +1664,9 @@ fn missing_amends_error(path: &Path) -> eyre::Report {
     )
 }
 
-fn invalid_module_uri_error(path: &Path) -> eyre::Report {
+fn invalid_module_uri_error(path: &Path) -> jdx_err::Report {
     let version = env!("CARGO_PKG_VERSION");
-    eyre::eyre!(
+    jdx_err::err!(
         "Invalid module URI in {}. \n\n\
         Make sure your 'amends' declaration uses a valid path or package URL.\n\
         Examples:\n\
@@ -1676,7 +1677,7 @@ fn invalid_module_uri_error(path: &Path) -> eyre::Report {
     )
 }
 
-fn failed_pkl_config_error(path: &Path, stderr: &str) -> eyre::Report {
+fn failed_pkl_config_error(path: &Path, stderr: &str) -> jdx_err::Report {
     let source = std::fs::read_to_string(path).unwrap_or_default();
     let mut hints = Vec::new();
     let combined = format!("{source}\n{stderr}");
@@ -1715,7 +1716,7 @@ fn failed_pkl_config_error(path: &Path, stderr: &str) -> eyre::Report {
             hints.join("\n- ")
         )
     };
-    eyre::eyre!(
+    jdx_err::err!(
         "Failed to evaluate Pkl config at {}\n\nError output:\n{}{}",
         path.display(),
         stderr,
@@ -2014,7 +2015,7 @@ fn validate_patterns(step: &crate::step::Step, step_name: &str, location: &str) 
     for (field, pattern) in patterns {
         if let Some(pattern) = pattern {
             crate::glob::validate_pattern(pattern, step.dir_prefix())
-                .map_err(|e| eyre!("Step '{step_name}' {location} has an invalid {field}: {e}"))?;
+                .map_err(|e| err!("Step '{step_name}' {location} has an invalid {field}: {e}"))?;
         }
     }
     Ok(())

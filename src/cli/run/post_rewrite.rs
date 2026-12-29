@@ -16,7 +16,7 @@ pub struct PostRewrite {
 impl PostRewrite {
     pub async fn run(mut self) -> Result<()> {
         if self.hook.reads_file_list_from_stdin() {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "--files0-from - cannot be used with post-rewrite because the hook reads rewrite data from stdin"
             ));
         }

@@ -568,7 +568,7 @@ impl Command {
                 let script = match prefix {
                     Some(CommandPrefix::Shell(prefix)) => format!("{prefix} {script}"),
                     Some(CommandPrefix::Argv(_)) => {
-                        eyre::bail!("shell commands cannot use an argv `prefix`");
+                        jdx_err::bail!("shell commands cannot use an argv `prefix`");
                     }
                     None => script,
                 };
@@ -578,28 +578,28 @@ impl Command {
                 let prefix: &[String] = match prefix {
                     Some(CommandPrefix::Argv(prefix)) => prefix.as_slice(),
                     Some(CommandPrefix::Shell(_)) => {
-                        eyre::bail!("structured argv commands cannot use a shell `prefix`");
+                        jdx_err::bail!("structured argv commands cannot use a shell `prefix`");
                     }
                     None => &[],
                 };
                 let mut rendered = Vec::with_capacity(prefix.len() + command.argv.len());
                 for arg in prefix {
                     if file_list_placeholder(arg).is_some() {
-                        eyre::bail!("argv `prefix` cannot contain file-list placeholders");
+                        jdx_err::bail!("argv `prefix` cannot contain file-list placeholders");
                     }
                     rendered.push(tera::render(arg, tctx)?);
                 }
                 if !prefix.is_empty() && rendered[0].trim().is_empty() {
-                    eyre::bail!("argv `prefix` must contain an executable");
+                    jdx_err::bail!("argv `prefix` must contain an executable");
                 }
                 let command_start = rendered.len();
                 for (index, arg) in command.argv.iter().enumerate() {
                     if let Some(list) = file_list_placeholder(arg) {
                         if index == 0 {
-                            eyre::bail!("the executable cannot be a file-list placeholder");
+                            jdx_err::bail!("the executable cannot be a file-list placeholder");
                         }
                         let values = tctx.string_list(list).ok_or_else(|| {
-                            eyre::eyre!(
+                            jdx_err::err!(
                                 "structured argv placeholder `{arg}` is unavailable in this step context"
                             )
                         })?;
@@ -617,7 +617,7 @@ impl Command {
                         .get(command_start)
                         .is_none_or(|executable| executable.trim().is_empty())
                 {
-                    eyre::bail!("structured argv command must contain an executable");
+                    jdx_err::bail!("structured argv command must contain an executable");
                 }
                 Ok(RenderedCommand::Argv(rendered))
             }
@@ -680,7 +680,7 @@ impl RenderedCommand {
 }
 
 impl FromStr for Command {
-    type Err = eyre::Error;
+    type Err = jdx_err::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self::Shell(s.parse()?))
@@ -698,7 +698,7 @@ impl Display for Command {
 }
 
 impl FromStr for Script {
-    type Err = eyre::Error;
+    type Err = jdx_err::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self {

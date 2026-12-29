@@ -1,5 +1,5 @@
 use crate::{Result, config::Config, env, git_util};
-use eyre::bail;
+use jdx_err::bail;
 use log::{info, warn};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
@@ -218,7 +218,7 @@ fn legacy_target_problem(path: &Path) -> Result<Option<String>> {
         return Ok(Some(format!("{} is not a regular file", path.display())));
     }
     let bytes = std::fs::read(path)
-        .map_err(|err| eyre::eyre!("could not read existing hook {}: {err}", path.display()))?;
+        .map_err(|err| jdx_err::err!("could not read existing hook {}: {err}", path.display()))?;
     if !is_hk_shim(&String::from_utf8_lossy(&bytes)) {
         return Ok(Some(format!(
             "{} is a hook that hk did not write",
@@ -429,7 +429,7 @@ fn mise_shim_for(exe: &Path) -> Option<PathBuf> {
 fn global_hook_command(use_mise: bool) -> Result<OsString> {
     if use_mise {
         let mise = find_mise()
-            .ok_or_else(|| eyre::eyre!("could not find mise on PATH for global hook install"))?;
+            .ok_or_else(|| jdx_err::err!("could not find mise on PATH for global hook install"))?;
         Ok(global_mise_launcher(&mise))
     } else {
         let hk = stable_hk_path(&std::env::current_exe()?, std::env::var_os("PATH"));
