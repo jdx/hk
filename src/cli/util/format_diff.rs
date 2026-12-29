@@ -108,7 +108,7 @@ async fn format_file(file: &PathBuf, command: &[String], stdin: bool) -> Outcome
         .chain(args.iter().map(|arg| arg.replace("{}", &path)))
         .collect();
     let formatter = std::env::current_dir()
-        .map_err(eyre::Report::from)
+        .map_err(jdx_err::Report::from)
         .and_then(|cwd| argv_std_command(&argv, &cwd));
     let mut formatter = match formatter {
         Ok(formatter) => Command::from(formatter),

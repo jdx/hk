@@ -15,9 +15,9 @@ use crate::hook::SkipReason;
 use crate::step_context::StepContext;
 use crate::step_job::StepJobStatus;
 use crate::{Result, glob, tera};
-use eyre::WrapErr;
 use indexmap::IndexSet;
 use itertools::Itertools;
+use jdx_err::WrapErr;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -98,15 +98,15 @@ async fn join_jobs<T, Fut>(
     mut set: tokio::task::JoinSet<Result<T>>,
     cancel: &CancellationToken,
     grace: Duration,
-    is_allowed: impl Fn(&eyre::Report) -> bool,
-    mut on_failure: impl FnMut(&eyre::Report) -> Option<Fut>,
+    is_allowed: impl Fn(&jdx_err::Report) -> bool,
+    mut on_failure: impl FnMut(&jdx_err::Report) -> Option<Fut>,
 ) -> Result<Vec<T>>
 where
     T: 'static,
     Fut: Future<Output = ()>,
 {
     let mut done = Vec::new();
-    let mut first_error: Option<(eyre::Report, bool)> = None;
+    let mut first_error: Option<(jdx_err::Report, bool)> = None;
     let mut cancelled = false;
     let mut deadline = None;
     let mut cancel_seen = false;
@@ -376,7 +376,9 @@ impl Step {
                 let value = eval_condition(expression, ctx)?;
                 match value {
                     expr::Value::Bool(allow) => Ok(allow),
-                    _ => eyre::bail!("{self}: allow_failure expression must evaluate to a boolean"),
+                    _ => jdx_err::bail!(
+                        "{self}: allow_failure expression must evaluate to a boolean"
+                    ),
                 }
             }
         }
@@ -916,7 +918,7 @@ impl Step {
         }
         // Every job is awaited, even after one fails, so a job that already
         // ran its check still records its diagnostics. See `join_jobs`.
-        let failure_allowed = |err: &eyre::Report| {
+        let failure_allowed = |err: &jdx_err::Report| {
             crate::error::is_command_failure(err)
                 && self
                     .failure_is_allowed(&ctx.hook_ctx.expr_ctx())
@@ -999,7 +1001,7 @@ impl Step {
                 result
             });
         }
-        let failure_allowed = |err: &eyre::Report| {
+        let failure_allowed = |err: &jdx_err::Report| {
             crate::error::is_command_failure(err)
                 && self
                     .failure_is_allowed(&ctx.hook_ctx.expr_ctx())
@@ -1363,7 +1365,8 @@ mod tests {
         for cancelled_first in [true, false] {
             let cancel = CancellationToken::new();
             cancel.cancel();
-            let cancelled = || eyre::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60");
+            let cancelled =
+                || jdx_err::Report::new(ensembler::Error::Cancelled).wrap_err("sleep 60");
             let mut set = tokio::task::JoinSet::<Result<()>>::new();
             let delay = |first: bool| Duration::from_millis(if first { 0 } else { 100 });
             set.spawn(async move {
@@ -1372,7 +1375,7 @@ mod tests {
             });
             set.spawn(async move {
                 tokio::time::sleep(delay(!cancelled_first)).await;
-                Err(eyre::eyre!("tool exited 1"))
+                Err(jdx_err::err!("tool exited 1"))
             });
             let result = join_jobs(
                 set,
@@ -1530,7 +1533,7 @@ mod tests {
     async fn join_jobs_waits_for_siblings_after_a_failure() {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let mut set = tokio::task::JoinSet::<Result<()>>::new();
-        set.spawn(async { Err(eyre::eyre!("first failure")) });
+        set.spawn(async { Err(jdx_err::err!("first failure")) });
         recorder(&mut set, &recorded, "slow", Duration::from_millis(200));
         let result = join_jobs(
             set,
@@ -1549,7 +1552,7 @@ mod tests {
         let recorded = Arc::new(Mutex::new(Vec::new()));
         let cancel = CancellationToken::new();
         let mut set = tokio::task::JoinSet::<Result<()>>::new();
-        set.spawn(async { Err(eyre::eyre!("first failure")) });
+        set.spawn(async { Err(jdx_err::err!("first failure")) });
         {
             // Stops waiting as soon as it is cancelled, then still records.
             let (recorded, cancel) = (recorded.clone(), cancel.clone());
@@ -1560,7 +1563,7 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 recorded.lock().unwrap().push("cancelled");
-                Err(eyre::eyre!("cancelled"))
+                Err(jdx_err::err!("cancelled"))
             });
         }
         let started = tokio::time::Instant::now();
@@ -1585,7 +1588,7 @@ mod tests {
     #[tokio::test]
     async fn join_jobs_aborts_siblings_that_ignore_cancellation() {
         let mut set = tokio::task::JoinSet::<Result<()>>::new();
-        set.spawn(async { Err(eyre::eyre!("first failure")) });
+        set.spawn(async { Err(jdx_err::err!("first failure")) });
         set.spawn(async {
             std::future::pending::<()>().await;
             Ok(())
@@ -1608,7 +1611,7 @@ mod tests {
             let name = *name;
             set.spawn(async move {
                 tokio::time::sleep(Duration::from_millis(50 * i as u64)).await;
-                Err(eyre::eyre!(name))
+                Err(jdx_err::err!(name))
             });
         }
         join_jobs(
@@ -1649,12 +1652,12 @@ mod tests {
     async fn join_jobs_cancels_when_hard_error_follows_allowed_failure() {
         let cancel = CancellationToken::new();
         let mut set = tokio::task::JoinSet::<Result<()>>::new();
-        set.spawn(async { Err(eyre::eyre!("allowed one")) });
+        set.spawn(async { Err(jdx_err::err!("allowed one")) });
         {
             let cancel = cancel.clone();
             set.spawn(async move {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                Err(eyre::eyre!("hard spawn error"))
+                Err(jdx_err::err!("hard spawn error"))
             });
             set.spawn(async move {
                 cancel.cancelled().await;
@@ -1738,7 +1741,7 @@ mod tests {
             let cancel = cancel.clone();
             set.spawn(async move {
                 cancel.cancel();
-                Err(eyre::eyre!("cancelled by user"))
+                Err(jdx_err::err!("cancelled by user"))
             });
         }
         set.spawn(async {

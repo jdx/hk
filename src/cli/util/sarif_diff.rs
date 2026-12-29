@@ -53,7 +53,7 @@ impl SarifDiff {
                     .stderr(Stdio::piped())
                     .output()?)
             })
-            .map_err(|err| eyre::eyre!("{program}: {err}"))?;
+            .map_err(|err| jdx_err::err!("{program}: {err}"))?;
         let status = output.status.code().filter(|&c| c != 0).unwrap_or(1);
         let fail = |message: &str| -> ! {
             let mut err = io::stderr().lock();

@@ -232,12 +232,12 @@ impl HookOptions {
 
     fn validate(&self) -> Result<()> {
         if self.staged && self.stash.is_some() {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "argument '--staged' cannot be used with '--stash <STASH>'"
             ));
         }
         if self.unstaged && self.stash.is_some() {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "argument '--unstaged' cannot be used with '--stash <STASH>'"
             ));
         }
@@ -270,13 +270,13 @@ impl HookOptions {
             let path = {
                 use std::os::unix::ffi::OsStringExt;
                 std::str::from_utf8(raw).map_err(|_| {
-                    eyre::eyre!("--files0-from contains a path that is not valid UTF-8")
+                    jdx_err::err!("--files0-from contains a path that is not valid UTF-8")
                 })?;
                 PathBuf::from(std::ffi::OsString::from_vec(raw.to_vec()))
             };
             #[cfg(not(unix))]
             let path = PathBuf::from(String::from_utf8(raw.to_vec()).map_err(|_| {
-                eyre::eyre!("--files0-from contains a path that is not valid UTF-8")
+                jdx_err::err!("--files0-from contains a path that is not valid UTF-8")
             })?);
             files.push(path);
         }
@@ -371,7 +371,7 @@ impl HookOptions {
             && !*crate::env::HK_JSON
             && !matches!(*crate::env::HK_TRACE, crate::env::TraceMode::Json)
         {
-            return Err(eyre::eyre!("--json requires --plan or --why"));
+            return Err(jdx_err::err!("--json requires --plan or --why"));
         }
         Ok(())
     }
@@ -474,7 +474,7 @@ impl HookOptions {
                         hook_names.join(", ")
                     )
                 };
-                Err(eyre::eyre!("{}", msg))
+                Err(jdx_err::err!("{}", msg))
             }
         }
     }

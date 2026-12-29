@@ -47,7 +47,7 @@ impl BetterleaksStaged {
         run_scanner(&self.command, patch.into(), None)?;
         // betterleaks passes a patch that stops early, so check git too.
         if !git.wait()?.success() {
-            eyre::bail!("git diff failed, so the staged changes were not all scanned");
+            jdx_err::bail!("git diff failed, so the staged changes were not all scanned");
         }
         Ok(())
     }

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::builtins::BuiltinMeta;
 use crate::{Result, env};
-use eyre::eyre;
+use jdx_err::err;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
 /// Default hooks to configure when none are specified
@@ -48,7 +48,7 @@ impl Init {
             && !skip_existing
             && !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
         {
-            return Err(eyre!(
+            return Err(err!(
                 "`hk init --interactive` needs a terminal to prompt for linters; run it in a terminal or drop `-i` to auto-detect"
             ));
         }
@@ -266,14 +266,14 @@ fn included_pre_commit(root: &std::path::Path, input: &str) -> Result<Option<boo
     } else {
         input
             .parse::<DocumentMut>()
-            .map_err(|error| eyre!("invalid mise.toml: {error}"))?
+            .map_err(|error| err!("invalid mise.toml: {error}"))?
     };
     let Some(task_config) = document.get("task_config") else {
         return Ok(None);
     };
     let task_config = task_config
         .as_table_like()
-        .ok_or_else(|| eyre!("unsupported mise.toml: [task_config] must be a table"))?;
+        .ok_or_else(|| err!("unsupported mise.toml: [task_config] must be a table"))?;
     let Some(includes) = task_config.get("includes") else {
         return Ok(None);
     };
@@ -405,14 +405,14 @@ fn merge_mise_config(
     } else {
         input
             .parse::<DocumentMut>()
-            .map_err(|error| eyre!("invalid mise.toml: {error}"))?
+            .map_err(|error| err!("invalid mise.toml: {error}"))?
     };
     if document.get("tools").is_none() {
         document["tools"] = Item::Table(Table::new());
     }
     let tools = document["tools"]
         .as_table_like_mut()
-        .ok_or_else(|| eyre!("unsupported mise.toml: [tools] must be a table"))?;
+        .ok_or_else(|| err!("unsupported mise.toml: [tools] must be a table"))?;
     let has_hk = has_tool(tools, &["hk", "jdx/hk"]);
     if !has_hk {
         tools.insert("hk", value("latest"));
@@ -433,7 +433,7 @@ fn merge_mise_config(
     let has_pre_commit = match document.get("tasks") {
         Some(item) => item
             .as_table_like()
-            .ok_or_else(|| eyre!("unsupported mise.toml: [tasks] must be a table"))?
+            .ok_or_else(|| err!("unsupported mise.toml: [tasks] must be a table"))?
             .get("pre-commit")
             .is_some(),
         None => false,

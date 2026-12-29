@@ -88,7 +88,7 @@ impl Test {
                 Ok(r) if r.ok => println!("ok - {step_name} :: {test_name} ({}ms)", r.duration_ms),
                 Ok(r) => {
                     failures += 1;
-                    eyre::ensure!(!r.reasons.is_empty(), "reasons are empty");
+                    jdx_err::ensure!(!r.reasons.is_empty(), "reasons are empty");
                     let code = r.code.map(|c| format!("code={c}; ")).unwrap_or_default();
                     eprintln!(
                         "not ok - {step_name} :: {test_name} ({code}{}ms)\n  reasons: {}",
@@ -105,7 +105,7 @@ impl Test {
             }
         }
         if failures > 0 {
-            eyre::bail!("{failures} test(s) failed");
+            jdx_err::bail!("{failures} test(s) failed");
         }
         Ok(())
     }

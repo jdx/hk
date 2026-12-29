@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eyre::{Result, WrapErr, eyre};
+use jdx_err::{Result, WrapErr, err};
 use serde::{Deserialize, Serialize};
 
 /// Name of the journal inside the git directory of the worktree.
@@ -85,7 +85,7 @@ impl Journal {
     pub fn parse(text: &str) -> Result<Self> {
         let journal: Self = serde_json::from_str(text).wrap_err("not valid hk journal JSON")?;
         if journal.version != VERSION {
-            return Err(eyre!(
+            return Err(err!(
                 "journal version {} is not understood (this hk reads version {VERSION})",
                 journal.version
             ));
@@ -360,7 +360,7 @@ fn write_temp(
             }
         };
     }
-    Err(eyre!(
+    Err(err!(
         "no free temporary file name next to {}",
         path.display()
     ))
@@ -471,7 +471,7 @@ impl OwnedJournal {
 
     fn lock(path: &Path, shared_mode: Option<u32>) -> Result<JournalLock> {
         JournalLock::acquire(path, shared_mode)?.ok_or_else(|| {
-            eyre!(
+            err!(
                 "gave up waiting for another hk to finish with {}",
                 path.display()
             )

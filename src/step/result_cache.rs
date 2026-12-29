@@ -106,7 +106,7 @@ fn work_tree_files() -> Result<Vec<PathBuf>> {
         ])
         .output()?;
     if !output.status.success() {
-        eyre::bail!("git ls-files failed");
+        jdx_err::bail!("git ls-files failed");
     }
     Ok(output
         .stdout
@@ -168,12 +168,12 @@ fn key_result(inputs: &Inputs) -> Result<String> {
     };
     if inputs.cache_inputs.is_some() && files.is_empty() {
         // A typo in the globs would otherwise key on nothing and skip forever.
-        eyre::bail!("cache_inputs matched no files");
+        jdx_err::bail!("cache_inputs matched no files");
     }
     if files.is_empty() {
         // A step without file filters also runs when nothing is selected. That
         // key would hold no contents, so any later state would count as passed.
-        eyre::bail!("no files to key the result on");
+        jdx_err::bail!("no files to key the result on");
     }
     files.sort();
     files.dedup();

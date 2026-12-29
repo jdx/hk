@@ -22,7 +22,7 @@ impl CheckSymlinks {
         }
 
         if found_broken {
-            return Err(eyre::eyre!("Broken symlinks found"));
+            return Err(jdx_err::err!("Broken symlinks found"));
         }
 
         Ok(())

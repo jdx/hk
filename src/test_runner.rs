@@ -554,11 +554,11 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
     if let Some(workspaces) = step.workspaces_for_files(&abs_files)? {
         let workspace_indicator = match workspaces.len() {
             0 => {
-                eyre::bail!("{}: no workspace_indicator found for files", step.name,);
+                jdx_err::bail!("{}: no workspace_indicator found for files", step.name,);
             }
             1 => workspaces.into_iter().next().unwrap(),
             n => {
-                eyre::bail!(
+                jdx_err::bail!(
                     "{}: expected exactly one workspace_indicator, found {}: {:?}",
                     step.name,
                     n,
@@ -582,7 +582,7 @@ pub async fn run_test_named(step: &Step, name: &str, test: &StepTest) -> Result<
         RunKind::Diff => step.check_diff.as_ref(),
     };
     let Some(run_cmd) = run_cmd.filter(|command| !command.is_empty()) else {
-        eyre::bail!("{}: no command for test", step.name);
+        jdx_err::bail!("{}: no command for test", step.name);
     };
     let run = run_cmd.render(&tctx, step.prefix.as_ref())?;
 

@@ -43,7 +43,7 @@ impl CheckVcsPermalinks {
         }
 
         if found {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "Non-permanent GitHub links found. Press y on the GitHub page to get a permalink"
             ));
         }

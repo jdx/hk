@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
-use eyre::{WrapErr, bail};
 use indexmap::{IndexMap, IndexSet};
+use jdx_err::{WrapErr, bail};
 use serde::Deserialize;
 
 /// Migrate from pre-commit (or prek) to hk

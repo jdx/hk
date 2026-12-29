@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::{Result, env, logger, settings::Settings};
 use clx::progress::ProgressOutput;
-use eyre::WrapErr;
+use jdx_err::WrapErr;
 
 mod agent;
 mod builtins;
@@ -254,14 +254,14 @@ pub async fn run() -> Result<Option<std::process::ExitStatus>> {
 
 async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
     if args.hkrc.is_some() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "--hkrc was removed in hk v2; use {}/config.pkl for global config or hk.local.pkl for project overrides\n\nSee {}",
             env::HK_CONFIG_DIR.display(),
             crate::config::V2_MIGRATION_URL
         ));
     }
     if matches!(args.command, Commands::Generate(_)) {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "`hk generate` was removed in hk v2; use `hk init`\n\nSee {}",
             crate::config::V2_MIGRATION_URL
         ));

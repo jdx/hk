@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use eyre::eyre;
+use jdx_err::err;
 
 use crate::Result;
 
@@ -69,7 +69,7 @@ pub fn find_git_path() -> Result<PathBuf> {
     }
     let cwd = std::env::current_dir()?;
     xx::file::find_up(&cwd, &[".git"])
-        .ok_or_else(|| eyre!("No .git found in this or any parent directory"))
+        .ok_or_else(|| err!("No .git found in this or any parent directory"))
 }
 
 /// Return the effective working-tree root, honoring `GIT_WORK_TREE` when set
@@ -95,11 +95,11 @@ pub fn resolve_git_dir(git_path: &Path) -> Result<PathBuf> {
     }
     // It's a file — parse the gitdir pointer
     let content = std::fs::read_to_string(git_path)
-        .map_err(|e| eyre!("failed to read {}: {e}", git_path.display()))?;
+        .map_err(|e| err!("failed to read {}: {e}", git_path.display()))?;
     let gitdir = content
         .strip_prefix("gitdir: ")
         .map(|s| s.trim())
-        .ok_or_else(|| eyre!("unexpected .git file format in {}", git_path.display()))?;
+        .ok_or_else(|| err!("unexpected .git file format in {}", git_path.display()))?;
     let gitdir_path = PathBuf::from(gitdir);
     let resolved = if gitdir_path.is_absolute() {
         gitdir_path
@@ -107,7 +107,7 @@ pub fn resolve_git_dir(git_path: &Path) -> Result<PathBuf> {
         git_path
             .parent()
             .ok_or_else(|| {
-                eyre!(
+                err!(
                     "could not determine parent directory of .git file: {}",
                     git_path.display()
                 )
@@ -124,7 +124,7 @@ pub(crate) fn resolve_common_git_dir(git_dir: &Path) -> Result<PathBuf> {
     let commondir_file = git_dir.join("commondir");
     if commondir_file.is_file() {
         let content = std::fs::read_to_string(&commondir_file)
-            .map_err(|e| eyre!("failed to read {}: {e}", commondir_file.display()))?;
+            .map_err(|e| err!("failed to read {}: {e}", commondir_file.display()))?;
         let rel = content.trim();
         let resolved = git_dir.join(rel);
         Ok(std::fs::canonicalize(&resolved).unwrap_or(resolved))

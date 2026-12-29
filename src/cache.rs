@@ -1,4 +1,4 @@
-use eyre::WrapErr;
+use jdx_err::WrapErr;
 use once_cell::sync::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -137,7 +137,7 @@ where
     {
         let val = self.cache.get_or_try_init(|| {
             if let Some(val) = self.read_fresh() {
-                return Ok::<_, eyre::Report>(val);
+                return Ok::<_, jdx_err::Report>(val);
             }
             let path = &self.cache_file_path;
             let val = (fetch)()?;

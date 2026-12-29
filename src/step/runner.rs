@@ -17,8 +17,8 @@ use crate::timings::StepTimingGuard;
 use crate::{Result, env, tera};
 use clx::progress::ProgressStatus;
 use ensembler::CmdLineRunner;
-use eyre::WrapErr;
 use itertools::Itertools;
+use jdx_err::WrapErr;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -79,7 +79,7 @@ fn wrapped_program(argv: &[String]) -> Option<&str> {
 
 /// Whether `err` is a command that exited non-zero after printing a whole
 /// report in `format`: findings, not a failure to produce them.
-fn printed_report(format: DiagnosticFormat, err: &eyre::Report) -> bool {
+fn printed_report(format: DiagnosticFormat, err: &jdx_err::Report) -> bool {
     let reported = |stdout: &str, combined: &str| {
         crate::diagnostics::reports_findings(
             format,
@@ -287,7 +287,7 @@ impl Step {
                 .string("from_ref")
                 .is_none_or(|from| from.is_empty())
         {
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "{}: needs a ref range (pre-push, --from-ref, or --pr)",
                 self.name
             ));
@@ -299,7 +299,7 @@ impl Step {
                 .iter()
                 .map(|(from, to)| format!("{from}..{to}"))
                 .join(", ");
-            return Err(eyre::eyre!(
+            return Err(jdx_err::err!(
                 "{}: needs a single ref range, but this push updates several ({ranges}); push the refs one at a time",
                 self.name
             ));
@@ -360,7 +360,7 @@ impl Step {
         let ran_check_diff = matches!(check_first_cmd, Some(CheckFirstCmd::Diff(_)))
             || (check_first_cmd.is_none() && run_cmd == self.check_diff.as_ref());
         let Some(run_cmd) = run_cmd.filter(|command| !command.is_empty()) else {
-            eyre::bail!("{self}: no run command");
+            jdx_err::bail!("{self}: no run command");
         };
         // Render twice: once with the full file list for execution, and
         // once with the display context — which truncates `files` /
@@ -404,10 +404,10 @@ impl Step {
             .unwrap_or(current_dir);
         if let Some(dir) = &rendered_dir {
             if !command_dir.exists() {
-                eyre::bail!("{self}: working directory does not exist: {dir}");
+                jdx_err::bail!("{self}: working directory does not exist: {dir}");
             }
             if !command_dir.is_dir() {
-                eyre::bail!("{self}: working directory is not a directory: {dir}");
+                jdx_err::bail!("{self}: working directory is not a directory: {dir}");
             }
         }
         let mise_dir = mise_dir.filter(|_| *env::HK_MISE);
@@ -442,7 +442,7 @@ impl Step {
                     // killed by the cancel would. Returning Ok here would let
                     // a user's Ctrl-C finish as success.
                     trace!("{self}: cancelled while resolving the mise environment");
-                    return Err(eyre::Report::new(ensembler::Error::Cancelled).wrap_err(run));
+                    return Err(jdx_err::Report::new(ensembler::Error::Cancelled).wrap_err(run));
                 }
             }
         } else {
@@ -860,7 +860,7 @@ impl Step {
                     }
                     if job.check_first && matches!(job.run_type, RunType::Check) {
                         Err(Error::CheckListFailed {
-                            source: eyre::eyre!("{}", err),
+                            source: jdx_err::err!("{}", err),
                             stdout: e.3.stdout.clone(),
                             stderr: e.3.stderr.clone(),
                             combined: e.3.combined_output.clone(),
@@ -904,14 +904,14 @@ impl Step {
                     // program or the working directory. The shell form prints
                     // "<tool>: not found" itself; argv has no shell to say so.
                     if !command_dir.exists() {
-                        eyre::bail!(
+                        jdx_err::bail!(
                             "{self}: working directory does not exist: {}",
                             command_dir.display()
                         );
                     }
                     let program = &argv[0];
                     ctx.hook_ctx.mark_missing_tool(&self.name, Some(program));
-                    return Err(eyre::eyre!(
+                    return Err(jdx_err::err!(
                         "{program}: command not found; is it installed and on PATH?"
                     ))
                     .wrap_err(shown);
@@ -1115,7 +1115,7 @@ impl Step {
     /// Returns an error if both `stdin` and `interactive` are set.
     pub(crate) fn init(&mut self, name: &str) -> Result<()> {
         if self.stdin.is_some() && self.interactive {
-            eyre::bail!(
+            jdx_err::bail!(
                 "Step '{}' can't have both `stdin` and `interactive = true`.",
                 name
             );
@@ -1125,13 +1125,13 @@ impl Step {
             && (self.check.is_none()
                 || (self.check_diff.is_none() && self.check_list_files.is_none()))
         {
-            eyre::bail!(
+            jdx_err::bail!(
                 "Step '{name}' with `check_failed_files = true` requires `check` and at least one \
                  of `check_diff` or `check_list_files`."
             );
         }
         if self.check_after_diff && (self.check.is_none() || self.check_diff.is_none()) {
-            eyre::bail!(
+            jdx_err::bail!(
                 "Step '{name}' with `check_after_diff = true` requires both `check` and `check_diff`."
             );
         }
@@ -1145,16 +1145,18 @@ impl Step {
         let has_shell = commands.iter().flatten().any(|command| !command.is_argv());
         if has_argv {
             if self.shell.is_some() {
-                eyre::bail!("Step '{name}' can't combine structured argv commands with `shell`.");
+                jdx_err::bail!(
+                    "Step '{name}' can't combine structured argv commands with `shell`."
+                );
             }
             if matches!(self.prefix, Some(CommandPrefix::Shell(_))) {
-                eyre::bail!(
+                jdx_err::bail!(
                     "Step '{name}' can't combine structured argv commands with a shell `prefix`."
                 );
             }
         }
         if has_shell && matches!(self.prefix, Some(CommandPrefix::Argv(_))) {
-            eyre::bail!("Step '{name}' can't combine shell commands with an argv `prefix`.");
+            jdx_err::bail!("Step '{name}' can't combine shell commands with an argv `prefix`.");
         }
         self.name = name.to_string();
         if self.interactive {

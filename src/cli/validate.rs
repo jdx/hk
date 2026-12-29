@@ -1,4 +1,4 @@
-use eyre::bail;
+use jdx_err::bail;
 
 use crate::{Result, config::Config};
 

@@ -123,7 +123,7 @@ fn index_modes() -> Result<Option<(PathBuf, HashMap<String, String>)>> {
             let canonical_top = std::fs::canonicalize(&top).unwrap_or(top);
             return Ok(Some((canonical_top, parse_stage_output(&output.stdout))));
         }
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "failed to read git index modes: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
@@ -133,7 +133,7 @@ fn index_modes() -> Result<Option<(PathBuf, HashMap<String, String>)>> {
     if stderr.contains("not a git repository") {
         return Ok(None);
     }
-    Err(eyre::eyre!(
+    Err(jdx_err::err!(
         "failed to read git index modes: {}",
         stderr.trim()
     ))

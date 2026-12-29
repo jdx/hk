@@ -266,10 +266,10 @@ fn batch_runner(program: &Path, args: &[String]) -> Result<CmdLineRunner> {
 fn reject_batch_newlines(program: &Path, args: &[String]) -> Result<()> {
     let contains_newline = |value: &str| value.contains('\r') || value.contains('\n');
     if contains_newline(&program.to_string_lossy()) {
-        eyre::bail!("Windows batch command path contains a newline");
+        jdx_err::bail!("Windows batch command path contains a newline");
     }
     if let Some(index) = args.iter().position(|arg| contains_newline(arg)) {
-        eyre::bail!(
+        jdx_err::bail!(
             "Windows batch command argument {} contains a newline",
             index + 1
         );

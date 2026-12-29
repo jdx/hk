@@ -2,7 +2,7 @@ use crate::settings::generated::SETTINGS_META;
 use crate::{Result, settings::Settings};
 use serde_json::json;
 
-fn unknown_config_key_error(key: &str) -> eyre::Report {
+fn unknown_config_key_error(key: &str) -> jdx_err::Report {
     let all_keys: Vec<&str> = SETTINGS_META
         .keys()
         .copied()
@@ -13,7 +13,7 @@ fn unknown_config_key_error(key: &str) -> eyre::Report {
     } else {
         format!("Unknown configuration key: '{}'", key)
     };
-    eyre::eyre!("{}", msg)
+    jdx_err::err!("{}", msg)
 }
 
 /// Inspect hk's configuration
@@ -173,7 +173,7 @@ impl ConfigGet {
             // Generic lookup via serialization
             let full = serde_json::to_value(settings.as_ref())?;
             full.get(&self.key).cloned().ok_or_else(|| {
-                eyre::eyre!("Key present in meta but missing in settings: {}", self.key)
+                jdx_err::err!("Key present in meta but missing in settings: {}", self.key)
             })?
         } else {
             return Err(unknown_config_key_error(&self.key));
@@ -198,7 +198,7 @@ impl ConfigExplain {
         } else if SETTINGS_META.contains_key(self.key.as_str()) {
             let full = serde_json::to_value(settings.as_ref())?;
             full.get(&self.key).cloned().ok_or_else(|| {
-                eyre::eyre!("Key present in meta but missing in settings: {}", self.key)
+                jdx_err::err!("Key present in meta but missing in settings: {}", self.key)
             })?
         } else {
             return Err(unknown_config_key_error(&self.key));

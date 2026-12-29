@@ -32,7 +32,7 @@ impl CheckByteOrderMarker {
         }
 
         if found_bom {
-            return Err(eyre::eyre!("Files with BOM found"));
+            return Err(jdx_err::err!("Files with BOM found"));
         }
 
         Ok(())

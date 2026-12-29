@@ -3,11 +3,13 @@ extern crate log;
 use std::{
     ffi::OsString,
     io::{self, Write},
-    panic, thread,
+    panic,
+    process::ExitCode,
+    thread,
     time::Duration,
 };
 
-pub use eyre::Result;
+pub use jdx_err::Result;
 
 mod baseline;
 mod builtins;
@@ -72,12 +74,16 @@ use tokio::signal::unix::SignalKind;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     // Before anything else: the launcher must still have a single thread.
     sandbox::maybe_exec_launcher();
     #[cfg(unix)]
     make_output_blocking();
-    error_report::install();
+    let result = run_main();
+    error_report::renderer().handle_exit(result)
+}
+
+fn run_main() -> Result<()> {
     if is_bare_builtins_invocation(std::env::args_os().skip(1)) {
         return write_builtins(io::stdout().lock());
     }
@@ -158,10 +164,10 @@ fn runtime_worker_threads(available_parallelism: usize) -> usize {
     available_parallelism.clamp(1, 16)
 }
 
-/// Suppress the eyre backtrace for ScriptFailed errors.
+/// Suppress the error report for ScriptFailed errors.
 /// The output_by_step summary in hook.rs already displayed per-step output,
 /// so we just need a clean exit without the full error chain.
-fn friendly_error(e: eyre::Report) -> Result<()> {
+fn friendly_error(e: jdx_err::Report) -> Result<()> {
     if let Some(ensembler::Error::ScriptFailed(err)) =
         e.chain().find_map(|e| e.downcast_ref::<ensembler::Error>())
     {
@@ -181,7 +187,12 @@ fn handle_epipe() {
 }
 
 fn handle_panic() {
-    let default_panic = panic::take_hook();
+    jdx_err::PanicHook::new()
+        .app("hk", env!("CARGO_PKG_VERSION"))
+        .issues_url("https://github.com/jdx/hk/issues")
+        .on_panic(clx::progress::flush)
+        .install();
+    let jdx_panic = panic::take_hook();
     panic::set_hook(Box::new(move |panic_info| {
         // `print!`/`eprint!` panic when the reader has gone away (`hk --version | true`, a
         // cancelled completion). Release builds abort on panic, so without this every closed
@@ -193,8 +204,7 @@ fn handle_panic() {
         {
             exit_on_broken_pipe();
         }
-        clx::progress::flush();
-        default_panic(panic_info);
+        jdx_panic(panic_info);
     }));
 }
 

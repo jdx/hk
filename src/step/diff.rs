@@ -105,7 +105,7 @@ impl Step {
                 debug!("{}: applied diff to {} file(s)", self.name, files);
                 Ok(true)
             }
-            Err(PatchError::RollbackFailed(reason)) => eyre::bail!(
+            Err(PatchError::RollbackFailed(reason)) => jdx_err::bail!(
                 "{}: applying the check_diff patch failed and some files could not be restored; check them before running hk again: {reason}",
                 self.name
             ),

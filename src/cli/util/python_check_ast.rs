@@ -22,7 +22,7 @@ impl PythonCheckAst {
         }
 
         if found_invalid {
-            return Err(eyre::eyre!("Files with invalid Python syntax found"));
+            return Err(jdx_err::err!("Files with invalid Python syntax found"));
         }
 
         Ok(())

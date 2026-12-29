@@ -22,7 +22,7 @@ impl DetectPrivateKey {
         }
 
         if found_key {
-            return Err(eyre::eyre!("Private keys detected in files"));
+            return Err(jdx_err::err!("Private keys detected in files"));
         }
 
         Ok(())

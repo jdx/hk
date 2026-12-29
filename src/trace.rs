@@ -68,7 +68,7 @@ pub fn init_tracing(json_output: bool, json_to_stderr: bool) -> Result<()> {
                 }
                 Ok(())
             } else {
-                Err(eyre::eyre!(
+                Err(jdx_err::err!(
                     "Failed to initialize tracing subscriber: {}",
                     e
                 ))

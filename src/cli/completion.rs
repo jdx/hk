@@ -25,7 +25,7 @@ pub struct Completion {
 impl Completion {
     pub async fn run(&self) -> Result<()> {
         let shell = usage_rs::complete::Shell::from_name(&self.shell)
-            .ok_or_else(|| eyre::eyre!("unsupported shell: {}", self.shell))?;
+            .ok_or_else(|| jdx_err::err!("unsupported shell: {}", self.shell))?;
         if !self.install {
             print!("{}", Cli::completion_script(shell));
             return Ok(());
@@ -48,10 +48,10 @@ impl Completion {
         // resolver, which is what lets a test point the same code path somewhere harmless.
         let done = Cli::install_completion(shell, &install::Env::from_process(), on_foreign)
             .map_err(|err| match &err {
-                install::Error::Foreign { .. } => eyre::eyre!(
+                install::Error::Foreign { .. } => jdx_err::err!(
                     "{err}\n\nPass --force to replace it, or redirect the script yourself."
                 ),
-                _ => eyre::Report::new(err),
+                _ => jdx_err::Report::new(err),
             })?;
 
         // All of this goes to stderr, so stdout stays empty under `--install`: nothing was

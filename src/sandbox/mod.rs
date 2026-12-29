@@ -69,7 +69,7 @@ pub(crate) fn preflight() -> Result<()> {
             debug!("sandbox: enforcing read effects with {mechanism}");
             Ok(())
         }
-        Err(reason) => Err(eyre::eyre!(
+        Err(reason) => Err(jdx_err::err!(
             "--sandbox: cannot enforce read-only commands on this system: {reason}\n\
              hk refused to run any step. To run them unsandboxed, drop --sandbox, unset HK_SANDBOX, \
              and unset hk.sandbox (git config --unset hk.sandbox, with --global or --system where it is set)."
@@ -222,13 +222,13 @@ impl CommandSandbox {
             .collect::<std::io::Result<Vec<_>>>()?;
         let git = git_dirs();
         let temp_root = temp_root.canonicalize().map_err(|err| {
-            eyre::eyre!(
+            jdx_err::err!(
                 "the temp directory {} (TMPDIR) is unusable: {err}",
                 temp_root.display()
             )
         })?;
         let all: Vec<PathBuf> = roots.iter().chain(&git).cloned().collect();
-        check_protected(&temp_root, &all).map_err(|err| eyre::eyre!(err))?;
+        check_protected(&temp_root, &all).map_err(|err| jdx_err::err!(err))?;
         let mut builder = tempfile::Builder::new();
         builder.prefix("hk-sandbox-");
         // Private from the start: other users must not read a tool's scratch files.
@@ -252,7 +252,7 @@ impl CommandSandbox {
         // resolved, putting the new directory somewhere else.
         let tmp_path = temp_root.join(tmp.path().file_name().expect("a temp directory has a name"));
         if tmp.path().canonicalize()? != tmp_path {
-            eyre::bail!(
+            jdx_err::bail!(
                 "the temp directory {} moved while hk created a directory in it",
                 temp_root.display()
             );
@@ -268,7 +268,7 @@ impl CommandSandbox {
                         .find(|dir| dir.starts_with(path) && !git.iter().any(|d| d == path))
                 });
             if let Some(root) = contained {
-                eyre::bail!(
+                jdx_err::bail!(
                     "sandbox_writable entry {entry:?} ({}) contains the work tree or git \
                      directory {}; list the directories inside it the command writes to",
                     path.display(),
@@ -282,7 +282,7 @@ impl CommandSandbox {
             // Checked before anything is created, so a refused entry leaves
             // no directories behind.
             let path = resolve_missing(&resolve(&cwd, entry))
-                .map_err(|err| eyre::eyre!("sandbox_writable entry {entry:?}: {err}"))?;
+                .map_err(|err| jdx_err::err!("sandbox_writable entry {entry:?}: {err}"))?;
             refuse(entry, &path)?;
             if !path.exists() {
                 std::fs::create_dir_all(&path)?;
@@ -337,7 +337,7 @@ impl CommandSandbox {
             Ok((macos::SANDBOX_EXEC.into(), argv))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        Err(eyre::eyre!(support().unwrap_err()))
+        Err(jdx_err::err!(support().unwrap_err()))
     }
 
     /// Environment the sandboxed command gets: its own temp directory, and no

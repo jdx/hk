@@ -35,7 +35,7 @@ impl DestroyedSymlinks {
         );
         println!("\tgit config core.symlinks false");
 
-        Err(eyre::eyre!("Destroyed symlinks found"))
+        Err(jdx_err::err!("Destroyed symlinks found"))
     }
 }
 
@@ -138,7 +138,7 @@ fn git(args: &[String]) -> Result<Vec<u8>> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .output()?;
     if !output.status.success() {
-        return Err(eyre::eyre!(
+        return Err(jdx_err::err!(
             "git {} failed: {}",
             args.join(" "),
             String::from_utf8_lossy(&output.stderr).trim()

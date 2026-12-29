@@ -26,7 +26,7 @@ impl CommitRange {
             return Ok(None);
         }
         let Some(to) = resolve_commit(to_ref)? else {
-            eyre::bail!("--to-ref '{to_ref}' names no commit");
+            jdx_err::bail!("--to-ref '{to_ref}' names no commit");
         };
         let from = resolve_commit(from_ref)?;
         // As when hk selects files: a first push has no base to start from.
@@ -58,7 +58,7 @@ pub fn run_scanner(argv: &[String], stdin: Stdio, read_error: Option<&str>) -> R
             eprintln!("{program}: command not found; is it installed and on PATH?");
             std::process::exit(127);
         }
-        Err(err) => return Err(eyre::eyre!("{program}: {err}")),
+        Err(err) => return Err(jdx_err::err!("{program}: {err}")),
     };
 
     let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
@@ -78,7 +78,7 @@ pub fn run_scanner(argv: &[String], stdin: Stdio, read_error: Option<&str>) -> R
         std::process::exit(status.code().unwrap_or(1));
     }
     if unread {
-        eyre::bail!("{program} could not read the commits, so they were not scanned");
+        jdx_err::bail!("{program} could not read the commits, so they were not scanned");
     }
     Ok(())
 }

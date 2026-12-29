@@ -64,7 +64,7 @@ impl StageQueue {
         }
         drop(guard);
         match result.get() {
-            Some(Err(err)) => Err(eyre::eyre!("{err}")),
+            Some(Err(err)) => Err(jdx_err::err!("{err}")),
             _ => Ok(()),
         }
     }
@@ -106,7 +106,7 @@ mod tests {
                         .stage(&lock, guard, &mut request, |_, p| {
                             adds.lock().unwrap().push(p.to_vec());
                             if fail {
-                                Err(eyre::eyre!("simulated add failure"))
+                                Err(jdx_err::err!("simulated add failure"))
                             } else {
                                 Ok(())
                             }
