@@ -12,6 +12,7 @@ teardown() {
 # Commit two inputs and the file generated from them, using a "generate" step
 # with the given body, then stage the deletion of one input.
 delete_input() {
+    local step_body=$1
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
@@ -19,7 +20,7 @@ hooks {
     fix = true
     steps {
       ["generate"] {
-        $1
+        $step_body
       }
     }
   }
@@ -119,6 +120,7 @@ D  input/b"
 # "format" waits for "remove", which deletes the only file it would fix.
 # Its fix never runs, so the edit to other.txt is the user's own.
 fix_skipped_after_deletion() {
+    local step_body=$1
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
@@ -134,7 +136,7 @@ hooks {
       ["format"] {
         glob = "a.txt"
         depends = "remove"
-        $1
+        $step_body
         stage = List("other.txt")
       }
     }
@@ -165,4 +167,37 @@ EOF
 @test "a check that is also the fix, skipped because its files were deleted, stages nothing" {
     fix_skipped_after_deletion 'check = "echo ran >> {{files}}"
         fix = "echo ran >> {{files}}"'
+}
+
+# The passing diff runs in place of the check, so nothing was fixed and the edit
+# to generated.txt is the user's own.
+@test "a passing check_diff stages nothing when the commit only deletes files" {
+    delete_input 'check = "echo ran > generated.txt"
+        fix = "echo ran > generated.txt"
+        check_diff = "true"
+        stage = List("generated.txt")'
+    echo edited > generated.txt
+
+    run hk run pre-commit --stash none
+    assert_success
+
+    run git status --porcelain
+    assert_success
+    assert_output " M generated.txt
+D  input/b"
+}
+
+@test "a check that is also the fix stages its files when the commit only deletes files" {
+    delete_input 'check = "ls input > generated.txt"
+        fix = "ls input > generated.txt"
+        check_first = true
+        stage = List("generated.txt")'
+
+    run hk run pre-commit
+    assert_success
+
+    run git status --porcelain
+    assert_success
+    assert_output "M  generated.txt
+D  input/b"
 }

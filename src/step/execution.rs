@@ -557,7 +557,11 @@ impl Step {
                                 // files go to staging like any fixer's.
                                 if step.check_is_fix() && !matches!(job.status, StepJobStatus::Pending)
                                 {
-                                    if !step.skipped_for_deleted_files(&job) {
+                                    // `check_diff` or `check_list_files` runs in
+                                    // place of the check, and is not the fix.
+                                    if matches!(check_first_cmd, Some(CheckFirstCmd::Check(_)))
+                                        && !step.skipped_for_deleted_files(&job)
+                                    {
                                         ran_fix.store(true, Ordering::Relaxed);
                                     }
                                     return Ok(job.files.clone());
