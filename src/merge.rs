@@ -146,15 +146,17 @@ fn has_words(line: &str) -> bool {
 /// - `edited` must look like `replaced`, and more so than `added` does.
 /// - No text of `added` may come from `replaced`, as when a formatter splits
 ///   `f() {}` into `f() {` and `}`. Only the words of a line count here, since
-///   a formatter may also add punctuation, unless it has none.
+///   a formatter may also add punctuation, unless it has none. It may change
+///   the case of words too.
 fn is_addition(replaced: &[&str], edited: &[String], added: &[String]) -> bool {
     // Comparing long texts by character is slow
     const MAX_COMPARED: usize = 10_000;
     let squash = |text: &str| -> String { text.split_whitespace().collect() };
-    let replaced = replaced.concat();
+    let replaced = replaced.concat().to_lowercase();
     let replaced_words = words(&replaced);
     let replaced = squash(&replaced);
     let from_replaced = |line: &String| {
+        let line = &line.to_lowercase();
         let words = words(line);
         if words.is_empty() {
             let line = squash(line);
@@ -170,7 +172,6 @@ fn is_addition(replaced: &[&str], edited: &[String], added: &[String]) -> bool {
     if replaced.len() + edited.len() + added.len() > MAX_COMPARED {
         return false;
     }
-    let replaced = replaced.to_lowercase();
     let likeness =
         |text: &str| TextDiff::from_chars(replaced.as_str(), text.to_lowercase().as_str()).ratio();
     let edited = likeness(&edited);
@@ -639,6 +640,20 @@ mod tests {
                 "f() {\n}\nfoo();\n",
                 "f() {}\ng() {\n}\nfoo();\n",
                 "f() {\n}\nfoo();\ng() {\n}\nfoo();\n",
+            ),
+            (
+                "the fixer splits and changes case",
+                "SELECT long_column FROM t; insert into u values (1)\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t; insert into u values (1)\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\nINSERT INTO u VALUES (1);\n",
+            ),
+            (
+                "the worktree splits and changes case",
+                "SELECT long_column FROM t; insert into u values (1)\n",
+                "SELECT long_column FROM t; insert into u values (1)\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\n",
+                "SELECT long_column FROM t;\nINSERT INTO u VALUES (1);\nINSERT INTO u VALUES (1);\n",
             ),
             (
                 "added brackets",
