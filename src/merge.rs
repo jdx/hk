@@ -135,8 +135,9 @@ fn contains_addition(other: &[String], lines: &[String]) -> bool {
     lines.iter().all(|line| rest.any(|o| same_line(o, line)))
 }
 
-/// Removes lines that `edit` adds after the lines it replaces when `insertion`,
-/// which inserts right after them, adds them too. One of the two keeps them.
+/// Keeps one copy when the lines `edit` adds after the lines it replaces and
+/// those of `insertion`, right after them, are the same addition: one of them
+/// contains the other. Additions that only share some lines are left alone.
 /// The caller must apply both, `edit` first.
 fn share_addition_after(edit: &mut Hunk, insertion: &mut Hunk) {
     let replaced = edit.end - edit.start;
@@ -147,11 +148,6 @@ fn share_addition_after(edit: &mut Hunk, insertion: &mut Hunk) {
         edit.lines.truncate(replaced);
     } else if contains_addition(added, &insertion.lines) {
         insertion.lines.clear();
-    } else if let Some(shared) = (1..=added.len().min(insertion.lines.len()))
-        .rev()
-        .find(|n| same_lines(&added[added.len() - n..], &insertion.lines[..*n]))
-    {
-        edit.lines.truncate(edit.lines.len() - shared);
     }
 }
 
@@ -168,11 +164,6 @@ fn share_addition_before(insertion: &mut Hunk, edit: &mut Hunk) {
         edit.lines.drain(..count);
     } else if contains_addition(added, &insertion.lines) {
         insertion.lines.clear();
-    } else if let Some(shared) = (1..=count.min(insertion.lines.len()))
-        .rev()
-        .find(|n| same_lines(&insertion.lines[insertion.lines.len() - n..], &added[..*n]))
-    {
-        edit.lines.drain(..shared);
     }
 }
 
@@ -398,12 +389,20 @@ mod tests {
                 "a\nb\nc\n",
                 "a\nB\nc\nd\n",
             ),
+            // Neither addition contains the other, so both stay whole
             (
-                "fixer splits the line",
+                "partly shared after",
                 "a\nb\n",
-                "a\nB\nB2\nc\n",
-                "a\nb\nc\nd\n",
-                "a\nB\nB2\nc\nd\n",
+                "a\nB\nc\nx\n",
+                "a\nb\nx\nd\n",
+                "a\nB\nc\nx\nx\nd\n",
+            ),
+            (
+                "partly shared before",
+                "a\nb\n",
+                "a\nx\nc\nB\n",
+                "a\nd\nx\nb\n",
+                "a\nd\nx\nx\nc\nB\n",
             ),
             (
                 "fixer edits after",
