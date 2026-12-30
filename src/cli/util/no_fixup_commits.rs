@@ -13,9 +13,9 @@ const PREFIXES: [&str; 3] = ["fixup! ", "squash! ", "amend! "];
 /// create them for `git rebase --autosquash` to fold into earlier commits.
 ///
 /// If `--from-ref` names no commit, all of the history of `--to-ref` is checked.
-/// An all-zero `--to-ref`, a deleted remote branch, has nothing to check. Also
-/// fails if `--to-ref` names no commit, or if a shallow clone lacks some of the
-/// commits in the range.
+/// A `--to-ref` of 40 or 64 zeros, a deleted remote branch, has nothing to check.
+/// Also fails if `--to-ref` names no commit, or if a shallow clone lacks some of
+/// the commits in the range.
 ///
 /// Example: `hk util no-fixup-commits --from-ref origin/main`
 #[derive(Debug, usage_rs::Args)]
