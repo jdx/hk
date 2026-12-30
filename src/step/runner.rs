@@ -1237,6 +1237,27 @@ impl Step {
             .unwrap_or(false)
     }
 
+    /// Whether this step has no command for any run type, so it can never do
+    /// anything.
+    pub(crate) fn has_no_command(&self) -> bool {
+        self.check.is_none()
+            && self.fix.is_none()
+            && self.check_list_files.is_none()
+            && self.check_diff.is_none()
+    }
+
+    /// Warn when `reason` skipped this step for want of a command and it has none
+    /// for any run type. A step that only lacks a command for this run type is
+    /// normal; one with none is a mistake that would otherwise look like success.
+    pub(crate) fn warn_if_no_command(&self, reason: &SkipReason) {
+        if matches!(reason, SkipReason::NoCommandForRunType(_)) && self.has_no_command() {
+            warn!(
+                "Step '{}' has no check, fix, check_list_files or check_diff command, so it does nothing.",
+                self.name
+            );
+        }
+    }
+
     /// Get the shell type for this step.
     ///
     /// Parses the shell configuration to determine the shell type,
@@ -1272,6 +1293,7 @@ impl Step {
     pub fn mark_skipped(&self, ctx: &StepContext, reason: &SkipReason) -> Result<()> {
         // Track all skip reasons for potential future use
         ctx.hook_ctx.track_skip(&self.name, reason.clone());
+        self.warn_if_no_command(reason);
 
         if reason.should_display() {
             ctx.progress.prop("message", &reason.message());
