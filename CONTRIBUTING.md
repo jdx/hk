@@ -1,8 +1,10 @@
 # Contributing to hk
 
-Read the [contributing guide](docs/contributing.md) for review expectations, development setup, and how to add a builtin. It is also available on the [documentation website](https://hk.jdx.dev/contributing).
+hk is not accepting pull requests from external contributors, and GitHub does not let them be created. Report bugs in [Issues](https://github.com/jdx/hk/issues), and bring questions, ideas, and requests for features or builtins to [Discussions](https://github.com/jdx/hk/discussions). Report only problems you ran into while using hk. Comment on someone else's report only if you hit it too and have something new. Otherwise, 👍 it.
 
-To get a checkout ready:
+The [contributing guide](docs/contributing.md) covers what a report needs, development setup, and how to add a builtin. It is also available on the [documentation website](https://hk.jdx.dev/contributing).
+
+To build hk from source:
 
 ```sh
 mise install

@@ -1,6 +1,6 @@
 ---
 description: Why hk was built, where it stands among the rest o' yer tools, and where to sign aboard and lend a hand.
-sourceHash: 5f59aa4ed25d
+sourceHash: b6532e921384
 ---
 
 # About hk: the bosun's tale
@@ -23,6 +23,6 @@ The charts are drawn in [Pkl](/pkl_introduction), the chart-maker's language, fo
 
 ## Sign aboard {#get-involved}
 
-So all you hands who would sign aboard: sing out bugs in [GitHub issues](https://github.com/jdx/hk/issues), talk over ideas in [GitHub Discussions](https://github.com/jdx/hk/discussions) or on [Discord](https://discord.gg/UBa7pJUN7Z), and read the [contributing guide](/contributing) before ye start on a larger change.
+So all you hands who would sign aboard: sing out bugs in [GitHub issues](https://github.com/jdx/hk/issues), talk over ideas in [GitHub Discussions](https://github.com/jdx/hk/discussions) or on [Discord](https://discord.gg/UBa7pJUN7Z), and read the [contributing guide](/contributing) for what a report needs. hk does not accept external pull requests.
 
 For something less technical, there's also a [sea shanty](/shanty) to haul to.
