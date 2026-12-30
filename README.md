@@ -82,7 +82,7 @@ opt-in; see [mise's skills documentation](https://mise.jdx.dev/dev-tools/packsli
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING.md) for development setup, tests, and review expectations. hk is released under the [MIT license](LICENSE).
+See the [contributing guide](CONTRIBUTING.md) for where to report bugs and request changes, and how to build and test hk. hk does not accept external pull requests. hk is released under the [MIT license](LICENSE).
 
 ## Sponsors
 

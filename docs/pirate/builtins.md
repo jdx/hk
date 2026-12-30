@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 description: Meet the standing crew who come with the ship. Browse reusable linter and formatter definitions, refit them to yer needs, and learn which tools ye must bring aboard yerself.
-sourceHash: 9ee9b01e0939
+sourceHash: 5bc82a949b90
 ---
 
 # The standing crew: built-in linters
@@ -144,4 +144,4 @@ The roster below is generated from the builtin definitions themselves, so it sta
 
 If there's no builtin for yer tool, define a step with `glob`, `check`, and an optional `fix` command. Only enable batching if the tool can process independent subsets of the files correctly.
 
-See [custom steps](/reference/examples/custom-linters) for a complete example. And, as the song goes, all you hands who would sign aboard: see [contributing](/contributing#add-a-builtin) to add a reusable definition to the standing crew.
+See [custom steps](/reference/examples/custom-linters) for a complete example. Or [ask for a builtin](/contributing#request-a-change) to suggest a reusable definition for the standing crew.

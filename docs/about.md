@@ -22,6 +22,6 @@ Configuration uses [Pkl](/pkl_introduction) for types, imports, and reusable ste
 
 ## Get involved
 
-Report bugs in [GitHub issues](https://github.com/jdx/hk/issues), discuss ideas in [GitHub Discussions](https://github.com/jdx/hk/discussions) or [Discord](https://discord.gg/UBa7pJUN7Z), and read the [contributing guide](/contributing) before starting a larger change.
+Report bugs in [GitHub issues](https://github.com/jdx/hk/issues), discuss ideas in [GitHub Discussions](https://github.com/jdx/hk/discussions) or [Discord](https://discord.gg/UBa7pJUN7Z), and read the [contributing guide](/contributing) for what a report needs. hk does not accept external pull requests.
 
 For something less technical, there is also a [sea shanty](/shanty).

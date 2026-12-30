@@ -143,4 +143,4 @@ The following catalogue is generated from the builtin definitions. Each entry in
 
 If there is no builtin, define a step with `glob`, `check`, and an optional `fix` command. Only enable batching if the tool can process independent subsets of files correctly.
 
-See [custom steps](/reference/examples/custom-linters) for a complete example, or [contributing](/contributing#add-a-builtin) to contribute a reusable definition.
+See [custom steps](/reference/examples/custom-linters) for a complete example, or [request a builtin](/contributing#request-a-change) to suggest a reusable definition.

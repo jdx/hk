@@ -1,14 +1,16 @@
 ---
-description: Sign aboard hk. Fit out for development, run focused checks, edit the generated documentation, and ready yer contribution for review.
-sourceHash: e4e905a23ff6
+description: Learn where to report bugs and ask for changes, since hk takes no external pull requests aboard, and how to build, test, and document hk.
+sourceHash: bfba56e2183b
 ---
 
 # Signing aboard to contribute
 
-Using AI to help write a Discussion, Issue, reply, or pull request is fine, matey. Review it before posting, and
+hk does not accept external pull requests, matey, and GitHub does not let anyone outside the maintainer team create one. Report bugs in [Issues](https://github.com/jdx/hk/issues), and bring yer questions, ideas, and requests for features or builtins to [Discussions](https://github.com/jdx/hk/discussions).
+
+Using AI to help write a Discussion, Issue, or reply is fine. Review it before posting, and
 disclose that AI contributed.
 
-_So all you hands who would sign aboard:_ bug fixes, documentation improvements, and builtin definitions for the standing crew are all welcome. For a substantial feature or a change in behavior, talk over the course ye mean to set before ye invest in building it.
+Everything from [Fitting out for development](#development-setup) on is the maintainer's reference for building, testing, and documenting hk. 'Tis also useful if ye want to build from source.
 
 ## Reportin' a bug {#report-a-bug}
 
@@ -16,13 +18,11 @@ Bug reports, in Issues or Discussions, be only for troubles ye ran into while sa
 
 Hail another sailor's report only if ye hit the same trouble and have somethin' new to tell. Otherwise, 👍 it.
 
-## What to expect at review {#review-expectations}
+## Ask for a change {#request-a-change}
 
-Open a [discussion](https://github.com/jdx/hk/discussions) or hail yer shipmates in [Discord](https://discord.gg/UBa7pJUN7Z) before starting a change whose scope or design isn't obvious. hk has a deliberate scope and holds its course; the maintainer may decline features that add complexity or long-term maintenance without a clear fit.
+Open a [discussion](https://github.com/jdx/hk/discussions) or ask in [Discord](https://discord.gg/UBa7pJUN7Z). Describe what ye are trying to do and what hk does today. If a change to the charts in yer own `hk.pkl` works around it, include that too.
 
-Before ye ask for review, make sure CI passes, so the harbour-master waves ye through, and address the automated review comments. In the PR, explain the problem, the resulting behavior, and how ye validated it. A contribution should be complete enough to assess without extensive coaching.
-
-The maintainer handles a high volume of contributions across many ships (projects). Feedback or a rejection may be brief, and an uncertain fit can be reason enough to decline a change.
+hk has a deliberate scope and holds its course; the maintainer may decline features that add complexity or long-term maintenance without a clear fit. The maintainer handles a high volume of requests across projects. Feedback or a rejection may be brief, and an uncertain fit can be reason enough to decline a change.
 
 ## Fitting out for development {#development-setup}
 
@@ -104,4 +104,4 @@ Christen each commit in the Conventional Commits style, with a lowercase, impera
 
 Use `fix` for changes to CLI behavior; use `chore` for CI (the harbour-master) and infrastructure. Add a command or subsystem scope when it applies.
 
-Open a PR ready for review, with focused changes and a concise summary of how ye validated them. When clockwork hands (coding agents) help ye, follow the repository's [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md).
+For the maintainer's PRs, and the clockwork hands (coding agents) that open them: open a PR ready for review, with focused changes. Explain the problem, the resulting behavior, and how ye validated it, make sure CI passes so the harbour-master waves ye through, and address the automated review comments. When clockwork hands help ye, follow the repository's [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md).

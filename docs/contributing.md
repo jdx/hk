@@ -1,13 +1,15 @@
 ---
-description: Set up hk for development, run focused checks, edit generated documentation, and prepare a contribution for review.
+description: Find where to report bugs and request changes, since hk accepts no external pull requests, and how to build, test, and document hk.
 ---
 
 # Contributing
 
-Using AI to help write a Discussion, Issue, reply, or pull request is fine. Review it before posting, and
+hk does not accept external pull requests, and GitHub does not let anyone outside the maintainer team create one. Report bugs in [Issues](https://github.com/jdx/hk/issues), and bring questions, ideas, and requests for features or builtins to [Discussions](https://github.com/jdx/hk/discussions).
+
+Using AI to help write a Discussion, Issue, or reply is fine. Review it before posting, and
 disclose that AI contributed.
 
-Bug fixes, documentation improvements, and builtin definitions are welcome. For a substantial feature or behavior change, discuss the direction before investing in implementation.
+Everything from [Development setup](#development-setup) on is the maintainer's reference for building, testing, and documenting hk. It is also useful if you want to build from source.
 
 ## Report a bug
 
@@ -15,13 +17,11 @@ Bug reports, in Issues or Discussions, are only for problems you ran into while 
 
 Comment on someone else's report only if you hit it too and have something new. Otherwise, 👍 it.
 
-## Review expectations
+## Request a change
 
-Open a [discussion](https://github.com/jdx/hk/discussions) or ask in [Discord](https://discord.gg/UBa7pJUN7Z) before starting a change whose scope or design is not obvious. hk has a deliberate scope; the maintainer may decline features that add complexity or long-term maintenance without a clear fit.
+Open a [discussion](https://github.com/jdx/hk/discussions) or ask in [Discord](https://discord.gg/UBa7pJUN7Z). Describe what you are trying to do and what hk does today. If a configuration change in your own `hk.pkl` works around it, include that too.
 
-Before requesting review, make sure CI passes and address automated review comments. Explain the problem, resulting behavior, and validation in the PR. Contributions should be complete enough to assess without extensive coaching.
-
-The maintainer handles a high volume of contributions across projects. Feedback or rejection may be brief, and uncertain fit can be enough to decline a change.
+hk has a deliberate scope; the maintainer may decline features that add complexity or long-term maintenance without a clear fit. The maintainer handles a high volume of requests across projects. Feedback or rejection may be brief, and uncertain fit can be enough to decline a change.
 
 ## Development setup
 
@@ -111,4 +111,4 @@ Use Conventional Commits with a lowercase, imperative description:
 
 Use `fix` for changes to CLI behavior; use `chore` for CI and infrastructure. Add a command or subsystem scope when applicable.
 
-Open a PR ready for review with focused changes and a concise validation summary. Follow the repository’s [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md) when using coding agents.
+For the maintainer's PRs, and agents that open them: open a PR ready for review with focused changes. Explain the problem, resulting behavior, and validation, make sure CI passes, and address automated review comments. Follow the repository’s [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md) when using coding agents.
