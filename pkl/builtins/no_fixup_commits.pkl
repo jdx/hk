@@ -1,0 +1,63 @@
+import "../Builtins.pkl"
+import "../Config.pkl"
+
+local const init =
+  "git init --quiet -b main && git config user.email t@example.com && git config user.name t && git config commit.gpgsign false"
+local const function commit(title: String): String =
+  " && git commit --quiet --allow-empty -m '" + title + "'"
+
+@Builtins.meta {
+  category = "Special Purpose"
+  description = "Prevent merging leftover fixup!, squash!, and amend! commits"
+}
+no_fixup_commits = new Config.Step {
+  requires_ref_range = true
+  check = new Config.CommandSpec {
+    command = new Config.Command {
+      argv =
+        List("hk", "util", "no-fixup-commits", "--from-ref={{from_ref}}", "--to-ref={{to_ref}}")
+    }
+    effect = "read"
+  }
+  tests {
+    ["fails on a fixup commit in the range"] {
+      tmpdir = true
+      before = init + commit("base") + commit("fixup! base") + commit("feat: more")
+      from_ref = "HEAD~2"
+      expect {
+        code = 1
+        stdout = "fixup! base"
+      }
+    }
+    ["fails on a squash commit in the range"] {
+      tmpdir = true
+      before = init + commit("base") + commit("squash! base")
+      from_ref = "HEAD~1"
+      expect { code = 1 }
+    }
+    ["fails on an amend commit in the range"] {
+      tmpdir = true
+      before = init + commit("base") + commit("amend! base")
+      from_ref = "HEAD~1"
+      expect { code = 1 }
+    }
+    ["passes on other commits"] {
+      tmpdir = true
+      before = init + commit("base") + commit("fix: handle fixup! titles")
+      from_ref = "HEAD~1"
+    }
+    ["ignores a fixup commit before from_ref"] {
+      tmpdir = true
+      before = init + commit("fixup! base") + commit("feat: more")
+      from_ref = "HEAD~1"
+    }
+    ["fails without a ref range"] {
+      tmpdir = true
+      before = init + commit("base")
+      expect {
+        code = 1
+        stderr = "needs a ref range"
+      }
+    }
+  }
+}

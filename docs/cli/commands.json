@@ -9091,6 +9091,74 @@
             "examples": [],
             "headings": []
           },
+          "no-fixup-commits": {
+            "full_cmd": ["util", "no-fixup-commits"],
+            "usage": "util no-fixup-commits <--from-ref <REF>> [--to-ref <REF>]",
+            "subcommands": {},
+            "args": [],
+            "flags": [
+              {
+                "name": "from-ref",
+                "usage": "--from-ref <REF>",
+                "help": "Start of the range; its commits and their ancestors are not checked",
+                "help_first_line": "Start of the range; its commits and their ancestors are not checked",
+                "short": [],
+                "long": ["from-ref"],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "to-ref",
+                "usage": "--to-ref <REF>",
+                "help": "End of the range",
+                "help_first_line": "End of the range",
+                "short": [],
+                "long": ["to-ref"],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REF",
+                  "usage": "<REF>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                },
+                "default": ["HEAD"]
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": ["h"],
+                "long": ["help"],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Check that no commit in a ref range is a leftover fixup commit",
+            "help_long": "Check that no commit in a ref range is a leftover fixup commit\n\nFails if the title of a commit in the range starts with `fixup! `, `squash! `, or `amend! `, and lists those commits. `git commit --fixup` and `--squash` create them for `git rebase --autosquash` to fold into earlier commits.\n\nIf `--from-ref` names no commit, all of the history of `--to-ref` is checked. A `--to-ref` of 40 or 64 zeros, a deleted remote branch, has nothing to check. Also fails if `--to-ref` names no commit, or if a shallow clone lacks some of the commits in the range.\n\nExample: `hk util no-fixup-commits --from-ref origin/main`",
+            "name": "no-fixup-commits",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "python-check-ast": {
             "full_cmd": ["util", "python-check-ast"],
             "usage": "util python-check-ast <FILES>…",

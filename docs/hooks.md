@@ -72,6 +72,26 @@ hooks {
 
 A push that adds a credential in one commit and removes it in the next now fails, and so does `hk check --from-ref origin/main`. These steps set `requires_ref_range = true`, so a run with no range, such as `hk check` or a `pre-commit` hook, fails the step with `gitleaks: needs a ref range (pre-push, --from-ref, or --pr)` instead of passing without scanning. Use `requires_ref_range` on your own step when its command needs `{{from_ref}}` and `{{to_ref}}`. In this mode the scanners read commits rather than files, so they ignore `types` and run even when the range changes no files. The default `scan` of each builtin is unchanged. gitleaks and kingfisher can exit successfully without having scanned anything, so their builtins run them through `hk util gitleaks-commits` and `hk util kingfisher-commits`. These resolve the range with git and fail the step when the scanner reports that it could not read the commits. betterleaks 2 fails on a ref that names no commit, so its builtin resolves the range with `hk util betterleaks-commits`. If the start of the range names no commit, as on a first push, all three scan all history of the end of the range. gitleaks reports any unexpected output from git on stderr as an error, so such a warning fails the step too. The kingfisher mode is tested with kingfisher 2.18.1. It scans reftable repositories, and fails on SHA-256 repositories, which kingfisher 2.18.1 cannot read. betterleaks 2.0.2 fails on reftable repositories. It also refuses a repository whose Git objects are stored elsewhere, as in a submodule or a `git clone --shared`, unless the step sets `extra_args = List("--allow-external-objects")`.
 
+### Rejecting leftover fixup commits
+
+`git commit --fixup` and `--squash` create commits to fold into earlier ones with `git rebase --autosquash` before merging. `Builtins.no_fixup_commits` fails, and lists the commits, if any title in the run's range still starts with `fixup! `, `squash! `, or `amend! `:
+
+```pkl
+hooks {
+    ["check"] {
+        steps {
+            ["no-fixup-commits"] = (Builtins.no_fixup_commits) {
+                step_condition = "from_ref != ''"
+            }
+        }
+    }
+}
+```
+
+Run it on a pull request in CI with `hk check --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA"`, or locally with `hk check --pr`. The builtin sets `requires_ref_range = true`, so without the `step_condition` above, a run with no range, such as a plain `hk check`, fails. Remove the condition if every run of the hook has a range.
+
+The step needs the branch's full history. In a shallow clone that lacks some of its commits it fails instead of passing without checking them, so with `actions/checkout`, set `fetch-depth: 0`. If the start of the range names no commit, it checks all history of the end of the range. In a `pre-push` hook the step also stops you from pushing fixup commits for review.
+
 ## Stashing and partial commits
 
 For a pre-commit hook that applies fixes, set both `fix` and `stash`:

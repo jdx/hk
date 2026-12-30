@@ -1,4 +1,5 @@
-//! What the wrappers for a secret scanner's `scan = "commits"` mode share. They
+//! What the wrappers for a secret scanner's `scan = "commits"` mode share; the
+//! range is also used by `no-fixup-commits`. They
 //! resolve the range with git, so that a ref that names no commit is handled
 //! alike for every scanner. Some scanners also exit 0 when they could not read
 //! the commits they were given, so the wrappers watch for their error.

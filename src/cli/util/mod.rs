@@ -22,6 +22,7 @@ mod gitleaks_commits;
 mod kingfisher_commits;
 mod mixed_line_ending;
 mod no_commit_to_branch;
+mod no_fixup_commits;
 mod python_check_ast;
 mod python_debug_statements;
 mod sarif_diff;
@@ -51,6 +52,7 @@ pub use gitleaks_commits::GitleaksCommits;
 pub use kingfisher_commits::KingfisherCommits;
 pub use mixed_line_ending::MixedLineEnding;
 pub use no_commit_to_branch::NoCommitToBranch;
+pub use no_fixup_commits::NoFixupCommits;
 pub use python_check_ast::PythonCheckAst;
 pub use python_debug_statements::PythonDebugStatements;
 pub use sarif_diff::SarifDiff;
@@ -120,6 +122,8 @@ enum UtilCommands {
     MixedLineEnding(MixedLineEnding),
     /// Prevent commits to specific branches
     NoCommitToBranch(NoCommitToBranch),
+    /// Check that no commit in a ref range is a leftover fixup commit
+    NoFixupCommits(NoFixupCommits),
     /// Check Python files for valid syntax
     PythonCheckAst(PythonCheckAst),
     /// Detect Python debug statements
@@ -156,6 +160,7 @@ impl Util {
             UtilCommands::KingfisherCommits(cmd) => cmd.run().await,
             UtilCommands::MixedLineEnding(cmd) => cmd.run().await,
             UtilCommands::NoCommitToBranch(cmd) => cmd.run().await,
+            UtilCommands::NoFixupCommits(cmd) => cmd.run().await,
             UtilCommands::PythonCheckAst(cmd) => cmd.run().await,
             UtilCommands::PythonDebugStatements(cmd) => cmd.run().await,
             UtilCommands::SarifDiff(cmd) => cmd.run().await,

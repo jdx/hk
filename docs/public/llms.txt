@@ -91,6 +91,7 @@
 - [util kingfisher-commits](https://hk.jdx.dev/cli/util/kingfisher-commits.html): Run kingfisher on the commits in a ref range, for its scan = "commits" mode
 - [util mixed-line-ending](https://hk.jdx.dev/cli/util/mixed-line-ending.html): Detect and fix mixed line endings
 - [util no-commit-to-branch](https://hk.jdx.dev/cli/util/no-commit-to-branch.html): Prevent commits to specific branches
+- [util no-fixup-commits](https://hk.jdx.dev/cli/util/no-fixup-commits.html): Check that no commit in a ref range is a leftover fixup commit
 - [util python-check-ast](https://hk.jdx.dev/cli/util/python-check-ast.html): Check Python files for valid syntax
 - [util python-debug-statements](https://hk.jdx.dev/cli/util/python-debug-statements.html): Detect Python debug statements
 - [util sarif-diff](https://hk.jdx.dev/cli/util/sarif-diff.html): Print a patch from the fixes in a tool's SARIF report, for a check_diff command

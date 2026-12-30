@@ -41,6 +41,7 @@ Utility commands for file operations
 - [`hk util kingfisher-commits <--from-ref <REF>> <--to-ref <REF>> <-- COMMAND>…`](/cli/util/kingfisher-commits.md)
 - [`hk util mixed-line-ending [-d --diff] [-f --fix] <FILES>…`](/cli/util/mixed-line-ending.md)
 - [`hk util no-commit-to-branch [--branch <BRANCH>]`](/cli/util/no-commit-to-branch.md)
+- [`hk util no-fixup-commits <--from-ref <REF>> [--to-ref <REF>]`](/cli/util/no-fixup-commits.md)
 - [`hk util python-check-ast <FILES>…`](/cli/util/python-check-ast.md)
 - [`hk util python-debug-statements <FILES>…`](/cli/util/python-debug-statements.md)
 - [`hk util sarif-diff [--findings-exit-code <CODE>] <-- COMMAND>…`](/cli/util/sarif-diff.md)
