@@ -106,7 +106,7 @@ fn not_found_message(uri: &str) -> String {
 
 /// The module reader hk's own evaluator uses for `hk:` imports.
 pub fn pklr_reader(uri: &str) -> pklr::Result<Option<String>> {
-    read_module(uri).map_err(pklr::Error::Eval)
+    read_module(uri).map_err(pklr::Error::eval)
 }
 
 /// Answer Pkl's external reader requests on `input` until the evaluator asks

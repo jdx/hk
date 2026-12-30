@@ -1558,12 +1558,7 @@ fn syntax_error(name: &str, source: &str, offset: usize, message: &str) -> PklSy
 fn pklr_syntax_error(error: &pklr::Error) -> Option<PklSyntaxError> {
     match error {
         pklr::Error::Lex { src, span, message } | pklr::Error::Parse { src, span, message } => {
-            Some(syntax_error(
-                src.name(),
-                src.inner(),
-                span.offset(),
-                message,
-            ))
+            Some(syntax_error(src.name(), src.text(), span.offset, message))
         }
         _ => None,
     }
