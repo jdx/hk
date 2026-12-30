@@ -67,3 +67,29 @@ EOF
     assert_success
     assert_output --partial "Step 'empty' has no check, fix"
 }
+
+@test "a step with no command at all warns when there are no files to run on" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["pre-commit"] {
+        steps {
+            ["empty"] = new Step {}
+            ["other"] { check = "echo 'WILL_NOT_RUN'"; glob = "*.none" }
+        }
+    }
+}
+EOF
+    git add hk.pkl
+    git commit -m "init"
+
+    run hk run pre-commit
+    assert_success
+    assert_output --partial "no files to run"
+    assert_equal "$(grep -c "Step 'empty' has no check, fix" <<<"$output")" 1
+    refute_output --partial "Step 'other' has no"
+
+    run hk run pre-commit --skip-step empty
+    assert_success
+    refute_output --partial "has no check, fix"
+}

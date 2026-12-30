@@ -1688,6 +1688,12 @@ impl Hook {
         if files.is_empty()
             && let Some(noop_steps) = early_exit_steps(&groups, &files, run_type, &skip_steps)
         {
+            // The steps are not run, so nothing else reports these.
+            for (name, step) in groups.iter().flat_map(|group| group.steps.iter()) {
+                if !skip_steps.contains_key(name) {
+                    step.warn_if_no_command(&SkipReason::NoCommandForRunType(run_type));
+                }
+            }
             info!("no files to run");
             if let Some(hk_progress) = &hk_progress {
                 hk_progress.set_status(ProgressStatus::Hide);
