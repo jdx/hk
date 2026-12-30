@@ -73,6 +73,7 @@ pub const EFFECTS: &[(&str, SpecCommandEffect)] = &[
     ("util forbid-submodules", Read),
     ("util mixed-line-ending", Write),
     ("util no-commit-to-branch", Read),
+    ("util no-fixup-commits", Read),
     ("util python-check-ast", Read),
     ("util python-debug-statements", Read),
     ("util trailing-whitespace", Write),

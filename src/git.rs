@@ -85,7 +85,7 @@ impl Drop for RecoveringGuard {
 }
 
 /// A `git` command, with hk's own pathspecs read as hk writes them.
-fn git_command() -> Command {
+pub(crate) fn git_command() -> Command {
     let mut cmd = Command::new("git");
     for var in PATHSPEC_MODES {
         cmd.env(var, "0");
