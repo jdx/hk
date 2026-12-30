@@ -1,7 +1,7 @@
 use super::commit_scan::CommitRange;
 use crate::Result;
 use crate::git::git_command;
-use std::collections::HashSet;
+use std::process::Output;
 
 /// The prefixes `git rebase --autosquash` acts on
 const PREFIXES: [&str; 3] = ["fixup! ", "squash! ", "amend! "];
@@ -35,31 +35,38 @@ impl NoFixupCommits {
         let Some(range) = CommitRange::resolve(&self.from_ref, &self.to_ref)? else {
             return Ok(());
         };
-        let commits = commits_in(&range)?;
-        let fixups = commits
-            .iter()
-            .filter(|(_, title)| is_fixup(title))
-            .collect::<Vec<_>>();
-        if !fixups.is_empty() {
-            for (id, title) in &fixups {
-                println!("{} {title}", &id[..id.len().min(12)]);
-            }
-            jdx_err::bail!(
-                "{} fixup commit(s) in the range; squash them with `git rebase -i --autosquash`",
-                fixups.len()
-            );
-        }
-        // git ends the history at a shallow boundary without an error, so
-        // the commits behind it would pass unchecked.
-        let shallow = shallow_boundary()?;
-        if commits.iter().any(|(id, _)| shallow.contains(id)) {
+        let Some(commits) = commits_in(&range)? else {
             jdx_err::bail!(
                 "this shallow clone lacks some of the commits between '{}' and '{}'; fetch more history, for example with `git fetch --unshallow`",
                 self.from_ref,
                 self.to_ref
             );
+        };
+        let fixups = commits
+            .iter()
+            .filter(|(_, title)| is_fixup(title))
+            .collect::<Vec<_>>();
+        if fixups.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        for (id, title) in &fixups {
+            println!("{} {title}", &id[..id.len().min(12)]);
+        }
+        // Commits missing from the history of `from` can hide that a listed
+        // commit is part of it. The range is then too large, never too small.
+        if let Some(from) = &range.from
+            && is_shallow()?
+            && !log(&[from])?.status.success()
+        {
+            eprintln!(
+                "this shallow clone lacks some of the history of '{}', which may already contain the commits above; `git fetch --unshallow` makes the check exact",
+                self.from_ref
+            );
+        }
+        jdx_err::bail!(
+            "{} fixup commit(s) in the range; squash them with `git rebase -i --autosquash`",
+            fixups.len()
+        );
     }
 }
 
@@ -67,48 +74,51 @@ fn is_fixup(title: &str) -> bool {
     PREFIXES.iter().any(|prefix| title.starts_with(prefix))
 }
 
-/// The id and title of each commit in the range, newest first
-fn commits_in(range: &CommitRange) -> Result<Vec<(String, String)>> {
-    let revision = match &range.from {
-        Some(from) => format!("{from}..{}", range.to),
-        None => range.to.clone(),
+/// The id and title of each commit in the range, newest first. `None` if a
+/// shallow clone lacks some of them.
+fn commits_in(range: &CommitRange) -> Result<Option<Vec<(String, String)>>> {
+    let output = match &range.from {
+        Some(from) => log(&[&range.to, &format!("^{from}")])?,
+        None => log(&[&range.to])?,
     };
-    let log = git(&[
-        "log",
-        "--no-show-signature",
-        "--no-color",
-        "--encoding=UTF-8",
-        "--format=%H %s",
-        &revision,
-        "--",
-    ])?;
-    Ok(log
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(id, title)| (id.to_string(), title.to_string()))
-        .collect())
-}
-
-/// The commits whose parents a shallow clone left out
-fn shallow_boundary() -> Result<HashSet<String>> {
-    let path = git(&["rev-parse", "--git-path", "shallow"])?;
-    match std::fs::read_to_string(path.trim_end_matches(['\r', '\n'])) {
-        Ok(ids) => Ok(ids.lines().map(str::to_string).collect()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
-        Err(err) => Err(err.into()),
-    }
-}
-
-fn git(args: &[&str]) -> Result<String> {
-    let output = git_command().args(args).output()?;
     if !output.status.success() {
+        if is_shallow()? {
+            return Ok(None);
+        }
         jdx_err::bail!(
-            "git {} failed: {}",
-            args[0],
+            "git log failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(id, title)| (id.to_string(), title.to_string()))
+            .collect(),
+    ))
+}
+
+/// `git log` that follows the parents recorded in each commit. By default git
+/// takes the commits at the boundary of a shallow clone to have no parents, so
+/// it leaves out missing commits without an error, and can miss that a commit
+/// is an ancestor of another. An empty `--shallow-file` turns that off, and git
+/// then fails if it needs a commit that is missing.
+fn log(revisions: &[&str]) -> Result<Output> {
+    Ok(git_command()
+        .args(["--shallow-file", "", "log"])
+        .args(["--no-show-signature", "--no-color", "--encoding=UTF-8"])
+        .arg("--format=%H %s")
+        .args(revisions)
+        .arg("--")
+        .output()?)
+}
+
+fn is_shallow() -> Result<bool> {
+    let output = git_command()
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()?;
+    Ok(output.status.success() && output.stdout.starts_with(b"true"))
 }
 
 #[cfg(test)]

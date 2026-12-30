@@ -7,6 +7,14 @@
     "**Version:** ": "**Version:** "
   },
   "lines": {
+    "description: \"Check the commits of the current branch that are not on the target branch.\"": "description: \"Inspect the voyages on yer current branch that ain't on the target branch.\"",
+    "Check that no commit in a ref range is a leftover fixup commit": "Inspect a ref range, and see that no voyage in it is a leftover fixup commit",
+    "Fails if the title of a commit in the range starts with `fixup! `, `squash! `, or `amend! `, and lists those commits. `git commit --fixup` and `--squash` create them for `git rebase --autosquash` to fold into earlier commits.": "Fails if the title of a commit in the range starts with `fixup! `, `squash! `, or `amend! `, and calls out those commits by name. `git commit --fixup` and `--squash` create them for `git rebase --autosquash` to fold into earlier voyages.",
+    "If `--from-ref` names no commit, all of the history of `--to-ref` is checked. An all-zero `--to-ref`, a deleted remote branch, has nothing to check. Also fails if `--to-ref` names no commit, or if a shallow clone lacks some of the commits in the range.": "If `--from-ref` names no commit, all of the history of `--to-ref` is inspected. An all-zero `--to-ref`, a deleted remote branch, has nothing to inspect. It also fails if `--to-ref` names no commit, or if yer shallow clone lacks some of the commits in the range.",
+    "Example: `hk util no-fixup-commits --from-ref origin/main`": "For example, matey: `hk util no-fixup-commits --from-ref origin/main`",
+    "- **`--from-ref <REF>`** — Start of the range; its commits and their ancestors are not checked": "- **`--from-ref <REF>`** — Where the range starts; its commits and their ancestors are not inspected",
+    "- **`--to-ref <REF>`** — End of the range": "- **`--to-ref <REF>`** — Where the range ends",
+    "Check the commits of the current branch that are not on the target branch.": "Inspect the voyages on yer current branch that ain't on the target branch.",
     "  (any `hook.hk-*` entry in the global git config). By default a per-repo": "  (any `hook.hk-*` entry in the global git config). By default a per-repo",
     "  **Effect:** modifies state": "  **Effect:** modifies state (it touches, as well as looks)",
     "  2.54+ config-based hooks. Not compatible with `--global`.": "  2.54+ config-based hooks. Not compatible with `--global`.",

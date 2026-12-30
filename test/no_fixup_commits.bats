@@ -78,6 +78,59 @@ teardown() {
 }
 
 # bats test_tags=git-backend-independent
+@test "no-fixup-commits passes in a shallow clone that has every commit of the range" {
+    git commit --quiet --allow-empty -m "feat: a"
+    git commit --quiet --allow-empty -m "feat: b"
+    # Both parents of the merge are at the shallow boundary, but nothing is missing.
+    git reset --quiet --hard "$(git commit-tree "HEAD^{tree}" -p HEAD -p HEAD~1 -m merge)"
+    git clone --quiet --depth 2 --no-single-branch "file://$PWD" ../shallow
+    cd ../shallow
+    [ "$(git rev-parse --is-shallow-repository)" = true ]
+
+    run hk util no-fixup-commits --from-ref origin/main
+    assert_success
+}
+
+# bats test_tags=git-backend-independent
+@test "no-fixup-commits ignores commits already in the start of a range at a shallow boundary" {
+    # `main` and `side` both contain the fixup commit; `feature` merges them.
+    git checkout --quiet main
+    git commit --quiet --allow-empty -m "fixup! base"
+    git checkout --quiet -b side
+    git commit --quiet --allow-empty -m "feat: side"
+    git checkout --quiet main
+    git commit --quiet --allow-empty -m "feat: main"
+    git checkout --quiet -B feature
+    git merge --quiet --no-ff -m merge side
+    git clone --quiet --depth 2 "file://$PWD" ../shallow
+    cd ../shallow
+    git fetch --quiet --depth 3 origin side
+
+    run hk util no-fixup-commits --from-ref HEAD^1
+    assert_success
+}
+
+# bats test_tags=git-backend-independent
+@test "no-fixup-commits says when a shallow start of the range may contain the listed commits" {
+    git checkout --quiet main
+    git commit --quiet --allow-empty -m "fixup! base"
+    git branch --quiet -f feature
+    git commit --quiet --allow-empty -m "feat: a"
+    git commit --quiet --allow-empty -m "feat: b"
+    git clone --quiet --depth 1 "file://$PWD" ../shallow
+    cd ../shallow
+    git fetch --quiet --depth 10 origin feature:feature
+
+    run hk util no-fixup-commits --from-ref origin/main --to-ref feature
+    assert_failure
+    assert_output --partial "lacks some of the history of 'origin/main'"
+
+    git fetch --quiet --unshallow
+    run hk util no-fixup-commits --from-ref origin/main --to-ref feature
+    assert_success
+}
+
+# bats test_tags=git-backend-independent
 @test "no-fixup-commits passes on a deleted branch and fails on an unknown to_ref" {
     run hk util no-fixup-commits --from-ref main --to-ref 0000000000000000000000000000000000000000
     assert_success
