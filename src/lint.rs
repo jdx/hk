@@ -275,11 +275,7 @@ fn lint_hook(hook_name: &str, hook: &Hook, out: &mut IndexSet<String>) {
                     ));
                 }
             }
-            if step.check.is_none()
-                && step.fix.is_none()
-                && step.check_list_files.is_none()
-                && step.check_diff.is_none()
-            {
+            if step.has_no_command() {
                 out.insert(format!(
                     "{} has no check, fix, check_list_files or check_diff command, so it does nothing.",
                     where_(name)
