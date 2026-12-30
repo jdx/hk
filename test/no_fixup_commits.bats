@@ -124,6 +124,8 @@ teardown() {
     run hk util no-fixup-commits --from-ref origin/main --to-ref feature
     assert_failure
     assert_output --partial "lacks some of the history of 'origin/main'"
+    assert_output --partial "fixup! base"
+    refute_output --partial "autosquash"
 
     git fetch --quiet --unshallow
     run hk util no-fixup-commits --from-ref origin/main --to-ref feature

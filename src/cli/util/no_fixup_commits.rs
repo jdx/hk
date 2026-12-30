@@ -58,8 +58,9 @@ impl NoFixupCommits {
             && is_shallow()?
             && !log(&[from])?.status.success()
         {
-            eprintln!(
-                "this shallow clone lacks some of the history of '{}', which may already contain the commits above; `git fetch --unshallow` makes the check exact",
+            jdx_err::bail!(
+                "found {} fixup commit(s), but this shallow clone lacks some of the history of '{}', which may already contain them; fetch more history, for example with `git fetch --unshallow`",
+                fixups.len(),
                 self.from_ref
             );
         }
