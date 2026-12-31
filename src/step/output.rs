@@ -78,17 +78,27 @@ impl Step {
             ctx.hook_ctx
                 .append_step_output(&self.name, self.output_summary.clone(), combined)
         } else {
-            match self.output_summary {
-                // The host renders labels only, so stdout that text mode
-                // would have streamed must survive in the default summary.
-                OutputSummary::Stderr
-                    if crate::hook::progress_hosted()
-                        && crate::settings::Settings::cli_output_format()
-                            == crate::structured_output::OutputFormat::Human =>
-                {
-                    ctx.hook_ctx
-                        .append_step_output(&self.name, OutputSummary::Combined, combined)
+            // The host only renders labels. Relay passing stdout that text
+            // mode would have shown separately from the configured summary,
+            // without adding it to the saved output or progress events.
+            if !is_failure
+                && crate::hook::progress_hosted()
+                && crate::settings::Settings::cli_output_format()
+                    == crate::structured_output::OutputFormat::Human
+            {
+                if self.hide {
+                    return;
                 }
+                let settings = crate::settings::Settings::get();
+                if self.output_summary == OutputSummary::Stderr
+                    && !settings.quiet
+                    && !settings.silent
+                    && !stdout.is_empty()
+                {
+                    eprintln!("{} – {}", self.name, stdout.trim_end());
+                }
+            }
+            match self.output_summary {
                 OutputSummary::Stderr => {
                     ctx.hook_ctx
                         .append_step_output(&self.name, OutputSummary::Stderr, stderr)

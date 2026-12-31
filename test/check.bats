@@ -264,15 +264,23 @@ EOF
 import json, os, subprocess
 from pathlib import Path
 
-for case in ("failure", "success", "report-timeout"):
-    if case != "failure":
+config = Path("hk.pkl")
+original = config.read_text()
+for case in ("failure", "success", "report-timeout", "hidden-success", "hidden-failure"):
+    hidden = case.startswith("hidden-")
+    step_failed = case.endswith("failure")
+    passed = case.endswith("success")
+    if step_failed:
+        Path("valid").unlink(missing_ok=True)
+    else:
         Path("valid").touch()
     if case == "report-timeout":
         # The step passes, but the hook fails during finalization.
-        config = Path("hk.pkl")
-        config.write_text(config.read_text().replace(
+        config.write_text(original.replace(
             '["check"] {', '["check"] { timeout = "2s"; report = "sleep 30";'
         ))
+    elif hidden:
+        config.write_text(original.replace('["validate"] {', '["validate"] { hide = true;'))
     reader, writer = os.pipe()
     with os.fdopen(writer, "wb"):
         result = subprocess.run(
@@ -282,17 +290,26 @@ for case in ("failure", "success", "report-timeout"):
         )
     with os.fdopen(reader) as pipe:
         events = [json.loads(line) for line in pipe]
-    assert (result.returncode == 0) == (case == "success"), result
+    assert (result.returncode == 0) == passed, result
     starts = {e["label"]: e for e in events if e["event"] == "start"}
     assert starts["hk check"]["parent"] == "lint", events
-    assert starts["validate"]["parent"] == starts["hk check"]["id"], events
     finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
-    assert finishes[starts["validate"]["id"]] == ("failure" if case == "failure" else "success"), events
-    assert finishes[starts["hk check"]["id"]] == ("success" if case == "success" else "failure"), events
+    assert finishes[starts["hk check"]["id"]] == ("success" if passed else "failure"), events
+    if hidden and passed:
+        assert "validate" not in str(events), events
+    else:
+        assert starts["validate"]["parent"] == starts["hk check"]["id"], events
+        assert finishes[starts["validate"]["id"]] == ("failure" if step_failed else "success"), events
     assert "test -f valid" not in str(events)
     assert "private-stdout" not in str(events)
-    assert result.stderr.count(b"private-stdout") == 1, result.stderr
     assert "private-command-output" not in str(events)
+    if hidden and passed:
+        assert not result.stdout and not result.stderr, result
+        continue
+    if not step_failed:
+        assert b"validate stderr:" in result.stderr, result.stderr
+        assert b"private-stdout" not in result.stderr.split(b"validate stderr:", 1)[1]
+    assert result.stderr.count(b"private-stdout") == 1, result.stderr
     assert result.stderr.count(b"private-command-output") == 1, result.stderr
 PY
 }
