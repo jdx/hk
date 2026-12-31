@@ -728,14 +728,17 @@ impl HookContext {
     }
 }
 
+pub(crate) fn progress_hosted() -> bool {
+    #[cfg(unix)]
+    return clx::progress::pipe::attached();
+    #[cfg(not(unix))]
+    false
+}
+
 /// An attached host receives counters and labels only. Like the local
 /// spinner, it needs the normal summary to preserve a passing step's output.
 fn streams_step_output() -> bool {
-    #[cfg(unix)]
-    if clx::progress::pipe::attached() {
-        return false;
-    }
-    clx::progress::output() == ProgressOutput::Text
+    !progress_hosted() && clx::progress::output() == ProgressOutput::Text
 }
 
 impl Hook {
@@ -1983,14 +1986,6 @@ impl Hook {
             }
         }
 
-        if let Some(hk_progress) = hook_ctx.hk_progress.as_ref() {
-            if result.is_ok() {
-                hk_progress.set_status(ProgressStatus::Done);
-            } else {
-                hk_progress.set_status(ProgressStatus::Failed);
-            }
-        }
-
         {
             let mut repo = repo.lock().await;
             if let Err(err) = repo.pop_stash(hook_ctx.should_stage) {
@@ -2029,8 +2024,23 @@ impl Hook {
             warn!("Failed to write timing JSON: {err}");
         }
 
-        // Clear progress bars before displaying summary
-        clx::progress::stop();
+        // Finalize the local frame before printing summaries. The host can
+        // keep tracking us through reporting and baseline finalization.
+        let finish_progress = |success: bool| {
+            if let Some(progress) = &hook_ctx.hk_progress {
+                progress.set_status(if success {
+                    ProgressStatus::Done
+                } else {
+                    ProgressStatus::Failed
+                });
+            }
+            // stop() disables further progress updates, including pipe events.
+            clx::progress::stop();
+        };
+        let hosted = progress_hosted();
+        if !hosted {
+            finish_progress(result.is_ok());
+        }
 
         // Display aggregated output from steps, once per step.
         //
@@ -2448,7 +2458,7 @@ impl Hook {
             .err()
             .filter(|_| !run_cancelled)
             .map(ToString::to_string);
-        if let Err(emit_err) = crate::structured_output::emit_run(
+        let emitted = crate::structured_output::emit_run(
             output_format,
             &self.name,
             started_at,
@@ -2457,7 +2467,11 @@ impl Hook {
             failure,
             run_cancelled,
             reports,
-        ) {
+        );
+        if hosted {
+            finish_progress(result.is_ok() && emitted.is_ok());
+        }
+        if let Err(emit_err) = emitted {
             if let Err(run_err) = &result {
                 error!("failed to emit result after hook also failed: {emit_err}");
                 return Err(emit_err).wrap_err_with(|| {

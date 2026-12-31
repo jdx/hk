@@ -254,18 +254,25 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "cat marker >&2 && test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "cat marker >&2 && cat stdout-marker && test -f valid" } } }
 }
 EOF
     echo 'private-command-output' > marker
-    git add hk.pkl marker
+    echo 'private-stdout' > stdout-marker
+    git add hk.pkl marker stdout-marker
     python3 - <<'PY'
 import json, os, subprocess
 from pathlib import Path
 
-for success in (False, True):
-    if success:
+for case in ("failure", "success", "report-timeout"):
+    if case != "failure":
         Path("valid").touch()
+    if case == "report-timeout":
+        # The step passes, but the hook fails during finalization.
+        config = Path("hk.pkl")
+        config.write_text(config.read_text().replace(
+            '["check"] {', '["check"] { timeout = "2s"; report = "sleep 30";'
+        ))
     reader, writer = os.pipe()
     with os.fdopen(writer, "wb"):
         result = subprocess.run(
@@ -275,14 +282,16 @@ for success in (False, True):
         )
     with os.fdopen(reader) as pipe:
         events = [json.loads(line) for line in pipe]
-    assert (result.returncode == 0) == success, result
+    assert (result.returncode == 0) == (case == "success"), result
     starts = {e["label"]: e for e in events if e["event"] == "start"}
     assert starts["hk check"]["parent"] == "lint", events
     assert starts["validate"]["parent"] == starts["hk check"]["id"], events
     finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
-    for label in ("validate", "hk check"):
-        assert finishes[starts[label]["id"]] == ("success" if success else "failure"), events
+    assert finishes[starts["validate"]["id"]] == ("failure" if case == "failure" else "success"), events
+    assert finishes[starts["hk check"]["id"]] == ("success" if case == "success" else "failure"), events
     assert "test -f valid" not in str(events)
+    assert "private-stdout" not in str(events)
+    assert result.stderr.count(b"private-stdout") == 1, result.stderr
     assert "private-command-output" not in str(events)
     assert result.stderr.count(b"private-command-output") == 1, result.stderr
 PY

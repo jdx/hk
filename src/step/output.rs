@@ -79,6 +79,16 @@ impl Step {
                 .append_step_output(&self.name, self.output_summary.clone(), combined)
         } else {
             match self.output_summary {
+                // The host renders labels only, so stdout that text mode
+                // would have streamed must survive in the default summary.
+                OutputSummary::Stderr
+                    if crate::hook::progress_hosted()
+                        && crate::settings::Settings::cli_output_format()
+                            == crate::structured_output::OutputFormat::Human =>
+                {
+                    ctx.hook_ctx
+                        .append_step_output(&self.name, OutputSummary::Combined, combined)
+                }
                 OutputSummary::Stderr => {
                     ctx.hook_ctx
                         .append_step_output(&self.name, OutputSummary::Stderr, stderr)
