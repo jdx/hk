@@ -593,8 +593,9 @@ dependencies = [
 
 [[package]]
 name = "ensembler"
-version = "1.1.7"
-source = "git+https://github.com/jdx/ensembler?rev=f0172f4cd2b3f1823b505ce8e17d0667f5cbd33f#f0172f4cd2b3f1823b505ce8e17d0667f5cbd33f"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd87b93c76d22e00204660a82794f38645e415f076ada75b05aba782edc67ba0"
 dependencies = [
  "aho-corasick",
  "clx",

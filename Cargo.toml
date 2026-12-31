@@ -34,7 +34,7 @@ dashmap            = "6"
 demand             = "2"
 diffy              = "0.5"
 dirs               = "7"
-ensembler          = { git = "https://github.com/jdx/ensembler", rev = "f0172f4cd2b3f1823b505ce8e17d0667f5cbd33f" }
+ensembler          = "2"
 expr-lang          = { version = "2", features = ["serde"] }
 git2               = { version = "0.22", features = ["vendored-libgit2"] }
 globset            = "0.4"
