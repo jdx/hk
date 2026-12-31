@@ -34,6 +34,7 @@ workflows:
     '.github/workflows/comment-release-fixes.yml': []
     '.github/workflows/deny-advisories.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'jdx/facteur@edafbf8f320c3a1919788ceee1bdbc745d701378'
         - 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01'
     '.github/workflows/docs-impl.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
@@ -142,6 +143,11 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
+    'jdx/facteur@edafbf8f320c3a1919788ceee1bdbc745d701378':
+        ref: 'main'
+        commit: 'sha1-edafbf8f320c3a1919788ceee1bdbc745d701378'
+        owner_id: 216188
+        repo_id: 1518666504
     'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01':
         ref: 'v5.6.2'
         commit: 'sha1-409a78585f16b1cb5a75497118d8054c35839b01'
