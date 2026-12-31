@@ -325,7 +325,7 @@ mod tests {
             BTreeSet::new(),
         ));
         StepContext {
-            progress: step.build_step_progress(),
+            progress: step.build_step_progress(hook_ctx.hk_progress.as_ref()),
             batch_jobs: Arc::new(SharedBatchJobs::new(vec![step.clone()])),
             step,
             hook_ctx,

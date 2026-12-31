@@ -78,6 +78,22 @@ impl Step {
             ctx.hook_ctx
                 .append_step_output(&self.name, self.output_summary.clone(), combined)
         } else {
+            // The host only renders labels. Relay passing stdout that text
+            // mode would have shown separately from the configured summary,
+            // without adding it to the saved output or progress events.
+            if !is_failure
+                && !self.hide
+                && self.output_summary == OutputSummary::Stderr
+                && !stdout.is_empty()
+                && crate::hook::progress_hosted()
+                && crate::settings::Settings::cli_output_format()
+                    == crate::structured_output::OutputFormat::Human
+            {
+                let settings = crate::settings::Settings::get();
+                if !settings.quiet && !settings.silent {
+                    eprintln!("{} – {}", self.name, stdout.trim_end());
+                }
+            }
             match self.output_summary {
                 OutputSummary::Stderr => {
                     ctx.hook_ctx

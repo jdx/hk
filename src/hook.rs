@@ -728,6 +728,41 @@ impl HookContext {
     }
 }
 
+/// The global job registry outlives a hook. Close its activity even if
+/// file selection, safe-mode validation or stash setup returns early.
+struct HookProgress(Option<Arc<ProgressJob>>);
+
+impl HookProgress {
+    fn finish(&mut self, success: bool) {
+        if let Some(job) = self.0.take() {
+            job.set_status(if success {
+                ProgressStatus::Done
+            } else {
+                ProgressStatus::Failed
+            });
+        }
+    }
+}
+
+impl Drop for HookProgress {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
+
+pub(crate) fn progress_hosted() -> bool {
+    #[cfg(unix)]
+    return clx::progress::pipe::attached();
+    #[cfg(not(unix))]
+    false
+}
+
+/// An attached host receives counters and labels only. Like the local
+/// spinner, it needs the normal summary to preserve a passing step's output.
+fn streams_step_output() -> bool {
+    !progress_hosted() && clx::progress::output() == ProgressOutput::Text
+}
+
 impl Hook {
     pub fn init(&mut self, hook_name: &str) -> Result<()> {
         self.name = hook_name.to_string();
@@ -1626,7 +1661,7 @@ impl Hook {
             )?;
             return Ok(());
         }
-        let hk_progress = self.start_hk_progress(run_type, total_steps);
+        let mut progress = HookProgress(self.start_hk_progress(run_type, total_steps));
         // When every step is hidden, text mode (CI, piped stderr) prints no
         // file-collection lines either, so a passing run stays silent.
         let all_steps_hidden = groups.iter().flat_map(|g| g.steps.values()).all(|s| s.hide);
@@ -1695,9 +1730,6 @@ impl Hook {
                 }
             }
             info!("no files to run");
-            if let Some(hk_progress) = &hk_progress {
-                hk_progress.set_status(ProgressStatus::Hide);
-            }
             crate::structured_output::emit_noop_run(
                 output_format,
                 &self.name,
@@ -1707,6 +1739,11 @@ impl Hook {
                 "no matching files",
                 reports,
             )?;
+            if progress_hosted() {
+                progress.finish(true);
+            } else if let Some(job) = progress.0.take() {
+                job.set_status(ProgressStatus::Hide);
+            }
             return Ok(());
         }
         if opts.safe
@@ -1759,7 +1796,7 @@ impl Hook {
             tctx,
             expr_ctx,
             run_type,
-            hk_progress,
+            progress.0.clone(),
             skip_steps,
             should_stage,
             git_status.untracked_files.clone(),
@@ -1973,14 +2010,6 @@ impl Hook {
             }
         }
 
-        if let Some(hk_progress) = hook_ctx.hk_progress.as_ref() {
-            if result.is_ok() {
-                hk_progress.set_status(ProgressStatus::Done);
-            } else {
-                hk_progress.set_status(ProgressStatus::Failed);
-            }
-        }
-
         {
             let mut repo = repo.lock().await;
             if let Err(err) = repo.pop_stash(hook_ctx.should_stage) {
@@ -2019,8 +2048,13 @@ impl Hook {
             warn!("Failed to write timing JSON: {err}");
         }
 
-        // Clear progress bars before displaying summary
-        clx::progress::stop();
+        // Finalize the local frame before printing summaries. The host can
+        // keep tracking us through reporting and baseline finalization.
+        let hosted = progress_hosted();
+        if !hosted {
+            progress.finish(result.is_ok());
+            clx::progress::stop();
+        }
 
         // Display aggregated output from steps, once per step.
         //
@@ -2033,11 +2067,10 @@ impl Hook {
         // summaries to print in text mode. `--quiet` suppresses successful-step
         // summaries but keeps failed-step ones — a failure diagnostic is
         // essential output. `--silent` suppresses summaries entirely.
-        let in_text_mode = clx::progress::output() == ProgressOutput::Text;
         let force_summary = *env::HK_SUMMARY_TEXT;
         let failed_steps = hook_ctx.failed_steps.lock().unwrap().clone();
         let cancelled_steps = hook_ctx.cancelled_steps.lock().unwrap().clone();
-        let only_failed = settings.quiet || (in_text_mode && !force_summary);
+        let only_failed = settings.quiet || (streams_step_output() && !force_summary);
         let mut printed_summary = false;
         let print_summaries = !machine_output
             && !settings.silent
@@ -2197,7 +2230,15 @@ impl Hook {
                 };
                 let failed = failed_steps.contains(&step_name);
                 let cancelled = cancelled_steps.contains(&step_name);
-                if print_summaries && (!only_failed || failed || cancelled) {
+                // Hidden steps keep their saved summaries. Only failures
+                // and cancellations should make them visible under a host.
+                let hidden = hosted
+                    && hook_ctx
+                        .groups
+                        .iter()
+                        .find_map(|group| group.steps.get(&step_name))
+                        .is_some_and(|step| step.hide);
+                if print_summaries && (failed || cancelled || (!only_failed && !hidden)) {
                     eprintln!("\n{}", style::ebold(format!("{} {}:", step_name, label)));
                     eprintln!("{}", trimmed);
                     printed_summary = true;
@@ -2439,7 +2480,7 @@ impl Hook {
             .err()
             .filter(|_| !run_cancelled)
             .map(ToString::to_string);
-        if let Err(emit_err) = crate::structured_output::emit_run(
+        let emitted = crate::structured_output::emit_run(
             output_format,
             &self.name,
             started_at,
@@ -2448,7 +2489,12 @@ impl Hook {
             failure,
             run_cancelled,
             reports,
-        ) {
+        );
+        if hosted {
+            progress.finish(result.is_ok() && emitted.is_ok());
+            clx::progress::stop();
+        }
+        if let Err(emit_err) = emitted {
             if let Err(run_err) = &result {
                 error!("failed to emit result after hook also failed: {emit_err}");
                 return Err(emit_err).wrap_err_with(|| {
@@ -2712,10 +2758,13 @@ impl Hook {
     }
 
     fn start_hk_progress(&self, run_type: RunType, total_jobs: usize) -> Option<Arc<ProgressJob>> {
-        if clx::progress::output() == ProgressOutput::Text {
+        if streams_step_output() {
             return None;
         }
-        let mut hk_progress = ProgressJobBuilder::new()
+        let builder = ProgressJobBuilder::new();
+        #[cfg(unix)]
+        let builder = builder.activity(format!("hk {}", self.name));
+        let mut hk_progress = builder
             .body("{{hk}}{{hook}}{{message}}  {{progress_bar(flex=true)}} {{cur}}/{{total}}")
             .body_text(Some("{{hk}}{{hook}}{{message}}"))
             .prop(

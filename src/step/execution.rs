@@ -288,7 +288,7 @@ async fn recheck_group(
             hook_ctx: hook_ctx.clone(),
             depends: depends.clone(),
             batch_jobs: batch_jobs.clone(),
-            progress: step.build_step_progress(),
+            progress: step.build_step_progress(hook_ctx.hk_progress.as_ref()),
             files_added: Default::default(),
             jobs_remaining: Default::default(),
             jobs_total: Default::default(),

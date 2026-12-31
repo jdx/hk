@@ -263,7 +263,7 @@ impl StepGroup {
                         hook_ctx: ctx.hook_ctx.clone(),
                         depends: depends.clone(),
                         batch_jobs: batch_jobs.clone(),
-                        progress: s.build_step_progress(),
+                        progress: s.build_step_progress(ctx.hook_ctx.hk_progress.as_ref()),
                         files_added: Arc::new(Mutex::new(IndexSet::new())),
                         jobs_remaining: Arc::new(Mutex::new(0)),
                         jobs_total: Mutex::new(0),

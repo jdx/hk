@@ -249,3 +249,78 @@ EOF
     assert_success
     assert_output --partial "checking a.js"
 }
+
+@test "check reports hook and step outcomes to an inherited clx pipe" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["validate"] { check = "cat marker >&2 && cat stdout-marker && test -f valid" } } }
+}
+EOF
+    echo 'private-command-output' > marker
+    echo 'private-stdout' > stdout-marker
+    git add hk.pkl marker stdout-marker
+    python3 - <<'PY'
+import json, os, subprocess
+from pathlib import Path
+
+config = Path("hk.pkl")
+original = config.read_text()
+for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "hidden-failure"):
+    hidden = case.startswith("hidden-")
+    step_failed = case.endswith("failure")
+    passed = case.endswith("success")
+    if step_failed:
+        Path("valid").unlink(missing_ok=True)
+    else:
+        Path("valid").touch()
+    if case == "report-timeout":
+        # The step passes, but the hook fails during finalization.
+        config.write_text(original.replace(
+            '["check"] {', '["check"] { timeout = "2s"; report = "sleep 30";'
+        ))
+    elif hidden:
+        config.write_text(original.replace('["validate"] {', '["validate"] { hide = true;'))
+    args = ["hk", "check", "--all"]
+    if case == "safe":
+        args.append("--safe")
+    output_file = Path.cwd() / f"{case}.log"
+    reader, writer = os.pipe()
+    with os.fdopen(writer, "wb"):
+        result = subprocess.run(
+            args, pass_fds=(writer,), capture_output=True,
+            env=dict(os.environ, HK_OUTPUT_FILE=str(output_file), CLX_PROTOCOL_VERSION="1",
+                     CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="lint"),
+        )
+    with os.fdopen(reader) as pipe:
+        events = [json.loads(line) for line in pipe]
+    assert (result.returncode == 0) == passed, result
+    starts = {e["label"]: e for e in events if e["event"] == "start"}
+    assert starts["hk check"]["parent"] == "lint", events
+    finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
+    assert finishes[starts["hk check"]["id"]] == ("success" if passed else "failure"), events
+    if case == "safe":
+        assert b"effect is unknown" in result.stderr, result
+        assert "validate" not in starts, events
+        continue
+    if hidden and passed:
+        assert "validate" not in str(events), events
+    else:
+        assert starts["validate"]["parent"] == starts["hk check"]["id"], events
+        assert finishes[starts["validate"]["id"]] == ("failure" if step_failed else "success"), events
+    assert "test -f valid" not in str(events)
+    assert "private-stdout" not in str(events)
+    assert "private-command-output" not in str(events)
+    if not step_failed:
+        saved = output_file.read_text()
+        assert "private-command-output" in saved and "private-stdout" not in saved, saved
+    if hidden and passed:
+        assert not result.stdout and not result.stderr, result
+        continue
+    if not step_failed:
+        assert b"validate stderr:" in result.stderr, result.stderr
+        assert b"private-stdout" not in result.stderr.split(b"validate stderr:", 1)[1]
+    assert result.stderr.count(b"private-stdout") == 1, result.stderr
+    assert result.stderr.count(b"private-command-output") == 1, result.stderr
+PY
+}

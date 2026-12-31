@@ -300,6 +300,12 @@ async fn run_command(args: Cli) -> Result<Option<std::process::ExitStatus>> {
         output_format,
     });
 
+    // A parent such as mise owns the display. stdout and stderr remain
+    // available for hook output and diagnostics.
+    #[cfg(unix)]
+    if !args.no_progress {
+        clx::progress::pipe::attach();
+    }
     if is_ci::cached() || !console::user_attended_stderr() || args.no_progress {
         clx::progress::set_output(ProgressOutput::Text);
     }

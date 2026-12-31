@@ -18,7 +18,7 @@ license = "MIT"
 name = "hk"
 repository = "https://github.com/jdx/hk"
 resolver = "3"
-rust-version = "1.94.0"
+rust-version = "1.97.0"
 version = "2.19.0"
 
 [[bin]]
@@ -28,13 +28,13 @@ path = "bin/generate_docs.rs"
 [dependencies]
 arc-swap           = "1"
 chrono             = "0.4"
-clx                = "3"
+clx                = "4"
 console            = "0.16"
 dashmap            = "6"
 demand             = "2"
 diffy              = "0.5"
 dirs               = "7"
-ensembler          = "1"
+ensembler          = "2"
 expr-lang          = { version = "2", features = ["serde"] }
 git2               = { version = "0.22", features = ["vendored-libgit2"] }
 globset            = "0.4"
