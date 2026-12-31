@@ -254,10 +254,11 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "cat marker && test -f valid" } } }
 }
 EOF
-    git add hk.pkl
+    echo 'private-command-output' > marker
+    git add hk.pkl marker
     python3 - <<'PY'
 import json, os, subprocess
 from pathlib import Path
@@ -282,5 +283,6 @@ for success in (False, True):
     for label in ("validate", "hk check"):
         assert finishes[starts[label]["id"]] == ("success" if success else "failure"), events
     assert "test -f valid" not in str(events)
+    assert "private-command-output" not in str(events)
 PY
 }
