@@ -266,7 +266,7 @@ from pathlib import Path
 
 config = Path("hk.pkl")
 original = config.read_text()
-for case in ("failure", "success", "report-timeout", "hidden-success", "hidden-failure"):
+for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "hidden-failure"):
     hidden = case.startswith("hidden-")
     step_failed = case.endswith("failure")
     passed = case.endswith("success")
@@ -281,11 +281,15 @@ for case in ("failure", "success", "report-timeout", "hidden-success", "hidden-f
         ))
     elif hidden:
         config.write_text(original.replace('["validate"] {', '["validate"] { hide = true;'))
+    args = ["hk", "check", "--all"]
+    if case == "safe":
+        args.append("--safe")
+    output_file = Path.cwd() / f"{case}.log"
     reader, writer = os.pipe()
     with os.fdopen(writer, "wb"):
         result = subprocess.run(
-            ["hk", "check", "--all"], pass_fds=(writer,), capture_output=True,
-            env=dict(os.environ, CLX_PROTOCOL_VERSION="1",
+            args, pass_fds=(writer,), capture_output=True,
+            env=dict(os.environ, HK_OUTPUT_FILE=str(output_file), CLX_PROTOCOL_VERSION="1",
                      CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="lint"),
         )
     with os.fdopen(reader) as pipe:
@@ -295,6 +299,10 @@ for case in ("failure", "success", "report-timeout", "hidden-success", "hidden-f
     assert starts["hk check"]["parent"] == "lint", events
     finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
     assert finishes[starts["hk check"]["id"]] == ("success" if passed else "failure"), events
+    if case == "safe":
+        assert b"effect is unknown" in result.stderr, result
+        assert "validate" not in starts, events
+        continue
     if hidden and passed:
         assert "validate" not in str(events), events
     else:
@@ -303,6 +311,9 @@ for case in ("failure", "success", "report-timeout", "hidden-success", "hidden-f
     assert "test -f valid" not in str(events)
     assert "private-stdout" not in str(events)
     assert "private-command-output" not in str(events)
+    if not step_failed:
+        saved = output_file.read_text()
+        assert "private-command-output" in saved and "private-stdout" not in saved, saved
     if hidden and passed:
         assert not result.stdout and not result.stderr, result
         continue

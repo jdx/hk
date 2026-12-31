@@ -728,6 +728,28 @@ impl HookContext {
     }
 }
 
+/// The global job registry outlives a hook. Close its activity even if
+/// file selection, safe-mode validation or stash setup returns early.
+struct HookProgress(Option<Arc<ProgressJob>>);
+
+impl HookProgress {
+    fn finish(&mut self, success: bool) {
+        if let Some(job) = self.0.take() {
+            job.set_status(if success {
+                ProgressStatus::Done
+            } else {
+                ProgressStatus::Failed
+            });
+        }
+    }
+}
+
+impl Drop for HookProgress {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
+
 pub(crate) fn progress_hosted() -> bool {
     #[cfg(unix)]
     return clx::progress::pipe::attached();
@@ -1639,7 +1661,7 @@ impl Hook {
             )?;
             return Ok(());
         }
-        let hk_progress = self.start_hk_progress(run_type, total_steps);
+        let mut progress = HookProgress(self.start_hk_progress(run_type, total_steps));
         // When every step is hidden, text mode (CI, piped stderr) prints no
         // file-collection lines either, so a passing run stays silent.
         let all_steps_hidden = groups.iter().flat_map(|g| g.steps.values()).all(|s| s.hide);
@@ -1708,9 +1730,6 @@ impl Hook {
                 }
             }
             info!("no files to run");
-            if let Some(hk_progress) = &hk_progress {
-                hk_progress.set_status(ProgressStatus::Hide);
-            }
             crate::structured_output::emit_noop_run(
                 output_format,
                 &self.name,
@@ -1720,6 +1739,11 @@ impl Hook {
                 "no matching files",
                 reports,
             )?;
+            if progress_hosted() {
+                progress.finish(true);
+            } else if let Some(job) = progress.0.take() {
+                job.set_status(ProgressStatus::Hide);
+            }
             return Ok(());
         }
         if opts.safe
@@ -1772,7 +1796,7 @@ impl Hook {
             tctx,
             expr_ctx,
             run_type,
-            hk_progress,
+            progress.0.clone(),
             skip_steps,
             should_stage,
             git_status.untracked_files.clone(),
@@ -2026,20 +2050,10 @@ impl Hook {
 
         // Finalize the local frame before printing summaries. The host can
         // keep tracking us through reporting and baseline finalization.
-        let finish_progress = |success: bool| {
-            if let Some(progress) = &hook_ctx.hk_progress {
-                progress.set_status(if success {
-                    ProgressStatus::Done
-                } else {
-                    ProgressStatus::Failed
-                });
-            }
-            // stop() disables further progress updates, including pipe events.
-            clx::progress::stop();
-        };
         let hosted = progress_hosted();
         if !hosted {
-            finish_progress(result.is_ok());
+            progress.finish(result.is_ok());
+            clx::progress::stop();
         }
 
         // Display aggregated output from steps, once per step.
@@ -2216,7 +2230,15 @@ impl Hook {
                 };
                 let failed = failed_steps.contains(&step_name);
                 let cancelled = cancelled_steps.contains(&step_name);
-                if print_summaries && (!only_failed || failed || cancelled) {
+                // Hidden steps keep their saved summaries. Only failures
+                // and cancellations should make them visible under a host.
+                let hidden = hosted
+                    && hook_ctx
+                        .groups
+                        .iter()
+                        .find_map(|group| group.steps.get(&step_name))
+                        .is_some_and(|step| step.hide);
+                if print_summaries && (failed || cancelled || (!only_failed && !hidden)) {
                     eprintln!("\n{}", style::ebold(format!("{} {}:", step_name, label)));
                     eprintln!("{}", trimmed);
                     printed_summary = true;
@@ -2469,7 +2491,8 @@ impl Hook {
             reports,
         );
         if hosted {
-            finish_progress(result.is_ok() && emitted.is_ok());
+            progress.finish(result.is_ok() && emitted.is_ok());
+            clx::progress::stop();
         }
         if let Err(emit_err) = emitted {
             if let Err(run_err) = &result {

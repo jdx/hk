@@ -82,19 +82,15 @@ impl Step {
             // mode would have shown separately from the configured summary,
             // without adding it to the saved output or progress events.
             if !is_failure
+                && !self.hide
+                && self.output_summary == OutputSummary::Stderr
+                && !stdout.is_empty()
                 && crate::hook::progress_hosted()
                 && crate::settings::Settings::cli_output_format()
                     == crate::structured_output::OutputFormat::Human
             {
-                if self.hide {
-                    return;
-                }
                 let settings = crate::settings::Settings::get();
-                if self.output_summary == OutputSummary::Stderr
-                    && !settings.quiet
-                    && !settings.silent
-                    && !stdout.is_empty()
-                {
+                if !settings.quiet && !settings.silent {
                     eprintln!("{} – {}", self.name, stdout.trim_end());
                 }
             }
