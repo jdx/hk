@@ -2712,10 +2712,17 @@ impl Hook {
     }
 
     fn start_hk_progress(&self, run_type: RunType, total_jobs: usize) -> Option<Arc<ProgressJob>> {
-        if clx::progress::output() == ProgressOutput::Text {
+        #[cfg(unix)]
+        let attached = clx::progress::pipe::attached();
+        #[cfg(not(unix))]
+        let attached = false;
+        if clx::progress::output() == ProgressOutput::Text && !attached {
             return None;
         }
-        let mut hk_progress = ProgressJobBuilder::new()
+        let builder = ProgressJobBuilder::new();
+        #[cfg(unix)]
+        let builder = builder.activity(format!("hk {}", self.name));
+        let mut hk_progress = builder
             .body("{{hk}}{{hook}}{{message}}  {{progress_bar(flex=true)}} {{cur}}/{{total}}")
             .body_text(Some("{{hk}}{{hook}}{{message}}"))
             .prop(

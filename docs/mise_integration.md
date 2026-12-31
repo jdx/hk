@@ -176,3 +176,9 @@ that also sets `dir` uses the workspace's environment when the workspace is insi
 `dir`, and the environment of `dir` otherwise.
 
 Explicit step `env` values always win over the mise-provided environment.
+
+## Share progress with a task runner
+
+On Unix, a [clx 4](https://clx.jdx.dev/) host can display each hook and its steps under the task that started hk. For example, with a mise version that supports shared progress and a task named `lint` that runs `hk check --all`, run `MISE_CLX=auto mise run lint`.
+
+The host receives names, counts and outcomes over a separate pipe. Commands and their output stay out of those progress events. You can still redirect hk's structured output to a file. Without a host, hk uses its usual terminal or text display.

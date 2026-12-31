@@ -249,3 +249,38 @@ EOF
     assert_success
     assert_output --partial "checking a.js"
 }
+
+@test "check reports hook and step outcomes to an inherited clx pipe" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] { steps { ["validate"] { check = "test -f valid" } } }
+}
+EOF
+    git add hk.pkl
+    python3 - <<'PY'
+import json, os, subprocess
+from pathlib import Path
+
+for success in (False, True):
+    if success:
+        Path("valid").touch()
+    reader, writer = os.pipe()
+    with os.fdopen(writer, "wb"):
+        result = subprocess.run(
+            ["hk", "check", "--all"], pass_fds=(writer,),
+            env=dict(os.environ, CLX_PROTOCOL_VERSION="1",
+                     CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="lint"),
+        )
+    with os.fdopen(reader) as pipe:
+        events = [json.loads(line) for line in pipe]
+    assert (result.returncode == 0) == success, result
+    starts = {e["label"]: e for e in events if e["event"] == "start"}
+    assert starts["hk check"]["parent"] == "lint", events
+    assert starts["validate"]["parent"] == starts["hk check"]["id"], events
+    finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
+    for label in ("validate", "hk check"):
+        assert finishes[starts[label]["id"]] == ("success" if success else "failure"), events
+    assert "test -f valid" not in str(events)
+PY
+}
