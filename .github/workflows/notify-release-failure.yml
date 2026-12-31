@@ -25,7 +25,7 @@ jobs:
     permissions:
       actions: read # the called workflow asks for it
       id-token: write # facteur checks this token
-    uses: jdx/facteur/.github/workflows/workflow-failed.yml@edafbf8f320c3a1919788ceee1bdbc745d701378
+    uses: jdx/facteur/.github/workflows/workflow-failed.yml@6cbb0c98d47b37dadaec6b1f915166826578d9b4
     with:
       url: https://facteur.jdx.dev
       text: Some of what this release ships may not have gone out. Re-run the failed jobs once the cause is fixed.
