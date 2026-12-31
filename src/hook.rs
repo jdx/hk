@@ -728,6 +728,16 @@ impl HookContext {
     }
 }
 
+/// An attached host receives counters and labels only. Like the local
+/// spinner, it needs the normal summary to preserve a passing step's output.
+fn streams_step_output() -> bool {
+    #[cfg(unix)]
+    if clx::progress::pipe::attached() {
+        return false;
+    }
+    clx::progress::output() == ProgressOutput::Text
+}
+
 impl Hook {
     pub fn init(&mut self, hook_name: &str) -> Result<()> {
         self.name = hook_name.to_string();
@@ -2033,11 +2043,10 @@ impl Hook {
         // summaries to print in text mode. `--quiet` suppresses successful-step
         // summaries but keeps failed-step ones — a failure diagnostic is
         // essential output. `--silent` suppresses summaries entirely.
-        let in_text_mode = clx::progress::output() == ProgressOutput::Text;
         let force_summary = *env::HK_SUMMARY_TEXT;
         let failed_steps = hook_ctx.failed_steps.lock().unwrap().clone();
         let cancelled_steps = hook_ctx.cancelled_steps.lock().unwrap().clone();
-        let only_failed = settings.quiet || (in_text_mode && !force_summary);
+        let only_failed = settings.quiet || (streams_step_output() && !force_summary);
         let mut printed_summary = false;
         let print_summaries = !machine_output
             && !settings.silent
@@ -2712,11 +2721,7 @@ impl Hook {
     }
 
     fn start_hk_progress(&self, run_type: RunType, total_jobs: usize) -> Option<Arc<ProgressJob>> {
-        #[cfg(unix)]
-        let attached = clx::progress::pipe::attached();
-        #[cfg(not(unix))]
-        let attached = false;
-        if clx::progress::output() == ProgressOutput::Text && !attached {
+        if streams_step_output() {
             return None;
         }
         let builder = ProgressJobBuilder::new();

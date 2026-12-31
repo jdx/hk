@@ -254,7 +254,7 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "cat marker && test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "cat marker >&2 && test -f valid" } } }
 }
 EOF
     echo 'private-command-output' > marker
@@ -269,7 +269,7 @@ for success in (False, True):
     reader, writer = os.pipe()
     with os.fdopen(writer, "wb"):
         result = subprocess.run(
-            ["hk", "check", "--all"], pass_fds=(writer,),
+            ["hk", "check", "--all"], pass_fds=(writer,), capture_output=True,
             env=dict(os.environ, CLX_PROTOCOL_VERSION="1",
                      CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="lint"),
         )
@@ -284,5 +284,6 @@ for success in (False, True):
         assert finishes[starts[label]["id"]] == ("success" if success else "failure"), events
     assert "test -f valid" not in str(events)
     assert "private-command-output" not in str(events)
+    assert result.stderr.count(b"private-command-output") == 1, result.stderr
 PY
 }
