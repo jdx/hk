@@ -254,14 +254,9 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "python3 parent.py && cat marker >&2 && cat stdout-marker && test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "cat marker >&2 && cat stdout-marker && test -f valid" } } }
 }
 EOF
-    cat > parent.py <<'PYTHON'
-import os
-from pathlib import Path
-Path("parent").write_text(os.environ["CLX_PARENT_ID"])
-PYTHON
     echo 'private-command-output' > marker
     echo 'private-stdout' > stdout-marker
     git add hk.pkl marker stdout-marker
@@ -312,8 +307,6 @@ for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "
         assert "validate" not in str(events), events
     else:
         assert starts["validate"]["parent"] == starts["hk check"]["id"], events
-        if not hidden:
-            assert Path("parent").read_text() == starts["validate"]["id"], events
         assert finishes[starts["validate"]["id"]] == ("failure" if step_failed else "success"), events
     assert "test -f valid" not in str(events)
     assert "private-stdout" not in str(events)
@@ -329,5 +322,61 @@ for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "
         assert b"private-stdout" not in result.stderr.split(b"validate stderr:", 1)[1]
     assert result.stderr.count(b"private-stdout") == 1, result.stderr
     assert result.stderr.count(b"private-command-output") == 1, result.stderr
+PY
+}
+
+@test "parallel workers use their own step on the inherited clx pipe" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["lint"] { check = "python3 worker.py lint build" }
+            ["build"] { check = "python3 worker.py build lint"; clean_git_env = true }
+        }
+    }
+}
+EOF
+    cat >worker.py <<'PY'
+import json, os, sys, time
+from pathlib import Path
+
+step, peer = sys.argv[1:]
+fd = int(os.environ["CLX_PROGRESS_FD"])
+assert os.environ["CLX_PROTOCOL_VERSION"] == "1"
+def emit(**record):
+    line = json.dumps(dict(record, id=step + ".child")) + "\n"
+    os.write(fd, line.encode())
+
+emit(event="start", label=step + " worker", parent=os.environ["CLX_PARENT_ID"])
+# Both workers must be alive at the same time, even on a fast machine.
+Path(step + ".ready").touch()
+deadline = time.monotonic() + 10
+while not Path(peer + ".ready").exists():
+    assert time.monotonic() < deadline, "steps did not run concurrently"
+    time.sleep(0.01)
+emit(event="finish", outcome="success")
+PY
+    git add hk.pkl worker.py
+    python3 - <<'PY'
+import json, os, subprocess
+
+reader, writer = os.pipe()
+with os.fdopen(writer, "wb"):
+    result = subprocess.run(
+        ["hk", "check", "--all"], pass_fds=(writer,), capture_output=True,
+        env=dict(os.environ, HK_JOBS="2", CLX_PROTOCOL_VERSION="1",
+                 CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="root"),
+    )
+assert result.returncode == 0, result
+with os.fdopen(reader) as pipe:
+    events = [json.loads(line) for line in pipe]
+starts = {e["label"]: e for e in events if e["event"] == "start"}
+finishes = {e["id"]: e["outcome"] for e in events if e["event"] == "finish"}
+assert starts["lint"]["id"] != starts["build"]["id"], events
+for step in ("lint", "build"):
+    child = starts[step + " worker"]
+    assert child["parent"] == starts[step]["id"], events
+    assert finishes[child["id"]] == "success", events
 PY
 }
