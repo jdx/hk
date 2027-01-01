@@ -20,12 +20,13 @@ from pathlib import Path
 
 UPDATE = "rustup update stable --no-self-update && rustup default stable"
 # `&&` keeps a failed update a failed step, which `||`, `;` and `|` can hide.
-UPDATES = re.compile(rf"run: {re.escape(UPDATE)}( && [^;&|]+)*")
+UPDATES = re.compile(rf"run: {re.escape(UPDATE)}( && [^;&|#]+)*(\s+#.*)?")
 EXEMPT = re.compile(r"# rust-update: not needed, \S")
 USES_RUST = re.compile(
     r"uses: (jdx/mise-action|jdx/mr-boxington-action|Swatinem/rust-cache|"
     r"taiki-e/upload-rust-binary-action)@"
-    r"|(^|[\s;&|(\"'])(mise run|rustup component|(cargo|mbx|cross) (\+\S+ )?"
+    r"|(^|[\s;&|(\"'])(mise run|rustup component|(cargo|mbx|cross) "
+    r"((--config|--color|-C|-Z) \S+ |[+-]\S+ )*"
     r"(bench|build|check|clippy|doc|install|package|publish|run|rustc|rustdoc|test|[bcdrt])\b)"
 )
 
