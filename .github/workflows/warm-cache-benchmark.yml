@@ -46,6 +46,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         if: runner.os != 'Windows'
         shell: bash
@@ -102,6 +104,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Validate unreleased mbx revision
         if: inputs.mbx_ref != ''
         shell: bash

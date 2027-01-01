@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   cargo-deny:
+    # rust-update: not needed, cargo-deny only reads the dependency graph.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

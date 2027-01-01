@@ -282,6 +282,7 @@ jobs:
           retention-days: 1
 
   build-pkl:
+    # rust-update: not needed, the Pkl package does not contain compiled code.
     runs-on: namespace-profile-endev-linux-amd64
     timeout-minutes: 60
     permissions:
@@ -523,6 +524,7 @@ jobs:
           HK_REQUIRE_EMBEDDED_PKL: "1"
 
   enhance-release:
+    # rust-update: not needed, this only writes the release notes.
     needs: [create-release]
     runs-on: namespace-profile-endev-linux-amd64
     timeout-minutes: 60

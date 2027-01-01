@@ -39,6 +39,11 @@ local linters = new Mapping<String, Step | Group> {
     exclude = ".vitepress/**"
   }
   ["arbitre"] = Builtins.arbitre
+  ["workflow-rust"] = new Step {
+    // jobs that compile hk must not use the older Rust of a runner image
+    glob = List(".github/workflows/*.yml", "scripts/check-workflow-rust.py")
+    check = "python3 scripts/check-workflow-rust.py"
+  }
   ["newlines"] = Builtins.newlines
   ["trailing-whitespace"] = Builtins.trailing_whitespace
   ["oxfmt"] = (Builtins.oxfmt) {

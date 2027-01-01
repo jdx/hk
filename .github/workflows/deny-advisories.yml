@@ -20,6 +20,7 @@ env:
 
 jobs:
   advisories:
+    # rust-update: not needed, cargo-deny only reads the dependency graph.
     if: ${{ github.repository == 'jdx/hk' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

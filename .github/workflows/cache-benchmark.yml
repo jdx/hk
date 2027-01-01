@@ -40,6 +40,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: bash
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
@@ -74,6 +76,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: bash
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
@@ -138,6 +142,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: bash
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
@@ -172,6 +178,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: bash
         run: python3 -c 'import pathlib, time; pathlib.Path("${{ runner.temp }}/cache-benchmark-start").write_text(str(time.monotonic_ns()))'
@@ -236,6 +244,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: pwsh
         run: '[System.Diagnostics.Stopwatch]::GetTimestamp() | Set-Content "$env:RUNNER_TEMP/cache-benchmark-start"'
@@ -271,6 +281,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The runner image can ship an older Rust than hk requires.
+      - run: rustup update stable --no-self-update && rustup default stable
       - name: Start cache timer
         shell: pwsh
         run: '[System.Diagnostics.Stopwatch]::GetTimestamp() | Set-Content "$env:RUNNER_TEMP/cache-benchmark-start"'
