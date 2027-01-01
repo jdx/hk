@@ -88,6 +88,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cargo and cross build with the default toolchain. The runner image's
+      # can be older than hk's rust-version, so move it to stable.
+      - name: Update Rust
+        shell: bash
+        run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
@@ -497,6 +502,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cargo publish compiles the packaged crate, so this needs hk's
+      # rust-version too.
+      - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11

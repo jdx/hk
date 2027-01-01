@@ -30,6 +30,9 @@ jobs:
         with:
           fetch-depth: 0 # Not needed if lastUpdated is not enabled
           persist-credentials: false
+      # docs:build compiles hk, and the runner image's Rust can be older than
+      # hk's rust-version. Before mr-boxington-action, as in ci-impl.yml.
+      - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11

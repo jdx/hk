@@ -36,6 +36,9 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.HK_GH_TOKEN }}
+      # The release script compiles hk to render its docs. The runner image's
+      # Rust can be older than hk's rust-version, so move it to stable.
+      - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
