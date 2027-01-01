@@ -448,10 +448,8 @@ jobs:
     # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
     if: ${{ always() }}
     steps:
-      - name: Fail if the run was cancelled
-        if: cancelled()
-        run: exit 1
       - name: Check CI job results
+        if: always()
         run: |
           if [ "${{ needs.apple-pkl.result }}" != "success" ]; then
             echo "apple-pkl failed or was skipped"
@@ -490,3 +488,6 @@ jobs:
             exit 1
           fi
           echo "All CI jobs completed successfully"
+      - name: Fail if the run was cancelled
+        if: cancelled()
+        run: exit 1
