@@ -445,10 +445,12 @@ jobs:
       - msrv
     runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
     timeout-minutes: 1
-    # Run on success or upstream failure but skip when the workflow is cancelled
-    # — `always()` would override `cancel-in-progress` and waste a runner.
-    if: ${{ !cancelled() }}
+    # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
+    if: ${{ always() }}
     steps:
+      - name: Fail if the run was cancelled
+        if: cancelled()
+        run: exit 1
       - name: Check CI job results
         run: |
           if [ "${{ needs.apple-pkl.result }}" != "success" ]; then

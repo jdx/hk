@@ -140,12 +140,16 @@ jobs:
 
   final:
     name: final
-    if: ${{ always() && !cancelled() && needs.trusted.result != 'cancelled' && needs.untrusted.result != 'cancelled' }}
+    # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
+    if: ${{ always() }}
     permissions: {}
     needs: [changes, docs_only, trusted, untrusted]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
+      - name: Fail if the run was cancelled
+        if: cancelled()
+        run: exit 1
       - name: Check selected workflow result
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
