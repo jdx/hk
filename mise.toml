@@ -4,24 +4,21 @@ min_version = "2026.12.11"
 _.path = ["test/bats/bin", "{{ env.CARGO_TARGET_DIR | default(value='target') }}/debug", "node_modules/.bin"]
 
 [tools]
-arbitre       = { version = "latest", minimum_release_age = "0s" }
-aube          = { version = "latest", minimum_release_age = "0s" }
-cargo-deny    = { version = "latest", lazy = true }
-cargo-msrv    = "latest"
-cargo-release = "latest"
-communique    = { version = "latest", minimum_release_age = "0s" }
-git-cliff     = "latest"
-mr-boxington  = { version = "latest", minimum_release_age = "0s" }
-node          = "latest"
-oxfmt         = "latest"
-pkl           = "latest"
-prettier      = "latest"
-ripgrep       = "latest"
-rush          = "latest"
-tak           = { version = "latest", minimum_release_age = "0s" }
-taplo         = "latest"
-uv            = "latest"
-vhs           = "latest"
+arbitre      = { version = "latest", minimum_release_age = "0s" }
+aube         = { version = "latest", minimum_release_age = "0s" }
+cargo-deny   = { version = "latest", lazy = true }
+cargo-msrv   = "latest"
+mr-boxington = { version = "latest", minimum_release_age = "0s" }
+node         = "latest"
+oxfmt        = "latest"
+pkl          = "latest"
+prettier     = "latest"
+ripgrep      = "latest"
+rush         = "latest"
+tak          = { version = "latest", minimum_release_age = "0s" }
+taplo        = "latest"
+uv           = "latest"
+vhs          = "latest"
 
 [wrappers.cargo]
 command = "mbx"

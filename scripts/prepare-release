@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Finishes the release commit. `communique release start` runs this as
+# release.after_version in communique.toml, in a temporary checkout that has the new
+# version in Cargo.toml, Cargo.lock and CHANGELOG.md already. It commits everything
+# that changes here.
+#
+# Environment:
+#   COMMUNIQUE_VERSION  the new version, 1.2.3
+set -euo pipefail
+
+# This compiles hk, and build scripts of dependencies don't need the token. It isn't
+# a wall: the process that started this script still has it.
+unset GITHUB_TOKEN GH_TOKEN
+
+# The CLI reference and hk.usage.kdl name the version. update-version comes after it,
+# because it also changes what this writes.
+mise run render
+VERSION=$COMMUNIQUE_VERSION mise run update-version

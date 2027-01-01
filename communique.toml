@@ -6,3 +6,19 @@ Credit only people other than @jdx. @jdx maintains hk and writes most changes, s
 
 [defaults]
 emoji = false
+
+[release]
+# From the commits since the last release that change what the crate contains.
+version = "cargo"
+
+after_version = "scripts/prepare-release"
+labels        = ["release"]
+title         = "chore: release v{version}"
+
+# Passes only if every job of ci.yml did.
+checks = ["final"]
+
+# The daily run of start-release.yml starts a release only then. Half a day is
+# subtracted, so a release from just after that run's time isn't late.
+every = "7d"
+types = ["feat", "fix"]

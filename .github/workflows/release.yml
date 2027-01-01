@@ -1,485 +1,299 @@
+# Builds and tests the commit of a release branch, signs and publishes it once the
+# maintainer has confirmed it on the release site, and merges it back into main.
+# start-release.yml makes the branch and starts this. build-release.yml makes the
+# files.
+#
+# This runs on main, not on the release branch. Keep the name of this file:
+# crates.io only lets this workflow publish the crate, Claude's sign-in only accepts
+# it, and mise, aqua and hk-action compare the workflow that signed a release.
+#
+# Nothing is signed or public before the confirmation. Each job that does either is
+# in the environment `release`, and one confirmation lets all of them through for a
+# day. The jobs without it never see a secret that could publish.
+#
+# If a run stops halfway, repeat its failed jobs: what is out already isn't
+# published twice. To change a release that isn't out, merge the fix into main and
+# run start-release.yml with `replace`. Once the tag exists, a run only tests the
+# branch and merges it back, so a conflict with main can be resolved on the release
+# branch, followed by a new run.
 name: release
 
-permissions: {}
-
-# A release in flight must finish, so a newer run waits instead of cancelling it.
-# A dispatch for 1.2.3 and the push of tag v1.2.3 are the same release, so both
-# routes use the tag name as the group key.
-concurrency:
-  group: ${{ github.workflow }}-${{ inputs.version != '' && format('v{0}', inputs.version) || github.ref_name }}
-  cancel-in-progress: false
-
 on:
-  push:
-    tags:
-      - v[0-9]+.*
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version (without leading v)"
+      branch:
+        description: Release branch, such as release/2.20.0
         required: true
         type: string
 
+permissions: {}
+
+# A run that waits for its confirmation holds this. Reject it there to let a
+# newer one through.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+  queue: max
+
 env:
   CARGO_TERM_COLOR: always
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  # Each job installs only the tools it runs, so a download that a build has no
-  # use for cannot fail a release. Left on, auto-install would have `mise run`
-  # install the rest of mise.toml first.
-  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  RELEASE_SITE: https://releases.jdx.dev
 
 jobs:
-  build-binaries:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+  # Tells the release site which commit this run publishes. All later jobs use it.
+  plan:
+    if: github.repository == 'jdx/hk' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
+      id-token: write # signs in to the release site
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: jdx/communique/release-commit@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        id: release
+        with:
+          branch: ${{ inputs.branch }}
+          site: ${{ env.RELEASE_SITE }}
+
+  test:
+    needs: plan
+    permissions:
+      contents: read
+    uses: $/.github/workflows/ci-impl.yml
+    with:
+      # start-release starts this as the bot, for the release that it made.
+      trusted: ${{ github.actor == 'jdx' || github.actor == 'github-actions[bot]' }}
+      ref: ${{ needs.plan.outputs.commit }}
+
+  build:
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/build-release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      commit: ${{ needs.plan.outputs.commit }}
+
+  # Compiles the crate as crates.io will get it. Build scripts of dependencies run
+  # here, so this job has no token to publish or sign with.
+  crate:
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     env:
       HK_REQUIRE_EMBEDDED_PKL: "1"
-      # Links the Linux GNU executable non-PIE (see link_without_pie in
-      # build/mod.rs); ignored for every other target.
-      HK_NO_PIE: "1"
-      # mise-action puts mise's shims on PATH, and its cargo shim routes through
-      # the [wrappers.cargo] mbx wrapper. Release builds stay on cargo/cross.
       MBX_DISABLE: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            runner: namespace-profile-endev-macos-arm64
-            build-tool: cargo
-            optimized: true
-            bolt: false
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64
-            build-tool: cross
-            optimized: true
-            bolt: false
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64
-            build-tool: cross
-            optimized: false
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64
-            build-tool: cross
-            optimized: true
-            bolt: true
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64
-            build-tool: cross
-            optimized: false
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            runner: windows-latest
-            build-tool: cargo
-            optimized: false
-          - target: aarch64-pc-windows-msvc
-            os: windows-latest
-            runner: windows-latest
-            build-tool: cargo
-            optimized: false
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    outputs:
+      sums: ${{ steps.pack.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      # cargo and cross build with the default toolchain. The runner image's
-      # can be older than hk's rust-version, so move it to stable.
-      - name: Update Rust
-        shell: bash
-        run: rustup update stable --no-self-update && rustup default stable
+      # The runner image's Rust can be older than hk's rust-version.
+      - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
           cache: false
           install_args: pkl mr-boxington
-      # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
-      # task early-exits.
-      - name: Generate pkl builtins for the embedded package
-        run: mise run pkl:gen
-      - if: matrix.os == 'macos-latest'
-        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+      # These files aren't in git, but the crate has to ship them: `hk init` and the
+      # embedded Pkl package are built from them.
+      - run: mise run pkl:gen
+      - name: Pack and compile the crate
+        id: pack
+        run: |
+          set -o pipefail
+          {
+            echo 'sums<<END'
+            scripts/publish-crate pack
+            echo END
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          p12-file-base64: ${{ secrets.CERTIFICATES_P12 }}
-          p12-password: ${{ secrets.CERTIFICATES_P12_PASS }}
-      # `optimized` rows are PGO-trained by scripts/pgo-bolt.bash, so their
-      # binaries must run on the build host. arm64 Linux cross-builds on an
-      # amd64 runner and Windows has no training pipeline, so those stay on
-      # the plain serious profile. `bolt` adds a post-link layout rewrite,
-      # which only works for glibc Linux: BOLT's instrumentation runtime
-      # crashes against musl and it does not rewrite Mach-O.
-      - name: Install PGO build tools
-        if: matrix.optimized
-        shell: bash
-        run: rustup component add llvm-tools
-      - name: Install cross
-        if: matrix.optimized && matrix.build-tool == 'cross'
-        shell: bash
-        run: cargo install cross --locked --version 0.2.5
-      - name: Install BOLT
-        if: matrix.optimized && matrix.bolt
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wget gnupg ca-certificates
-          sudo install -d -m 0755 /etc/apt/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
-          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-18 main" \
-            | sudo tee /etc/apt/sources.list.d/llvm-toolchain-18.list
-          sudo apt-get update
-          sudo apt-get install -y bolt-18
-      - name: Build PGO-optimized binary
-        if: matrix.optimized
-        shell: bash
-        env:
-          HK_PGO_BUILD_TOOL: ${{ matrix.build-tool }}
-          HK_PGO_TARGET: ${{ matrix.target }}
-          HK_PGO_BOLT: ${{ matrix.bolt && '1' || '0' }}
-        run: scripts/pgo-bolt.bash
-      # upload-rust-binary-action signs the binaries it builds; this one is
-      # built outside it, so sign it the same way before it is archived.
-      - name: Codesign PGO-optimized macOS binary
-        if: matrix.optimized && matrix.os == 'macos-latest'
-        shell: bash
-        env:
-          BINARY: target/${{ matrix.target }}/serious-pgo/hk
-        run: |
-          codesign --sign "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" \
-            --options runtime --timestamp --prefix dev.jdx. --force "$BINARY"
-          codesign --verify --strict --verbose=2 "$BINARY"
-      - name: Package PGO-optimized binary
-        if: matrix.optimized
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          # Match upload-rust-binary-action's default Unix archive format.
-          # tar.xz is disabled by default and zip is reserved for Windows.
-          tar -czf "hk-${TARGET}.tar.gz" \
-            -C "target/${TARGET}/serious-pgo" hk \
-            -C "${GITHUB_WORKSPACE}" skills
-      - if: matrix.optimized != true
-        uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
-        with:
-          bin: hk
-          include: skills
-          target: ${{ matrix.target }}
-          build-tool: ${{ matrix.build-tool }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          features: git2/vendored-libgit2,git2/vendored-openssl
-          profile: serious
-          codesign: "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
-          codesign_prefix: dev.jdx.
-          # Apple will not notarize a binary without the hardened runtime.
-          codesign_options: runtime
-          dry-run: true # Always dry-run to just build without uploading
-      # Signing settles who built the binary; notarization is what Gatekeeper
-      # demands once an archive carries the quarantine bit, which is to say
-      # whenever someone downloads it in a browser rather than with curl.
-      # Without a ticket it is blocked behind a "cannot be verified" dialog that
-      # only a deliberate override gets past.
-      #
-      # The ticket lives on Apple's side and is keyed to the binary's cdhash, so
-      # nothing here rewrites what was already built or uploaded -- stapling
-      # would, but `stapler` only writes into bundles, disk images, and
-      # installer packages, and this is a bare Mach-O in an archive. Gatekeeper
-      # resolves the ticket online instead.
-      - name: Check the Linux GNU binary is linked non-PIE
-        if: contains(matrix.target, '-linux-gnu')
-        shell: bash
-        env:
-          BINARY: target/${{ matrix.target }}/${{ matrix.optimized && 'serious-pgo' || 'serious' }}/hk
-        run: |
-          header=$(readelf -h "$BINARY")
-          if ! grep -q 'Type:.*EXEC' <<< "$header"; then
-            echo "::error::$BINARY is not linked non-PIE; HK_NO_PIE did not reach build.rs"
-            exit 1
-          fi
-      - name: Notarize macOS binary
-        if: matrix.os == 'macos-latest'
-        shell: bash
-        env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          BINARIES: target/${{ matrix.target }}/${{ matrix.optimized && 'serious-pgo' || 'serious' }}/hk
-        run: |
-          set -euo pipefail
-
-          if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER_ID" ]; then
-            echo "::warning title=Not notarized::App Store Connect credentials are unset, so this release ships signed but un-notarized macOS binaries. Gatekeeper will block them for anyone who downloads an archive through a browser."
-            exit 0
-          fi
-
-          # Outside the workspace, so no later step can sweep the key into an
-          # artifact, and removed even when notarization fails.
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$work/key.p8"
-
-          # notarytool takes a container, never a bare executable. Copies are
-          # fine: a Mach-O carries its signature inline, so the cdhash the
-          # ticket is keyed to is the one already shipped.
-          mkdir "$work/stage"
-          for binary in $BINARIES; do
-            cp "$binary" "$work/stage/"
-          done
-          # Apple rejects a binary without the hardened runtime or a secure
-          # timestamp. Naming a missing one here turns an opaque Invalid verdict
-          # into a diagnosis; Apple stays the authority on whether to accept.
-          for binary in $BINARIES; do
-            details="$(codesign --display --verbose=4 "$binary" 2>&1 || true)"
-            case "$details" in
-              *runtime*) ;;
-              *) echo "::warning title=No hardened runtime::$binary is signed without --options runtime, which Apple requires; expect an Invalid verdict below." ;;
-            esac
-            case "$details" in
-              *Timestamp=*) ;;
-              *) echo "::warning title=No secure timestamp::$binary carries no secure timestamp, which Apple requires; expect an Invalid verdict below." ;;
-            esac
-          done
-
-          ditto -c -k --norsrc --noextattr "$work/stage" "$work/submission.zip"
-
-          # `--wait` is not a gate on its own: it can return zero on an Invalid
-          # submission, so the reported status is what decides. plutil reads
-          # JSON and ships with macOS, which keeps this off jq.
-          result="$(xcrun notarytool submit "$work/submission.zip" \
-            --key "$work/key.p8" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --output-format json \
-            --timeout 30m \
-            --wait)"
-          echo "$result"
-
-          status="$(printf '%s' "$result" | plutil -extract status raw -o - -)"
-          id="$(printf '%s' "$result" | plutil -extract id raw -o - -)"
-          if [ "$status" != "Accepted" ]; then
-            echo "::error::notarization returned $status for submission $id"
-            xcrun notarytool log "$id" \
-              --key "$work/key.p8" \
-              --key-id "$APPLE_API_KEY_ID" \
-              --issuer "$APPLE_API_ISSUER_ID" || true
-            exit 1
-          fi
-          echo "notarized: submission $id"
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binary-${{ matrix.target }}
+          name: crate-pkl
           path: |
-            hk-*.tar.gz
-            hk-*.tar.xz
-            hk-*.zip
-          retention-days: 1
+            pkl/Builtins.pkl
+            pkl/builtins_meta.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 35 # a release can wait 30 days for its confirmation
 
-  build-pkl:
-    runs-on: namespace-profile-endev-linux-amd64
+  # Its own job, so that repeating a failed publish doesn't pay for new notes.
+  notes:
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # signs in to Claude and to the release site
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: jdx/communique/release-notes@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        with:
+          tag: ${{ needs.plan.outputs.tag }}
+          commit: ${{ needs.plan.outputs.commit }}
+          footer: .github/release-footer.md
+          site: ${{ env.RELEASE_SITE }}
+        env:
+          # The rule only accepts this workflow file on main.
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+
+  # Looks for obvious malware and shows its report on the release site, never in
+  # this log. It only informs, so nothing waits for it.
+  review:
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # signs in to Claude and to the release site
+    steps:
+      - uses: jdx/communique/release-review@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        with:
+          commit: ${{ needs.plan.outputs.commit }}
+          site: ${{ env.RELEASE_SITE }}
+          max-cost: "5"
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+
+  # Waits until the maintainer confirms this commit on the release site. Everything
+  # that can fail before it has passed by then.
+  #
+  # Signing settles who built the binary; notarization is what Gatekeeper demands
+  # once an archive carries the quarantine bit, which is to say whenever someone
+  # downloads it in a browser rather than with curl. The ticket lives on Apple's
+  # side, because `stapler` only writes into bundles, disk images and installer
+  # packages, and this is a bare Mach-O in an archive.
+  sign:
+    name: sign for macOS
+    needs: [plan, build, crate, notes]
+    environment: release
+    runs-on: macos-latest
     timeout-minutes: 60
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+          name: unsigned-aarch64-apple-darwin
+          path: dist
+      - uses: jdx/communique/release-sign@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
         with:
-          min_version: 2026.12.11
-          cache: false
-          install_args: pkl
-      - name: Package Pkl
-        env:
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          VERSION="${TAG_NAME#v}"
-          echo "Building pkl package for version: $VERSION"
-
-          # Use the mise task which outputs to docs/public/pkl
-          VERSION="${VERSION}" mise run pkl:dist
-
-          echo "Contents of docs/public/pkl:"
-          ls -la docs/public/pkl || true
+          archives: dist/hk-aarch64-apple-darwin.tar.gz
+          bins: hk
+          identity: "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+          identifier: "dev.jdx.{{ bin_name }}"
+          certificate: ${{ secrets.CERTIFICATES_P12 }}
+          certificate-password: ${{ secrets.CERTIFICATES_P12_PASS }}
+          notary-key: ${{ secrets.APPLE_API_KEY_P8 }}
+          notary-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          notary-issuer: ${{ secrets.APPLE_API_ISSUER_ID }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pkl-packages
-          path: docs/public/pkl/*
+          name: files-aarch64-apple-darwin
+          path: dist/hk-aarch64-apple-darwin.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          overwrite: true
 
-  # Runs each shipped archive on a native runner, so a binary that builds but
-  # does not start (or was cross-built and never executed, like the aarch64
-  # Linux and Windows rows) blocks the release instead of reaching users.
-  smoke-archives:
-    needs: [build-binaries]
-    runs-on: ${{ matrix.runner }}
+  # build-release.yml tried every archive, but signing has changed this one. It runs
+  # in a job of its own, away from Apple's keys.
+  smoke-signed:
+    needs: [plan, sign]
+    runs-on: macos-latest
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
-          - target: x86_64-pc-windows-msvc
-            runner: windows-latest
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
           sparse-checkout: scripts/smoke-release-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: binary-${{ matrix.target }}
+          name: files-aarch64-apple-darwin
           path: archive
-      - name: Extract archive
-        if: ${{ !contains(matrix.target, 'windows') }}
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
+      - name: Smoke-test the signed binary
         run: |
           mkdir extracted
-          tar -xzf "archive/hk-${TARGET}.tar.gz" -C extracted
-      - name: Extract archive
-        if: contains(matrix.target, 'windows')
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-        run: Expand-Archive -Path "archive/hk-$env:TARGET.zip" -DestinationPath extracted
-      - name: Smoke-test the extracted binary
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: scripts/smoke-release-archive.sh extracted "$TARGET"
+          tar -xzf archive/hk-aarch64-apple-darwin.tar.gz -C extracted
+          scripts/smoke-release-archive.sh extracted aarch64-apple-darwin
 
-  create-release:
-    needs: [build-binaries, build-pkl, smoke-archives]
-    runs-on: namespace-profile-endev-linux-amd64
-    timeout-minutes: 60
+  # The draft gets exactly these files.
+  files:
+    needs: smoke-signed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      files: ${{ steps.sums.outputs.files }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: dist
+          merge-multiple: true
+      # 7 archives, 4 completions, the CLI spec, and the Pkl package with its
+      # metadata and both checksums.
+      - name: List the files with their checksums
+        id: sums
+        working-directory: dist
+        run: |
+          set -o pipefail
+          test "$(find . -type f | wc -l)" = 16
+          {
+            echo 'files<<END'
+            sha256sum -- *
+            echo END
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The packslip is this release's signed inventory: every archive's digest, the
+  # executable inside it, the shared objects it needs from the host, and the
+  # workflow identity that signed for all of it. It lets an installer check a
+  # download against jdx/hk's identity rather than against a key this project would
+  # have to hold. The Pkl package is not an artifact anyone installs a binary from,
+  # so it stays out. See https://packslip.dev.
+  draft:
+    name: draft and packslip
+    needs: [plan, files]
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
-      # The packslip is signed with this job's OIDC identity and its
-      # artifacts are attested; neither is possible without these.
-      id-token: write
+      id-token: write # the packslip is signed with this job's identity
       attestations: write
+    outputs:
+      files: ${{ steps.stage.outputs.files }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Stops if the release branch has moved. Everything is attached before the
+      # release goes public, because nobody can change its files after that.
+      - uses: jdx/communique/release-stage@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        id: stage
         with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Extract release notes from CHANGELOG.md
-        run: |
-          awk '/^## \[/{if(found) exit; found=1} found{print}' CHANGELOG.md > release-notes.md
-          if [[ ! -s release-notes.md ]]; then
-            echo "No release notes available" > release-notes.md
-          fi
-      - name: Download all artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: artifacts
-      - name: Prepare release assets
-        run: |
-          mkdir -p release-assets
-          find artifacts/binary-* -type f \( -name "*.tar.gz" -o -name "*.tar.xz" -o -name "*.zip" \) -exec mv {} release-assets/ \;
-          if [ -d "artifacts/pkl-packages" ]; then
-            find artifacts/pkl-packages -type f -exec mv {} release-assets/ \;
-          fi
-          ls -la release-assets/
-      - name: Create release with all assets
-        env:
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          gh release create "$TAG_NAME" \
-            --title "$TAG_NAME" \
-            --notes-file release-notes.md \
-            --draft \
-            release-assets/*
-      - name: Install completion syntax checkers
-        timeout-minutes: 5
-        run: |
-          if [[ -f /etc/apt/apt-mirrors.txt ]]; then
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
-          fi
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y zsh fish
-          # Hosted runners include PowerShell; Namespace images have its signed apt repository.
-          if ! command -v pwsh >/dev/null 2>&1; then
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y powershell
-          fi
-      # Publish native completion scripts so installers can load them without
-      # a separate usage executable. Keep the CLI spec for other consumers.
-      - name: Publish completions and the CLI specification
-        env:
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          mkdir -p bin
-          tar -xzf release-assets/hk-x86_64-unknown-linux-gnu.tar.gz -C bin
-          bin/hk usage > hk.usage.kdl
-          for shell in bash zsh fish powershell; do
-            bin/hk completion "$shell" > "hk.$shell"
-            test -s "hk.$shell"
-            grep -Fq '__complete_word__' "hk.$shell"
-            completions=$(bin/hk __complete_word__ --shell "$shell" --line 'hk --ver')
-            grep -Fq -- '--verbose' <<< "$completions"
-          done
-          bash -n hk.bash
-          zsh -n hk.zsh
-          fish --no-execute hk.fish
-          cat > completion-syntax-check.ps1 <<'POWERSHELL'
-            $parseErrors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "hk.powershell"), [ref]$null, [ref]$parseErrors)
-            if ($parseErrors.Count) { $parseErrors | Write-Error; exit 1 }
-          POWERSHELL
-          pwsh -NoProfile -NonInteractive -File completion-syntax-check.ps1
-          gh release upload "$TAG_NAME" hk.usage.kdl hk.bash hk.zsh hk.fish hk.powershell --clobber
-      # The packslip is this release's signed inventory: every archive's
-      # digest, the executable inside it, the shared objects it needs from
-      # the host, and the workflow identity that signed for all of it. It
-      # lets an installer check a download against jdx/hk's identity rather
-      # than against a key this project would have to hold. The Pkl package
-      # is not an artifact anyone installs a binary from, so it stays out.
-      # See https://packslip.dev.
-      - uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
-        with:
-          tag: ${{ inputs.version != '' && format('v{0}', inputs.version) || github.ref_name }}
-          artifacts: release-assets/hk-*.tar.gz release-assets/hk-*.tar.xz release-assets/hk-*.zip
+          branch: ${{ inputs.branch }}
+          commit: ${{ needs.plan.outputs.commit }}
+          artifacts: files-*
+          files: ${{ needs.files.outputs.files }}
+          archives: hk-*.tar.gz hk-*.zip
+          signer: .github/workflows/release.yml@refs/heads/main
           bin: hk
           resources: |
             completion/bash=asset:hk.bash
@@ -490,137 +304,86 @@ jobs:
             skill/hk-configure=archive:skills/hk-configure
             skill/hk-debug=archive:skills/hk-debug
 
-  publish-crate:
-    needs: [create-release]
-    if: github.repository == 'jdx/hk'
-    runs-on: namespace-profile-endev-linux-amd64
-    timeout-minutes: 60
+  # First the crate, then the draft with the files, which also makes the tag.
+  publish:
+    needs: [plan, crate, notes, draft]
+    environment: release
+    # Shared with start-release, so that this release isn't replaced meanwhile.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # marks the release as going out, see scripts/publish-crate
+      id-token: write # crates.io trusted publishing
+    env:
+      CRATES: ${{ needs.crate.outputs.sums }}
+    steps:
+      # A published crate can't be taken back, so everything else is checked first:
+      # the release branch is still at the commit, and the draft is complete and
+      # signed. This also checks out the commit.
+      - uses: jdx/communique/release-publish@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        with:
+          token: ${{ secrets.HK_GH_TOKEN }}
+          branch: ${{ inputs.branch }}
+          commit: ${{ needs.plan.outputs.commit }}
+          crates: none
+          files: ${{ needs.draft.outputs.files }}
+          signer: .github/workflows/release.yml@refs/heads/main
+          notes: notes
+          dry-run: true
+      # communique's own action packs only what is in git, and the crate has two
+      # generated files.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: crate-pkl
+          path: pkl
+      - run: scripts/publish-crate toolchain
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates-io
+      - name: Publish the crate
+        run: scripts/publish-crate publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+      # With the built-in token, the release would start no workflow, and
+      # comment-release-fixes waits for it. It may not make the tag here either.
+      - uses: jdx/communique/release-publish@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        with:
+          token: ${{ secrets.HK_GH_TOKEN }}
+          branch: ${{ inputs.branch }}
+          commit: ${{ needs.plan.outputs.commit }}
+          crates: none
+          files: ${{ needs.draft.outputs.files }}
+          signer: .github/workflows/release.yml@refs/heads/main
+          notes: notes
+
+  finish:
+    name: merge back
+    needs: [plan, test, publish]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && needs.plan.outputs.publish == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: read
-      id-token: write # crates.io trusted publishing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # cargo publish compiles the packaged crate, so this needs hk's
-      # rust-version too.
-      - run: rustup update stable --no-self-update && rustup default stable
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          min_version: 2026.12.11
-          cache: false
-          install_args: pkl mr-boxington
-      # Builtins.pkl is generated and gitignored; the crate must ship it so
-      # `cargo install hk` embeds the Pkl package like the release binaries.
-      - run: mise run pkl:gen
-      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-        id: crates-io-auth
-      # --allow-dirty: the generated Pkl files are gitignored but listed in
-      # Cargo.toml `include`, which cargo reports as uncommitted changes.
-      - run: cargo publish --allow-dirty
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
-          HK_REQUIRE_EMBEDDED_PKL: "1"
-
-  enhance-release:
-    needs: [create-release]
-    runs-on: namespace-profile-endev-linux-amd64
-    timeout-minutes: 60
-    permissions:
-      contents: write
-      id-token: write # signs in to Claude
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # Only the tested commit is merged, with a merge commit. With the built-in
+      # token, the merge would start no checks on main, and the next release couldn't
+      # start from it.
+      - uses: jdx/communique/release-finish@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
         with:
-          min_version: 2026.12.11
-          cache: false
-          # communique searches the repository with rg.
-          install_args: communique ripgrep
-      - name: Enhance release notes with communique
-        env:
-          # The rule only accepts this workflow on v tags and main.
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          # communique writes the review report before it updates the release,
-          # so add the report to the summary even when that update fails.
-          append_coverage() {
-            if [[ -f "$RUNNER_TEMP/communique-coverage.md" ]]; then
-              cat "$RUNNER_TEMP/communique-coverage.md" >> "$GITHUB_STEP_SUMMARY" ||
-                echo "::warning::could not add the communique coverage report to the job summary"
-            fi
-          }
-          trap append_coverage EXIT
-          communique generate "$TAG_NAME" --github-release --review-report "$RUNNER_TEMP/communique-coverage.md"
-      - name: Append jdx.dev sponsor blurb
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -o pipefail
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          gh release view "$TAG_NAME" --json body --jq .body \
-            | perl -0pe 's/\n*^##[^\n]*Sponsor hk\b.*\z//ms' \
-            > /tmp/release-notes.md
-          printf '\n\n' >> /tmp/release-notes.md
-          cat <<'EOF' >> /tmp/release-notes.md
-          ## 💚 Sponsor hk
-
-          hk is built and maintained by [@jdx](https://github.com/jdx), an open source developer at [**entire.io**](https://entire.io/), the title sponsor of his open source work.
-
-          If hk speeds up your pre-commit loop or makes linting less painful, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep hk fast, free, and independent.
-          EOF
-
-          gh release edit "$TAG_NAME" --notes-file /tmp/release-notes.md
-
-  publish-release:
-    needs: [publish-crate, enhance-release]
-    if: ${{ !cancelled() && needs.enhance-release.result == 'success' && (needs.publish-crate.result == 'success' || needs.publish-crate.result == 'skipped') }}
-    runs-on: namespace-profile-endev-linux-amd64
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          INPUTS_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [[ -n "${INPUTS_VERSION}" ]]; then
-            TAG_NAME="v${INPUTS_VERSION}"
-          else
-            TAG_NAME="${GITHUB_REF_NAME}"
-          fi
-          gh release edit "$TAG_NAME" --draft=false
-
-  comment-release-fixes:
-    needs: publish-release
-    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: write
-      discussions: write
-    uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
-    with:
-      tag: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
-      marker_prefix: hk-fixed-in
+          token: ${{ secrets.HK_GH_TOKEN }}
+          release: ${{ needs.plan.outputs.tag }}
+          tested-commit: ${{ needs.plan.outputs.commit }}
+          wait: true
+          wait-minutes: "60"

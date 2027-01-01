@@ -1,0 +1,66 @@
+# Cuts release/<version> from the newest commit on main that passed CI, and starts
+# release.yml, which publishes it. Later merges don't change the branch.
+name: start-release
+
+on:
+  schedule:
+    # Every day, but only if a release is due. communique.toml says when.
+    - cron: "0 10 * * *"
+  # By hand, a release starts whenever the crate has changed.
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: Replace an unpublished release even if none of its checks failed
+        type: boolean
+        default: false
+      dry-run:
+        description: Only show the version and the changed files
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: start-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The version is set in a temporary checkout, where mbx has nothing to reuse.
+  MBX_DISABLE: "1"
+
+jobs:
+  start:
+    if: github.repository == 'jdx/hk' && github.ref == 'refs/heads/main'
+    # Shared with publishing, so that a release isn't replaced while it goes out.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write # starts release.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # scripts/prepare-release compiles hk to render its docs. The runner image's
+      # Rust can be older than hk's rust-version.
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          min_version: 2026.12.11
+          experimental: true
+          cache: false
+      # GitHub starts no workflows for what the built-in token pushes, so CI wouldn't
+      # run on the release pull request.
+      - uses: jdx/communique/release-start@f15a0595252d3ef3b58cf1c48d82680421cc0917 # v1.19.0
+        with:
+          token: ${{ secrets.HK_GH_TOKEN }}
+          replace: ${{ inputs.replace || false }}
+          dry-run: ${{ inputs.dry-run || false }}
+          if-due: ${{ github.event_name == 'schedule' }}
+          publish-workflow: release.yml

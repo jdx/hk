@@ -1,6 +1,6 @@
 ---
 description: Learn where to report bugs and ask for changes, since hk takes no external pull requests aboard, and how to build, test, and document hk.
-sourceHash: bfba56e2183b
+sourceHash: dd4ba502c908
 ---
 
 # Signing aboard to contribute
@@ -105,3 +105,7 @@ Christen each commit in the Conventional Commits style, with a lowercase, impera
 Use `fix` for changes to CLI behavior; use `chore` for CI (the harbour-master) and infrastructure. Add a command or subsystem scope when it applies.
 
 For the maintainer's PRs, and the clockwork hands (coding agents) that open them: open a PR ready for review, with focused changes. Explain the problem, the resulting behavior, and how ye validated it, make sure CI passes so the harbour-master waves ye through, and address the automated review comments. When clockwork hands help ye, follow the repository's [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md).
+
+## Launching a release {#releases}
+
+hk puts out a release about once a week, if there's a feature or a fix to carry. Each release is cut from a tested voyage on the main (`main`) onto a branch `release/<version>`. The maintainer confirms that exact commit before anything is signed or published, and the branch is then merged back into the main. See [Releases in the agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md#releases) for how to start, change or repair one, matey.
