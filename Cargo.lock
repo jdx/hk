@@ -239,10 +239,11 @@ dependencies = [
 
 [[package]]
 name = "clx"
-version = "4.1.0"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68dbefdf295e1c3c419c35e6b451e28436704a17246f89fcef82bb8209471f37"
+checksum = "c8fae4189c38c9a7354668782c55d4012571e068880b5ff7ced794306540df5e"
 dependencies = [
+ "clx-protocol",
  "console",
  "ctrlc",
  "is_ci",
@@ -250,12 +251,23 @@ dependencies = [
  "nix 0.32.0",
  "serde",
  "serde_json",
- "signal-hook 0.3.18",
+ "signal-hook",
  "strum",
  "tera",
  "thiserror",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "clx-protocol"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7197fbcb17d2626b1a68deff4249da2df7969b2cda72e7ca25030187fd8e4dfb"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -455,7 +467,7 @@ dependencies = [
  "fuzzy-matcher",
  "itertools",
  "libc",
- "signal-hook 0.4.7",
+ "signal-hook",
  "termcolor",
 ]
 
@@ -2609,17 +2621,7 @@ checksum = "24f2b37f04360cd465089b87a9c3869c08220a2f3458463f0adf8badf5e77f2c"
 dependencies = [
  "libc",
  "os_pipe",
- "signal-hook 0.4.7",
-]
-
-[[package]]
-name = "signal-hook"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
-dependencies = [
- "libc",
- "signal-hook-registry",
+ "signal-hook",
 ]
 
 [[package]]

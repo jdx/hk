@@ -710,6 +710,16 @@ impl Step {
         {
             cmd = cmd.env(key, value);
         }
+        // Each concurrent step owns its child's parent, including after a
+        // clean Git environment. Never mutate the process-wide environment.
+        #[cfg(unix)]
+        if !self.interactive
+            && let Some(vars) = ctx.progress.child_env()
+        {
+            for (key, value) in vars {
+                cmd = cmd.env(key, value);
+            }
+        }
         let timing_guard = StepTimingGuard::new(ctx.hook_ctx.timing.clone(), self);
         let exec_result = cmd.execute().await;
         timing_guard.finish();

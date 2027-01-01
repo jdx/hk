@@ -254,9 +254,14 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "cat marker >&2 && cat stdout-marker && test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "python3 parent.py && cat marker >&2 && cat stdout-marker && test -f valid" } } }
 }
 EOF
+    cat > parent.py <<'PYTHON'
+import os
+from pathlib import Path
+Path("parent").write_text(os.environ["CLX_PARENT_ID"])
+PYTHON
     echo 'private-command-output' > marker
     echo 'private-stdout' > stdout-marker
     git add hk.pkl marker stdout-marker
@@ -307,6 +312,8 @@ for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "
         assert "validate" not in str(events), events
     else:
         assert starts["validate"]["parent"] == starts["hk check"]["id"], events
+        if not hidden:
+            assert Path("parent").read_text() == starts["validate"]["id"], events
         assert finishes[starts["validate"]["id"]] == ("failure" if step_failed else "success"), events
     assert "test -f valid" not in str(events)
     assert "private-stdout" not in str(events)
