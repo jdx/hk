@@ -20,7 +20,7 @@ EXEMPT = re.compile(r"# rust-update: not needed, \S")
 USES_RUST = re.compile(
     r"uses: (jdx/mise-action|jdx/mr-boxington-action|Swatinem/rust-cache|"
     r"taiki-e/upload-rust-binary-action)@"
-    r"|(^|[\s;&|(\"'])(mise run|rustup component|(cargo|mbx|cross) "
+    r"|(^|[\s;&|(\"'])(mise run|rustup component|(cargo|mbx|cross) (\+\S+ )?"
     r"(build|check|clippy|doc|install|publish|run|rustc|test))([\s\"']|$)"
 )
 
@@ -29,7 +29,7 @@ def jobs(lines):
     """Yield (name, line number, lines) for each job of a workflow."""
     start = next((i for i, line in enumerate(lines) if line.startswith("jobs:")), None)
     if start is None:
-        return
+        raise ValueError("it has no `jobs:` line that this check can read")
     name, first, body = None, 0, []
     for number, line in enumerate(lines[start + 1 :], start + 2):
         if re.match(r"\S", line) and not line.startswith("#"):
@@ -39,10 +39,13 @@ def jobs(lines):
             if name:
                 yield name, first, body
             name, first, body = header[1], number, []
+        elif re.match(r" {2}[^\s#]", line) or (name is None and re.match(r"\s*[^\s#]", line)):
+            raise ValueError(f"line {number} is not laid out as this check expects")
         else:
             body.append(line)
-    if name:
-        yield name, first, body
+    if name is None:
+        raise ValueError("it has no jobs that this check can read")
+    yield name, first, body
 
 
 def steps(body):
@@ -85,7 +88,12 @@ def check(path):
 
 def main():
     workflows = Path(__file__).resolve().parent.parent / ".github" / "workflows"
-    errors = [error for path in sorted(workflows.glob("*.y*ml")) for error in check(path)]
+    errors = []
+    for path in sorted(workflows.glob("*.y*ml")):
+        try:
+            errors += check(path)
+        except ValueError as error:
+            errors.append(f"{path}: {error}")
     print("\n".join(errors), file=sys.stderr, end="\n" if errors else "")
     return 1 if errors else 0
 
