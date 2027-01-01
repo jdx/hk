@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.20.0](https://github.com/jdx/hk/compare/v2.19.0...v2.20.0) - 2027-01-01
+
+### Added
+
+- Share hook and step progress with clx 4 hosts ([#2184](https://github.com/jdx/hk/pull/2184))
+- Add no_fixup_commits to catch leftover fixup commits ([#2178](https://github.com/jdx/hk/pull/2178))
+- Share cached check results between git worktrees ([#2157](https://github.com/jdx/hk/pull/2157))
+
+### Fixed
+
+- Check .tofu and .tofutest.hcl files with tofu ([#2177](https://github.com/jdx/hk/pull/2177))
+- Load presets that re-export Config.Step, and evaluate configs with pklr 9 ([#2174](https://github.com/jdx/hk/pull/2174))
+- Stop duplicating lines both a step and unstaged changes added ([#2168](https://github.com/jdx/hk/pull/2168))
+- Apply stage patterns when a commit only deletes files ([#2167](https://github.com/jdx/hk/pull/2167))
+- Pass ox_lint when oxlint ignores every file ([#2155](https://github.com/jdx/hk/pull/2155))
+- Check files when one is named like an option, such as --help ([#2152](https://github.com/jdx/hk/pull/2152))
+- Check files that start with a private key in text steps ([#2150](https://github.com/jdx/hk/pull/2150))
+
 ## [2.19.0](https://github.com/jdx/hk/compare/v2.18.0..v2.19.0) - 2026-12-25
 
 ### 🚀 Features
