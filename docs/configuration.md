@@ -747,9 +747,10 @@ To share just one step, keep your own hooks and import `lib/steps.pkl` from the 
 
 ```pkl [lib/steps.pkl]
 import "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
 
-verify: Config.Step = new {
-  check = "hk util check-conventional-commit {{commit_msg_file}}"
+verify: Config.Step = (Builtins.check_conventional_commit) {
+  allowed_scopes = List("api", "web")
 }
 ```
 
@@ -766,7 +767,7 @@ hooks {
 }
 ```
 
-Both files use `hk:/Config.pkl`, so the running hk supplies the same `Config.Step` type to both. If you use pinned `package://` imports instead, use the same hk package URL in both files. Different versions define distinct types and can cause a `Module version conflict` when you assign `shared.verify`.
+Both files use `hk:/Config.pkl`, so the running hk supplies the same `Config.Step` type to both. If you use pinned `package://` imports instead, pin `Config.pkl` and `Builtins.pkl` to the same hk package version across both files. Different versions define distinct types and can cause a `Module version conflict` when you assign `shared.verify`.
 
 The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
 
