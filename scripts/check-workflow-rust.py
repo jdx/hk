@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 UPDATE = "rustup update stable --no-self-update && rustup default stable"
+# `&&` keeps a failed update a failed step, which `||`, `;` and `|` can hide.
+UPDATES = re.compile(rf"run: {re.escape(UPDATE)}( && [^;&|]+)*")
 EXEMPT = re.compile(r"# rust-update: not needed, \S")
 USES_RUST = re.compile(
     r"uses: (jdx/mise-action|jdx/mr-boxington-action|Swatinem/rust-cache|"
@@ -62,7 +64,7 @@ def steps(body):
 
 def always_updates(step):
     """Whether `step` updates Rust in every run of its job."""
-    return any(code.startswith(f"run: {UPDATE}") for code in step) and not any(
+    return any(UPDATES.fullmatch(code) for code in step) and not any(
         re.match(r"(if|continue-on-error):", code) for code in step
     )
 
