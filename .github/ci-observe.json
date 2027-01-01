@@ -1,0 +1,34 @@
+{
+  "repository": "jdx/hk",
+  "workflows": {
+    "ci.yml": "fe15506f38999067bdca2b0a0b0a2b5de9902df0",
+    "ci-impl.yml": "f23dd1044d945cdff9777748e808bcf77659d6c9",
+    "actions.lock": "7b2cdbfa83ad86bd80ff352a655af53a0a6365c9"
+  },
+  "required": [
+    "final",
+    "classify changes",
+    "trusted / apple-pkl",
+    "trusted / build (macos-latest)",
+    "trusted / build (ubuntu-latest)",
+    "trusted / build-windows",
+    "trusted / ci-hosted-bats (macos-latest, shard 1/2)",
+    "trusted / ci-hosted-bats (macos-latest, shard 2/2)",
+    "trusted / ci-hosted-bats (ubuntu-latest)",
+    "trusted / ci-nolibgit2 (macos-latest)",
+    "trusted / ci-nolibgit2 (ubuntu-latest)",
+    "trusted / ci-other (macos-latest)",
+    "trusted / ci-other (ubuntu-latest)",
+    "trusted / ci-windows",
+    "trusted / final",
+    "trusted / mcp-ui",
+    "trusted / msrv"
+  ],
+  "skipped": [
+    "untrusted",
+    "validate docs-only changes"
+  ],
+  "observe": {
+    "trusted / msrv": "Run mise run msrv"
+  }
+}
