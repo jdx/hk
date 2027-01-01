@@ -1,5 +1,60 @@
 # Changelog
 
+## [2.20.0](https://github.com/jdx/hk/compare/v2.19.0..v2.20.0) - 2027-01-01
+
+### 🚀 Features
+
+- **(builtins)** add no_fixup_commits to catch leftover fixup commits by [@jdx](https://github.com/jdx) in [#2178](https://github.com/jdx/hk/pull/2178)
+- **(check)** share hook and step progress with clx 4 hosts by [@jdx](https://github.com/jdx) in [#2184](https://github.com/jdx/hk/pull/2184)
+- **(step)** share cached check results between git worktrees by [@jdx](https://github.com/jdx) in [#2157](https://github.com/jdx/hk/pull/2157)
+
+### 🐛 Bug Fixes
+
+- **(builtins)** pass ox_lint when oxlint ignores every file by [@jdx](https://github.com/jdx) in [#2155](https://github.com/jdx/hk/pull/2155)
+- **(builtins)** check .tofu and .tofutest.hcl files with tofu by [@jdx](https://github.com/jdx) in [#2177](https://github.com/jdx/hk/pull/2177)
+- **(pkl)** load presets that re-export Config.Step, and evaluate configs with pklr 9 by [@jdx](https://github.com/jdx) in [#2174](https://github.com/jdx/hk/pull/2174)
+- **(stash)** stop duplicating lines both a step and unstaged changes added by [@jdx](https://github.com/jdx) in [#2168](https://github.com/jdx/hk/pull/2168)
+- **(step)** check files that start with a private key in text steps by [@jdx](https://github.com/jdx) in [#2150](https://github.com/jdx/hk/pull/2150)
+- **(step)** check files when one is named like an option, such as --help by [@jdx](https://github.com/jdx) in [#2152](https://github.com/jdx/hk/pull/2152)
+- **(step)** apply stage patterns when a commit only deletes files by [@jdx](https://github.com/jdx) in [#2167](https://github.com/jdx/hk/pull/2167)
+
+### 🚜 Refactor
+
+- migrate from eyre to jdx-err by [@jdx](https://github.com/jdx) in [#2163](https://github.com/jdx/hk/pull/2163)
+
+### 📚 Documentation
+
+- refresh competitor benchmark for v2.19.0 by [@jdx](https://github.com/jdx) in [#2166](https://github.com/jdx/hk/pull/2166)
+
+### 🛡️ Security
+
+- **(agents)** make .claude/skills a link to .agents/skills by [@jdx](https://github.com/jdx) in [#2181](https://github.com/jdx/hk/pull/2181)
+- say that hk does not accept external pull requests by [@jdx](https://github.com/jdx) in [#2179](https://github.com/jdx/hk/pull/2179)
+- send failure mails without a stored key by [@jdx](https://github.com/jdx) in [#2182](https://github.com/jdx/hk/pull/2182)
+
+### 🔍 Other Changes
+
+- **(release)** install only the tools each release job uses by [@jdx](https://github.com/jdx) in [#2145](https://github.com/jdx/hk/pull/2145)
+- **(release)** sign in to Claude without a stored API key by [@jdx](https://github.com/jdx) in [#2180](https://github.com/jdx/hk/pull/2180)
+- **(release)** update Rust to stable before building hk by [@jdx](https://github.com/jdx) in [#2189](https://github.com/jdx/hk/pull/2189)
+- cancel a pull request's perf measurement once it is merged or closed by [@jdx](https://github.com/jdx) in [#2148](https://github.com/jdx/hk/pull/2148)
+- compare instruction counts measured in the same environment by [@jdx](https://github.com/jdx) in [#2147](https://github.com/jdx/hk/pull/2147)
+- update facteur to v0.1.0 by [@jdx](https://github.com/jdx) in [#2183](https://github.com/jdx/hk/pull/2183)
+- remove Entire's Brain from the agent setup by [@jdx](https://github.com/jdx) in [#2188](https://github.com/jdx/hk/pull/2188)
+
+### 📦️ Dependency Updates
+
+- update rust crate usage-rs to v7.8.0 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2153](https://github.com/jdx/hk/pull/2153)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2160](https://github.com/jdx/hk/pull/2160)
+- update github actions by [@renovate[bot]](https://github.com/renovate[bot]) in [#2158](https://github.com/jdx/hk/pull/2158)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2161](https://github.com/jdx/hk/pull/2161)
+- update mise tools by [@renovate[bot]](https://github.com/renovate[bot]) in [#2159](https://github.com/jdx/hk/pull/2159)
+- lock file maintenance by [@renovate[bot]](https://github.com/renovate[bot]) in [#2162](https://github.com/jdx/hk/pull/2162)
+- update rust crate xx to v3 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2170](https://github.com/jdx/hk/pull/2170)
+- update xx to v3 by [@jdx](https://github.com/jdx) in [#2169](https://github.com/jdx/hk/pull/2169)
+- update usage to v8 by [@jdx](https://github.com/jdx) in [#2172](https://github.com/jdx/hk/pull/2172)
+- update rust crate demand to v2.4.5 by [@renovate[bot]](https://github.com/renovate[bot]) in [#2185](https://github.com/jdx/hk/pull/2185)
+
 ## [2.19.0](https://github.com/jdx/hk/compare/v2.18.0..v2.19.0) - 2026-12-25
 
 ### 🚀 Features
