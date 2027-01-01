@@ -17,3 +17,9 @@ ignores:
       pages and id-token, the untrusted one only contents: read). A job that
       requests more than its caller grants is rejected, so the called jobs
       cannot declare their own.
+
+rules:
+  unpinned-uses:
+    policies:
+      # Our own shared workflows follow `v1`, which moves with each release.
+      jdx/workflows: ref-pin
