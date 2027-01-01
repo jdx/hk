@@ -9,6 +9,9 @@ A job that sets up mise, mbx or a Cargo cache, or that runs cargo, must first ru
 `rustup update stable --no-self-update && rustup default stable` in a step without
 conditions, written as `- run: ...`, or say why it does not have to in a `# rust-update: not needed, <reason>` comment. Jobs in a
 container are skipped: the perf-runner image pins the Rust they measure with.
+
+This reads the workflows as text, so that it needs no dependencies. It is there to
+catch a forgotten update, not every way in which a shell script can start cargo.
 """
 
 import re
@@ -23,7 +26,7 @@ USES_RUST = re.compile(
     r"uses: (jdx/mise-action|jdx/mr-boxington-action|Swatinem/rust-cache|"
     r"taiki-e/upload-rust-binary-action)@"
     r"|(^|[\s;&|(\"'])(mise run|rustup component|(cargo|mbx|cross) (\+\S+ )?"
-    r"(build|check|clippy|doc|install|publish|run|rustc|test))([\s\"']|$)"
+    r"(bench|build|check|clippy|doc|install|package|publish|run|rustc|rustdoc|test|[bcdrt])\b)"
 )
 
 
