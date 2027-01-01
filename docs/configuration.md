@@ -743,6 +743,32 @@ steps {
 }
 ```
 
+To share just one step, keep your own hooks and import `lib/steps.pkl` from the tagged repository into `hk.pkl`. You don't need to publish a Pkl package.
+
+```pkl [lib/steps.pkl]
+import "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+verify: Config.Step = (Builtins.check_conventional_commit) {
+  allowed_scopes = List("api", "web")
+}
+```
+
+```pkl [hk.pkl]
+amends "hk:/Config.pkl"
+import "hk:/git/github.com/acme/hk-config@v1.2.0/lib/steps.pkl" as shared
+
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["verify"] = shared.verify
+    }
+  }
+}
+```
+
+Both files use `hk:/Config.pkl`, so the running hk supplies the same `Config.Step` type to both. If you use pinned `package://` imports instead, pin `Config.pkl` and `Builtins.pkl` to the same hk package version across both files. Different versions define distinct types and can cause a `Module version conflict` when you assign `shared.verify`.
+
 The URI is `hk:/git/<host>/<repository path>@<ref>/<path in the repository>`. hk fetches `https://<host>/<repository path>` with the system `git`, keeps the repository's `.pkl` files, and serves the one at the path. Modules in the repository import each other with relative paths, which stay inside the same repository and ref.
 
 - **The ref is a tag or a full commit SHA** (40 hexadecimal characters, or 64 in a SHA-256 repository). An abbreviated SHA counts as a tag name, and a tag whose name contains `/` cannot be written in the URI, so name such a commit by its full SHA. A plain `@main` is always a tag named `main`; to follow a branch, [write it with a `~`](#share-git-branch).
@@ -851,7 +877,7 @@ For a package URL on any host, hk downloads `https://<host>/<path>/<name>@<versi
 - A cached version never changes. To change the shared configuration, publish a new version and update the version in each repository’s `amends` line. Replacing a file at an existing URL does not reach machines that cached it.
 - With `HK_PKL_OFFLINE=1`, a first run on a machine with no cached copy fails and names the package URL and the cache location.
 
-The shared module above amends hk 2.4.0’s schema. A hk executable of the same version has that package built in, so it needs no download. Pinning a different hk version downloads that version’s package once, from `github.com`, unless you [mirror it](#share-rewrite).
+The shared module above pins hk’s schema. An hk executable of the pinned version has that package built in, so it needs no download. Pinning a different hk version downloads that version’s package once, from `github.com`, unless you [mirror it](#share-rewrite).
 
 A host with a certificate from a private certificate authority needs [`HK_PKL_CA_CERTIFICATES`](/environment_variables#hk-pkl-ca-certificates). Without it, the download fails with `error sending request`.
 
