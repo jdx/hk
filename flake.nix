@@ -31,7 +31,6 @@
               rustfmt
               shfmt
               nodejs
-              cargo-release
               cargo-insta
             ];
           };

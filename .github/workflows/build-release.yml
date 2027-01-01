@@ -1,0 +1,333 @@
+# Builds the files of a release from its commit and tries them, before anything is
+# confirmed. release.yml calls this, and signs and publishes them afterwards.
+#
+# No job here can sign, publish or write to this repository: dependencies run their
+# build scripts here. Don't give this workflow a secret.
+name: build-release
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag of the release, such as v1.2.3
+        required: true
+        type: string
+      commit:
+        description: Full hash of the commit to build
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+  GITHUB_TOKEN: ${{ github.token }}
+  # Each job installs only the tools it runs, so a download that a build has no
+  # use for cannot fail a release. Left on, auto-install would have `mise run`
+  # install the rest of mise.toml first.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  build-binaries:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      HK_REQUIRE_EMBEDDED_PKL: "1"
+      # Links the Linux GNU executable non-PIE (see link_without_pie in
+      # build/mod.rs); ignored for every other target.
+      HK_NO_PIE: "1"
+      # mise-action puts mise's shims on PATH, and its cargo shim routes through
+      # the [wrappers.cargo] mbx wrapper. Release builds stay on cargo/cross.
+      MBX_DISABLE: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            runner: namespace-profile-endev-macos-arm64
+            build-tool: cargo
+            optimized: true
+            bolt: false
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64
+            build-tool: cross
+            optimized: true
+            bolt: false
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64
+            build-tool: cross
+            optimized: false
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64
+            build-tool: cross
+            optimized: true
+            bolt: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64
+            build-tool: cross
+            optimized: false
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            runner: windows-latest
+            build-tool: cargo
+            optimized: false
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            runner: windows-latest
+            build-tool: cargo
+            optimized: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      # cargo and cross build with the default toolchain. The runner image's
+      # can be older than hk's rust-version, so move it to stable.
+      - name: Update Rust
+        shell: bash
+        run: rustup update stable --no-self-update && rustup default stable
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          min_version: 2026.12.11
+          cache: false
+          install_args: pkl mr-boxington
+      # No `shell:` override: mise picks gen.ps1 on Windows, where the bash
+      # task early-exits.
+      - name: Generate pkl builtins for the embedded package
+        run: mise run pkl:gen
+      # `optimized` rows are PGO-trained by scripts/pgo-bolt.bash, so their
+      # binaries must run on the build host. arm64 Linux cross-builds on an
+      # amd64 runner and Windows has no training pipeline, so those stay on
+      # the plain serious profile. `bolt` adds a post-link layout rewrite,
+      # which only works for glibc Linux: BOLT's instrumentation runtime
+      # crashes against musl and it does not rewrite Mach-O.
+      - name: Install PGO build tools
+        if: matrix.optimized
+        shell: bash
+        run: rustup component add llvm-tools
+      - name: Install cross
+        if: matrix.optimized && matrix.build-tool == 'cross'
+        shell: bash
+        run: cargo install cross --locked --version 0.2.5
+      - name: Install BOLT
+        if: matrix.optimized && matrix.bolt
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wget gnupg ca-certificates
+          sudo install -d -m 0755 /etc/apt/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-18 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-toolchain-18.list
+          sudo apt-get update
+          sudo apt-get install -y bolt-18
+      - name: Build PGO-optimized binary
+        if: matrix.optimized
+        shell: bash
+        env:
+          HK_PGO_BUILD_TOOL: ${{ matrix.build-tool }}
+          HK_PGO_TARGET: ${{ matrix.target }}
+          HK_PGO_BOLT: ${{ matrix.bolt && '1' || '0' }}
+        run: scripts/pgo-bolt.bash
+      - name: Package PGO-optimized binary
+        if: matrix.optimized
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          # Match upload-rust-binary-action's default Unix archive format.
+          # tar.xz is disabled by default and zip is reserved for Windows.
+          tar -czf "hk-${TARGET}.tar.gz" \
+            -C "target/${TARGET}/serious-pgo" hk \
+            -C "${GITHUB_WORKSPACE}" skills
+      - if: matrix.optimized != true
+        uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
+        with:
+          bin: hk
+          include: skills
+          target: ${{ matrix.target }}
+          build-tool: ${{ matrix.build-tool }}
+          features: git2/vendored-libgit2,git2/vendored-openssl
+          profile: serious
+          # Makes the archive and leaves it here.
+          ref: refs/tags/${{ inputs.tag }}
+          dry-run: true
+          dry-run-intended: true
+      - name: Check the Linux GNU binary is linked non-PIE
+        if: contains(matrix.target, '-linux-gnu')
+        shell: bash
+        env:
+          BINARY: target/${{ matrix.target }}/${{ matrix.optimized && 'serious-pgo' || 'serious' }}/hk
+        run: |
+          header=$(readelf -h "$BINARY")
+          if ! grep -q 'Type:.*EXEC' <<< "$header"; then
+            echo "::error::$BINARY is not linked non-PIE; HK_NO_PIE did not reach build.rs"
+            exit 1
+          fi
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Apple's certificate is only used after the confirmation, in release.yml.
+          name: ${{ matrix.os == 'macos-latest' && 'unsigned' || 'files' }}-${{ matrix.target }}
+          path: |
+            hk-*.tar.gz
+            hk-*.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 35 # a release can wait 30 days for its confirmation
+
+  build-pkl:
+    runs-on: namespace-profile-endev-linux-amd64
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          min_version: 2026.12.11
+          cache: false
+          install_args: pkl
+      - name: Package Pkl
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # The task writes to docs/public/pkl.
+          VERSION="${TAG#v}" mise run pkl:dist
+          ls -la docs/public/pkl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-pkl
+          path: docs/public/pkl/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 35 # a release can wait 30 days for its confirmation
+
+  # Runs each shipped archive on a native runner, so a binary that builds but
+  # does not start (or was cross-built and never executed, like the aarch64
+  # Linux and Windows rows) blocks the release instead of reaching users.
+  smoke-archives:
+    needs: [build-binaries]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+          sparse-checkout: scripts/smoke-release-archive.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ contains(matrix.target, 'apple') && 'unsigned' || 'files' }}-${{ matrix.target }}
+          path: archive
+      - name: Extract archive
+        if: ${{ !contains(matrix.target, 'windows') }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir extracted
+          tar -xzf "archive/hk-${TARGET}.tar.gz" -C extracted
+      - name: Extract archive
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: Expand-Archive -Path "archive/hk-$env:TARGET.zip" -DestinationPath extracted
+      - name: Smoke-test the extracted binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: scripts/smoke-release-archive.sh extracted "$TARGET"
+
+  completions:
+    name: CLI specification and completions
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-x86_64-unknown-linux-gnu
+          path: dist
+      - name: Install completion syntax checkers
+        timeout-minutes: 5
+        run: |
+          if [[ -f /etc/apt/apt-mirrors.txt ]]; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
+          fi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y zsh fish
+          # Hosted runners include PowerShell; Namespace images have its signed apt repository.
+          if ! command -v pwsh >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y powershell
+          fi
+      # Native completion scripts let installers load them without a separate usage
+      # executable. The CLI spec is for other consumers.
+      - name: Make the CLI specification and completions
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p bin resources
+          tar -xzf dist/hk-x86_64-unknown-linux-gnu.tar.gz -C bin
+          [[ "v$(bin/hk --version | awk '{print $2}')" == "$TAG" ]]
+          bin/hk usage > resources/hk.usage.kdl
+          for shell in bash zsh fish powershell; do
+            bin/hk completion "$shell" > "resources/hk.$shell"
+            test -s "resources/hk.$shell"
+            grep -Fq '__complete_word__' "resources/hk.$shell"
+            completions=$(bin/hk __complete_word__ --shell "$shell" --line 'hk --ver')
+            grep -Fq -- '--verbose' <<< "$completions"
+          done
+          bash -n resources/hk.bash
+          zsh -n resources/hk.zsh
+          fish --no-execute resources/hk.fish
+          cat > completion-syntax-check.ps1 <<'POWERSHELL'
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "resources/hk.powershell"), [ref]$null, [ref]$parseErrors)
+            if ($parseErrors.Count) { $parseErrors | Write-Error; exit 1 }
+          POWERSHELL
+          pwsh -NoProfile -NonInteractive -File completion-syntax-check.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-completions
+          path: resources/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 35 # a release can wait 30 days for its confirmation

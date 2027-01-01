@@ -112,3 +112,7 @@ Use Conventional Commits with a lowercase, imperative description:
 Use `fix` for changes to CLI behavior; use `chore` for CI and infrastructure. Add a command or subsystem scope when applicable.
 
 For the maintainer's PRs, and agents that open them: open a PR ready for review with focused changes. Explain the problem, resulting behavior, and validation, make sure CI passes, and address automated review comments. Follow the repository’s [agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md) when using coding agents.
+
+## Releases
+
+hk is released about once a week, if there is a feature or a fix. Each release is cut from a tested commit on `main` onto a branch `release/<version>`. The maintainer confirms that exact commit before anything is signed or published, and the branch is then merged back into `main`. See [Releases in the agent guidelines](https://github.com/jdx/hk/blob/main/AGENTS.md#releases) for how to start, change or repair one.

@@ -1,15 +1,15 @@
 name: notify-release-failure
 
-# A release is triggered by pushing a tag, so there is no reviewer and no PR
-# check: a failed job (a crate that never reached crates.io, a missing binary)
-# is silent. Mail on every failure instead of waiting for a user to report it.
+# The release workflows run on a schedule or start each other, so a failed job (a
+# crate that never reached crates.io, a release that never started) is silent. Mail
+# on every failure instead of waiting for a user to report it.
 # facteur checks the token that GitHub signs for the run, so no key is stored
 # here.
 # read-only token, no checkout, and it only fires for completed release runs
 # arbitre ignore=dangerous-triggers
 on:
   workflow_run:
-    workflows: [release]
+    workflows: [start-release, release]
     types: [completed]
   workflow_dispatch: # started by hand, it sends a test mail
 
@@ -28,4 +28,4 @@ jobs:
     uses: jdx/facteur/.github/workflows/workflow-failed.yml@b3fba6c0438d6b73908147e62312d0504a9e4249 # v0.1.0
     with:
       url: https://facteur.jdx.dev
-      text: Some of what this release ships may not have gone out. Re-run the failed jobs once the cause is fixed.
+      text: Some of what this release ships may not have gone out, or it never started. Re-run the failed jobs once the cause is fixed.

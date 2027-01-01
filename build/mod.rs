@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Release builds for Linux GNU set `HK_NO_PIE=1` (see
-/// .github/workflows/release.yml) to link the executable at a fixed address. As
+/// .github/workflows/build-release.yml) to link the executable at a fixed address. As
 /// a position-independent executable, hk makes the dynamic loader patch about
 /// 70k pointers on every launch, which copies hundreds of pages and is a large
 /// share of the run time of a git hook with nothing to do. Linked non-PIE,

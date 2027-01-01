@@ -209,6 +209,19 @@ To add a new builtin with tests:
 
 `check_diff` must print a unified diff that `git apply` accepts, with `---`/`+++` headers naming each file, and exit non-zero when there are changes. Output that only looks like a diff (numbered, side-by-side, or colored views) belongs in `check`. For a formatter without such a diff, build one with `hk util format-diff` (stdin to stdout) or `hk util sarif-diff` (SARIF fixes) rather than dropping `check_diff`; see the stylua and pinact builtins.
 
+## Releases
+
+- `start-release.yml` runs daily, or by hand, and cuts `release/<version>` with a pull request from the newest commit on `main` whose `final` check passed. The daily run only starts one when the last release is a week old and there is a `feat` or `fix` since. `[release]` in `communique.toml` says so.
+- `communique` sets the version from the commits that change a file of the crate (`include` in `Cargo.toml`): breaking is a major version, `feat` a minor one, anything else a patch. So changes to `skills/`, the docs or the workflows alone make no release. `scripts/prepare-release` then renders the files that name the version.
+- It starts `release.yml` on `main`, which tests exactly that commit, builds it with `build-release.yml`, has Claude write the notes and review the changes, and waits until the maintainer confirms it on https://releases.jdx.dev. Only then it signs, publishes, and merges the branch back with a merge commit.
+- Never tag, publish or bump a version by hand, and never merge, squash, rebase or force-push a release pull request.
+- To change a release that isn't out yet, merge the fix into `main` and run `start-release.yml` with `replace`. To give up on it, reject it on the release site and close its pull request.
+- If a run stops after the confirmation, repeat its failed jobs. What is out already isn't published twice.
+- If merging back fails because of a conflict, merge `main` into the release branch, push it, and run `release.yml` again with the same branch.
+- Keep the file name `release.yml`, and sign nowhere else. crates.io only lets it publish, and mise, aqua and hk-action accept only what it has signed.
+- A job that signs or publishes needs `environment: release`. Jobs that compile, or run build scripts of dependencies, never get a secret or `id-token: write`.
+- No branch may be called `release`, because git can't store it next to `release/<version>`.
+
 ## Experimental Features
 
 Every experimental feature has a date to revisit it by: the day someone decides whether it becomes stable, is removed, or stays experimental.

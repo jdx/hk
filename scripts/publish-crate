@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Pack the crate in a job without credentials, and publish exactly that one later.
+#
+#   publish-crate pack       compile the crate, print its checksum and cargo's version
+#   publish-crate toolchain  install the Rust that packed it
+#   publish-crate publish    publish it, unless crates.io has it already
+#
+# The crate has two files that aren't in git, pkl/Builtins.pkl and
+# pkl/builtins_meta.json. `mise run pkl:gen` makes them before `pack`, and the same
+# files have to be there for `publish`.
+#
+# Only `pack` compiles anything: build scripts of dependencies could read the token.
+#
+# Environment, for all but `pack`:
+#   CRATES                what `pack` printed
+#   CARGO_REGISTRY_TOKEN  for `publish`
+#   GH_TOKEN              for `publish`, with write access to contents
+#   GITHUB_REPOSITORY     as the runner sets it
+set -euo pipefail
+
+version=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"$/\1/p' Cargo.toml)
+crate=hk-$version.crate
+target=$(mktemp -d)
+trap 'rm -rf "$target"' EXIT
+
+pack() {
+  for file in pkl/Builtins.pkl pkl/builtins_meta.json; do
+    if [[ ! -s $file ]]; then
+      echo "::error::$file is missing. \`mise run pkl:gen\` makes it" >&2
+      exit 1
+    fi
+  done
+  # --allow-dirty: cargo takes the generated files for uncommitted changes.
+  cargo package --locked --allow-dirty --registry crates-io --target-dir "$target" "$@" >&2
+}
+
+if [[ $1 == pack ]]; then
+  pack
+  cargo --version | sed -E 's/^cargo ([0-9]+\.[0-9]+\.[0-9]+).*/# cargo \1/'
+  cd "$target/package"
+  sha256sum -- "$crate"
+  exit
+fi
+
+expected=$(awk -v name="$crate" '$2 == name { print $1 }' <<<"$CRATES")
+rust=$(sed -n 's/^# cargo \([0-9][0-9.]*\)$/\1/p' <<<"$CRATES")
+if ! [[ $expected =~ ^[0-9a-f]{64}$ && $rust =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "::error::CRATES names no checksum for $crate, or not its version of cargo"
+  exit 1
+fi
+
+if [[ $1 == toolchain ]]; then
+  # Another cargo can pack the same crate to another checksum, and a release can
+  # wait for days between the two jobs.
+  if [[ $(cargo --version) != "cargo $rust "* ]]; then
+    rustup toolchain install "$rust" --profile minimal --no-self-update
+    echo "RUSTUP_TOOLCHAIN=$rust" >>"$GITHUB_ENV"
+  fi
+  exit
+fi
+
+# The checksum on crates.io, or nothing if it doesn't have this version.
+published() {
+  local status
+  # Into a file: on stdout, a retry would leave the failed answer in front.
+  status=$(curl -sS --retry 3 -o "$target/answer" -w '%{http_code}' -A "jdx/hk release" \
+    "https://crates.io/api/v1/crates/hk/$version")
+  case $status in
+  200) jq -er .version.checksum "$target/answer" ;;
+  404) ;;
+  *)
+    echo "::error::crates.io answered $status for hk $version" >&2
+    return 1
+    ;;
+  esac
+}
+
+sum=$(published)
+if [[ -z $sum ]]; then
+  pack --no-verify
+  sha256sum --check --strict <<<"$expected  $target/package/$crate"
+  # While this ref exists, `communique release start` refuses to replace the release:
+  # the version could never be finished from another commit. communique deletes it
+  # once the release is public.
+  ref=communique/publishing/$version
+  if [[ -z $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/$ref" --jq ".[] | select(.ref == \"refs/$ref\") | .ref") ]]; then
+    gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/$ref" -f "sha=$(git rev-parse HEAD)" --silent
+  fi
+  cargo publish --locked --allow-dirty --no-verify --registry crates-io --target-dir "$target"
+  sum=$(published)
+fi
+if [[ $sum != "$expected" ]]; then
+  echo "::error::hk $version on crates.io is '$sum', but $expected was tested"
+  exit 1
+fi
+echo "crates.io has hk $version as it was tested"
