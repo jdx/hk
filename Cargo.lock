@@ -239,10 +239,11 @@ dependencies = [
 
 [[package]]
 name = "clx"
-version = "4.1.0"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68dbefdf295e1c3c419c35e6b451e28436704a17246f89fcef82bb8209471f37"
+checksum = "c8fae4189c38c9a7354668782c55d4012571e068880b5ff7ced794306540df5e"
 dependencies = [
+ "clx-protocol",
  "console",
  "ctrlc",
  "is_ci",
@@ -250,12 +251,23 @@ dependencies = [
  "nix 0.32.0",
  "serde",
  "serde_json",
- "signal-hook 0.3.18",
+ "signal-hook",
  "strum",
  "tera",
  "thiserror",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "clx-protocol"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7197fbcb17d2626b1a68deff4249da2df7969b2cda72e7ca25030187fd8e4dfb"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -393,7 +405,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e3856ec917bc75acd6f710368fe26b352b5d274c20642d2c0a3ee620e27f818"
 dependencies = [
  "dispatch2",
- "nix 0.30.1",
+ "nix 0.32.0",
  "windows-sys 0.61.2",
 ]
 
@@ -447,15 +459,15 @@ dependencies = [
 
 [[package]]
 name = "demand"
-version = "2.4.5"
+version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e5949076392f55ddd4a5dd9e72260313d0917a8c25c80493d11e25ab5ac1d7b"
+checksum = "5a9868328a688c5c4140652e533e76d690f9daf6dec8509949ba14915662c899"
 dependencies = [
  "console",
  "fuzzy-matcher",
  "itertools",
  "libc",
- "signal-hook 0.4.7",
+ "signal-hook",
  "termcolor",
 ]
 
@@ -2609,17 +2621,7 @@ checksum = "24f2b37f04360cd465089b87a9c3869c08220a2f3458463f0adf8badf5e77f2c"
 dependencies = [
  "libc",
  "os_pipe",
- "signal-hook 0.4.7",
-]
-
-[[package]]
-name = "signal-hook"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
-dependencies = [
- "libc",
- "signal-hook-registry",
+ "signal-hook",
 ]
 
 [[package]]
@@ -3806,7 +3808,7 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "memchr",
- "nix 0.30.1",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.101.0",
  "zeroize",
