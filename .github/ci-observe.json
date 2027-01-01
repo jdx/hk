@@ -1,9 +1,9 @@
 {
   "repository": "jdx/hk",
   "workflows": {
-    "ci.yml": "fe15506f38999067bdca2b0a0b0a2b5de9902df0",
-    "ci-impl.yml": "f23dd1044d945cdff9777748e808bcf77659d6c9",
-    "actions.lock": "7b2cdbfa83ad86bd80ff352a655af53a0a6365c9"
+    "ci.yml": "68d271e542a0e7f780cc0df94cd98c54ccc11fc1",
+    "ci-impl.yml": "ac486b04638ec1556df4d6380ebb85d2b2424014",
+    "actions.lock": "6299c07ef744e017422c50ec9f9c28b7ba3bd413"
   },
   "required": [
     "final",

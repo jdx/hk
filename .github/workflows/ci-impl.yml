@@ -6,6 +6,10 @@ on:
       trusted:
         required: true
         type: boolean
+      verified_msrv:
+        description: Main SHA with verified PR evidence. Empty runs MSRV
+        type: string
+        default: ""
       ref:
         description: Release commit to test. Empty takes the one of the run
         type: string
@@ -376,6 +380,7 @@ jobs:
           ARBITRE_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
+    if: ${{ !(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha) }}
     # Its own cache tag: msrv builds with another Rust version, so its store
     # shares nothing with build and ci-other. Jobs on one tag each save their
     # own copy of the volume and Namespace does not merge them, so on a shared
@@ -387,6 +392,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Verify MSRV checkout ${{ github.sha }}
+        if: inputs.ref == ''
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          changes=$(git status --porcelain --untracked-files=all)
+          test -z "$changes"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
@@ -450,6 +462,8 @@ jobs:
     steps:
       - name: Check CI job results
         if: always()
+        env:
+          REUSED_MSRV: ${{ inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha }}
         run: |
           if [ "${{ needs.apple-pkl.result }}" != "success" ]; then
             echo "apple-pkl failed or was skipped"
@@ -483,8 +497,9 @@ jobs:
             echo "mcp-ui failed or was skipped"
             exit 1
           fi
-          if [ "${{ needs.msrv.result }}" != "success" ]; then
-            echo "msrv failed or was skipped"
+          if [ "${{ needs.msrv.result }}" != "success" ] &&
+             ! [[ "$REUSED_MSRV" == true && "${{ needs.msrv.result }}" == skipped ]]; then
+            echo "msrv failed or was skipped without verified evidence"
             exit 1
           fi
           echo "All CI jobs completed successfully"
