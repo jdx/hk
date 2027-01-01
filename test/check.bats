@@ -254,9 +254,14 @@ EOF
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
-    ["check"] { steps { ["validate"] { check = "cat marker >&2 && cat stdout-marker && test -f valid" } } }
+    ["check"] { steps { ["validate"] { check = "python3 probe.py && cat marker >&2 && cat stdout-marker && test -f valid" } } }
 }
 EOF
+    cat >probe.py <<'PROBE'
+import os
+from pathlib import Path
+Path("child-env").write_text(os.getenv("CLX_PROGRESS_FD", "") + ":" + os.getenv("CLX_PARENT_ID", ""))
+PROBE
     echo 'private-command-output' > marker
     echo 'private-stdout' > stdout-marker
     git add hk.pkl marker stdout-marker
@@ -303,6 +308,8 @@ for case in ("safe", "failure", "success", "report-timeout", "hidden-success", "
         assert b"effect is unknown" in result.stderr, result
         assert "validate" not in starts, events
         continue
+    if hidden:
+        assert Path("child-env").read_text() == ":", events
     if hidden and passed:
         assert "validate" not in str(events), events
     else:

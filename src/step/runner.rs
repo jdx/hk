@@ -719,6 +719,10 @@ impl Step {
             for (key, value) in vars {
                 cmd = cmd.env(key, value);
             }
+        } else if clx::progress::pipe::attached() {
+            // A hidden or interactive step has no public parent. Its
+            // children must not fall back to the hook's inherited pipe.
+            cmd = cmd.env("CLX_PROGRESS_FD", "").env("CLX_PARENT_ID", "");
         }
         let timing_guard = StepTimingGuard::new(ctx.hook_ctx.timing.clone(), self);
         let exec_result = cmd.execute().await;
