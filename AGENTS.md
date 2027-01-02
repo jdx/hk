@@ -217,6 +217,11 @@ on the first attempt. Re-running just the failed jobs can leave MSRV skipped,
 which makes `final` fail on the rerun. The `classify changes` job summary
 identifies the PR run when CI reused its result.
 
+The same summary can cover both hosted macOS Bats shards. Linux Bats, the
+macOS timing job and all builds still run. On Windows, check the Cargo and
+Pester steps individually. They can skip only with verified platform evidence
+and an exact mbx cache hit. A cache miss runs both tests to warm the cache.
+
 ## Releases
 
 - `start-release.yml` runs daily, or by hand, and cuts `release/<version>` with a pull request from the newest commit on `main` whose `final` check passed. The daily run only starts one when the last release is a week old and there is a `feat` or `fix` since. `[release]` in `communique.toml` says so.

@@ -28,6 +28,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      verified_platforms: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.platforms || '' }}
       verified_msrv: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.verified || '' }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
@@ -93,11 +94,11 @@ jobs:
           fi
 
       # No PR code or checkout in this job. Missing evidence means full CI.
-      - name: Verify MSRV evidence
+      - name: Verify MSRV and platform evidence
         id: msrv
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx' && github.run_attempt == '1'
         continue-on-error: true
-        uses: jdx/workflows/verify-msrv@51507102a35f0896d34d6dcc4e76edb134b11e89
+        uses: jdx/workflows/verify-msrv@dbabff4e82ddeeccb6b4cdfc2af77dbb33098e6d
 
   docs_only:
     name: validate docs-only changes
@@ -139,6 +140,7 @@ jobs:
     uses: $/.github/workflows/ci-impl.yml
     with:
       trusted: true
+      verified_platforms: ${{ needs.changes.outputs.verified_platforms }}
       verified_msrv: ${{ needs.changes.outputs.verified_msrv }}
 
   untrusted:
