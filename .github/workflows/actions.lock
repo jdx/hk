@@ -35,7 +35,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01'
         - 'jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed'
-        - 'jdx/workflows@dbabff4e82ddeeccb6b4cdfc2af77dbb33098e6d'
+        - 'jdx/workflows@c11e7f4d18d0ae45d23410c86943407d3e7c735d'
     '.github/workflows/comment-release-fixes.yml': []
     '.github/workflows/deny-advisories.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -185,9 +185,9 @@ dependencies:
         commit: 'sha1-70c416727cc1ecd495dfc01330b7c7a120ea0e03'
         owner_id: 216188
         repo_id: 1396646262
-    'jdx/workflows@dbabff4e82ddeeccb6b4cdfc2af77dbb33098e6d':
-        ref: 'ci-platform-evidence'
-        commit: 'sha1-dbabff4e82ddeeccb6b4cdfc2af77dbb33098e6d'
+    'jdx/workflows@c11e7f4d18d0ae45d23410c86943407d3e7c735d':
+        ref: 'main'
+        commit: 'sha1-c11e7f4d18d0ae45d23410c86943407d3e7c735d'
         owner_id: 216188
         repo_id: 1396646262
     'namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9':

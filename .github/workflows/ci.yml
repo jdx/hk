@@ -98,7 +98,7 @@ jobs:
         id: msrv
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx' && github.run_attempt == '1'
         continue-on-error: true
-        uses: jdx/workflows/verify-msrv@dbabff4e82ddeeccb6b4cdfc2af77dbb33098e6d
+        uses: jdx/workflows/verify-msrv@c11e7f4d18d0ae45d23410c86943407d3e7c735d
 
   docs_only:
     name: validate docs-only changes
