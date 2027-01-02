@@ -211,16 +211,14 @@ To add a new builtin with tests:
 
 ## Rerunning CI on main
 
-If a main push reused the pull request's minimum supported Rust version (MSRV)
-check and another job failed, choose **Re-run all jobs**. Reuse is valid only
-on the first attempt. Re-running just the failed jobs can leave MSRV skipped,
-which makes `final` fail on the rerun. The `classify changes` job summary
-identifies the PR run when CI reused its result.
+A push to `main` skips the tests when its pull request already passed them on
+exactly the same tree. The summary of `classify changes` links that run. The
+builds and the Linux Bats job still run, because they save the caches that pull
+requests read, without the tests. See `reuse-pr-ci` in
+[jdx/workflows](https://github.com/jdx/workflows#reuse-pr-ci).
 
-The same summary can cover both hosted macOS Bats shards. Linux Bats, the
-macOS timing job and all builds still run. On Windows, check the Cargo and
-Pester steps individually. They can skip only with verified platform evidence
-and an exact mbx cache hit. A cache miss runs both tests to warm the cache.
+To test `main` in full anyway, such as after a compiler release, choose
+**Re-run all jobs** on its run. Releases always test their own commit in full.
 
 ## Releases
 

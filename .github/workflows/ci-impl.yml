@@ -7,12 +7,10 @@ on:
         description: Use maintainer runners and caches (maintainer) or GitHub-hosted CI (hosted)
         required: true
         type: string
-      verified_platforms:
-        description: Main SHA with verified hosted macOS and Windows tests
-        type: string
-        default: ""
-      verified_msrv:
-        description: Main SHA with verified PR evidence. Empty runs MSRV
+      reuse:
+        description: >-
+          Pull request run that already tested this tree. Only the jobs that save
+          caches run then. Empty runs everything
         type: string
         default: ""
       ref:
@@ -45,6 +43,7 @@ env:
 jobs:
   apple-pkl:
     name: apple-pkl
+    if: ${{ !inputs.reuse }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -64,6 +63,7 @@ jobs:
           python3 scripts/validate-apple-pkl.py
 
   mcp-ui:
+    if: ${{ !inputs.reuse }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -103,14 +103,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - &verify-platform-checkout
-        name: Verify platform checkout ${{ github.sha }}
-        if: inputs.ref == ''
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          changes=$(git status --porcelain --untracked-files=all)
-          test -z "$changes"
       # The Namespace image can ship an older compiler than hk requires.
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -139,17 +131,21 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - *verify-platform-checkout
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.23
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+      - id: mbx
+        uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: ci-v3
+      # An exact hit has all dependencies. Only the incremental state of our own
+      # crates gets older, until the next push that runs everything.
       - name: Build
+        if: ${{ !inputs.reuse || steps.mbx.outputs.cache-hit != 'true' }}
         run: mbx build --features git2/vendored-libgit2,git2/vendored-openssl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.reuse }}
         with:
           name: hk-windows-latest
           path: target/debug/hk.exe
@@ -161,10 +157,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Always keep Linux for its main-only cache save. On full runs,
-        # shard 1 also runs nogit. The verifier checks both macOS shards.
+        # Linux also saves the Bats tools for pull requests, so it stays when
+        # the tests themselves are reused. Otherwise shard 1 also runs nogit.
         include: >-
-          ${{ fromJSON(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && '[
+          ${{ fromJSON(inputs.reuse && '[
             {"os": "ubuntu-latest"}
           ]' || '[
             {"os": "macos-latest", "shard": "1/2"},
@@ -182,7 +178,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - *verify-platform-checkout
       - name: Identify the runner's Python for the Bats tool cache key
         id: bats-python
         if: runner.os == 'Linux'
@@ -203,27 +198,34 @@ jobs:
         if: runner.os == 'Linux'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          lookup-only: ${{ inputs.reuse != '' }}
           path: ~/.local/share/mise/installs
           key: bats-mise-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.bats-python.outputs.id }}-${{ hashFiles('mise-tasks/test/bats/setup', 'test/builtin_tool_stubs*/**', 'mise.toml', 'mise.lock') }}
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        if: &seed-bats-tools ${{ !inputs.reuse || steps.bats-mise-tools.outputs.cache-hit != 'true' }}
         with:
           min_version: 2026.12.23
           cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: *seed-bats-tools
         with:
           name: hk-${{ matrix.os }}
           path: target/debug
       - run: chmod +x target/debug/hk
+        if: *seed-bats-tools
       - run: mise x -- aube install
+        if: *seed-bats-tools
       # The downloaded artifact is this commit's hk, so the bats task runs with
       # --skip-deps instead of recompiling it (a cold cargo build here cost
       # 77-183s per job). Its other dependencies run up front, outside the
       # retry window: the generated pkl files the tests read, and the builtin
       # tool-stub preinstall.
-      - run: |
+      - if: *seed-bats-tools
+        run: |
           mise run pkl:gen
           mise run test:bats:setup
       - name: Report Bats tool cache size
+        if: *seed-bats-tools
         run: du -sh ~/.local/share/mise/installs
       # Seed after preinstall so frequent main pushes can reuse these tools even
       # when a later Bats run is cancelled. Pull requests restore read-only.
@@ -235,6 +237,7 @@ jobs:
           path: ~/.local/share/mise/installs
           key: ${{ steps.bats-mise-tools.outputs.cache-primary-key }}
       - name: mise run test:bats:libgit2
+        if: ${{ !inputs.reuse }}
         uses: jdx/workflows/retry@v1
         with:
           # Hosted macOS needs headroom for slow builtin tests. The job limit
@@ -245,7 +248,7 @@ jobs:
       # Keep this step independent from libgit2 so one configuration's
       # failure still reports the other configuration before the job fails.
       - name: mise run test:bats:nogit
-        if: always() && (matrix.shard == '' || matrix.shard == '1/2')
+        if: always() && !inputs.reuse && (matrix.shard == '' || matrix.shard == '1/2')
         uses: jdx/workflows/retry@v1
         with:
           timeout_minutes: 10
@@ -254,6 +257,7 @@ jobs:
           command: BATS_SHARD= scripts/ci_attempt_notice "bats (nogit)" mise run --skip-deps test:bats:nogit
   ci-nolibgit2:
     name: ci-nolibgit2 (${{ matrix.os }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
+    if: ${{ !inputs.reuse }}
     needs: build
     permissions:
       contents: read
@@ -340,6 +344,7 @@ jobs:
           if-no-files-found: ignore
   ci-other:
     name: ci-other (${{ matrix.os }})
+    if: ${{ !inputs.reuse }}
     strategy:
       fail-fast: false
       matrix:
@@ -396,7 +401,7 @@ jobs:
           ARBITRE_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
-    if: ${{ !(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha) }}
+    if: ${{ !inputs.reuse }}
     # Its own cache tag: msrv builds with another Rust version, so its store
     # shares nothing with build and ci-other. Jobs on one tag each save their
     # own copy of the volume and Namespace does not merge them, so on a shared
@@ -408,13 +413,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - name: Verify MSRV checkout ${{ github.sha }}
-        if: inputs.ref == ''
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          changes=$(git status --porcelain --untracked-files=all)
-          test -z "$changes"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.23
@@ -430,6 +428,7 @@ jobs:
           cache-generation: ci-v3
       - run: mise run msrv
   ci-windows:
+    if: ${{ !inputs.reuse }}
     needs: build-windows
     runs-on: windows-latest
     timeout-minutes: 20
@@ -438,13 +437,11 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - *verify-platform-checkout
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.23
           cache_save: false
-      - id: mbx
-        uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: ci-v3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -453,13 +450,9 @@ jobs:
           path: target/debug
       - name: Generate builtins metadata
         run: mise run pkl:gen
-      # Keep setup and artifact download. On a miss, run the entire suite
-      # so mbx can populate the main cache with the test build.
       - name: Run cargo tests
-        if: &run-windows-tests ${{ !(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && steps.mbx.outputs.cache-hit == 'true') }}
         run: mbx test --features git2/vendored-libgit2,git2/vendored-openssl -- --skip settings::tests::test_settings
       - name: Run Pester e2e tests
-        if: *run-windows-tests
         run: |
           $env:PKL_PATH = "${{ github.workspace }}/pkl"
           # Runs every Pester case under e2e-win/ (a new case is picked up
@@ -487,46 +480,17 @@ jobs:
       - name: Check CI job results
         if: always()
         env:
-          REUSED_MSRV: ${{ inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha }}
+          NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ inputs.reuse }}
         run: |
-          if [ "${{ needs.apple-pkl.result }}" != "success" ]; then
-            echo "apple-pkl failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.build.result }}" != "success" ]; then
-            echo "build failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.build-windows.result }}" != "success" ]; then
-            echo "build-windows failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.ci-hosted-bats.result }}" != "success" ]; then
-            echo "ci-hosted-bats failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.ci-nolibgit2.result }}" != "success" ]; then
-            echo "ci-nolibgit2 failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.ci-other.result }}" != "success" ]; then
-            echo "ci-other failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.ci-windows.result }}" != "success" ]; then
-            echo "ci-windows failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.mcp-ui.result }}" != "success" ]; then
-            echo "mcp-ui failed or was skipped"
-            exit 1
-          fi
-          if [ "${{ needs.msrv.result }}" != "success" ] &&
-             ! [[ "$REUSED_MSRV" == true && "${{ needs.msrv.result }}" == skipped ]]; then
-            echo "msrv failed or was skipped without verified evidence"
-            exit 1
-          fi
-          echo "All CI jobs completed successfully"
+          # The jobs that save caches never skip.
+          jq -e '
+            map_values(.result) | with_entries(select(
+              .value != "success" and
+              (env.REUSE == "" or .value != "skipped" or
+               (.key | IN("build", "build-windows", "ci-hosted-bats")))
+            )) | ., . == {}
+          ' <<< "$NEEDS"
       - name: Fail if the run was cancelled
         if: cancelled()
         run: exit 1
