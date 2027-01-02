@@ -23,5 +23,6 @@ jobs:
       paths: |
         hk.usage.kdl
         docs/cli
+        docs/pirate/cli
         docs/public/llms.txt
         src/cli/mcp_dashboard.html
