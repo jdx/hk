@@ -419,5 +419,7 @@ assert "hidden-verify" not in ids, events
 step = [e for e in events if e["id"] == ids["verify"]]
 assert [e["event"] for e in step if e["event"] in ("waiting","resume")] == ["waiting","resume"], events
 assert next(e for e in step if e["event"] == "waiting")["on"] == ids["compile"]
+order = [(e["id"], e["event"]) for e in events]
+assert order.index((ids["verify"], "waiting")) < order.index((ids["compile"], "finish")) < order.index((ids["verify"], "resume")), events
 PY
 }
