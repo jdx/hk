@@ -23,13 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # The verifier reads workflow runs, job steps, commits and PR reviews.
+      # To find the pull request run that tested the same tree.
       actions: read
       contents: read
       pull-requests: read
     outputs:
-      verified_platforms: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.platforms || '' }}
-      verified_msrv: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.verified || '' }}
+      reuse: ${{ steps.reuse.outputs.run }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - &admission
@@ -104,12 +103,15 @@ jobs:
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # No PR code or checkout in this job. Missing evidence means full CI.
-      - name: Verify MSRV and platform evidence
-        id: msrv
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx' && github.run_attempt == '1'
+      # A squash merge usually puts the tree on main that its pull request tested.
+      # Without evidence for that, everything runs.
+      - name: Find the pull request run that tested this tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx'
         continue-on-error: true
-        uses: jdx/workflows/verify-msrv@v1
+        uses: jdx/workflows/reuse-pr-ci@v1
+        with:
+          jobs: maintainer / final
 
   docs_only:
     name: validate docs-only changes
@@ -156,8 +158,7 @@ jobs:
     uses: $/.github/workflows/ci-impl.yml
     with:
       runner-policy: maintainer
-      verified_platforms: ${{ needs.changes.outputs.verified_platforms }}
-      verified_msrv: ${{ needs.changes.outputs.verified_msrv }}
+      reuse: ${{ needs.changes.outputs.reuse }}
 
   hosted:
     needs: changes
