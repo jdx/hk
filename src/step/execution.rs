@@ -194,6 +194,51 @@ fn wake_dependents_if_cancelled(depends: &StepDepends, step: &str, cancel: &Canc
     }
 }
 
+/// Wait on the original cancellation-aware future. Only announce a wait
+/// once the dependency has a public ID, without holding the context lock
+/// across a write or changing when a step actually starts.
+async fn wait_for_step(ctx: &StepContext, dep: &str) -> Result<()> {
+    let wait = wait_for_dependency(&ctx.depends, dep, &ctx.hook_ctx.failed);
+    #[cfg(unix)]
+    if clx::progress::pipe::attached() && !ctx.depends.is_done(dep) {
+        use clx::progress::{
+            ProgressStatus,
+            pipe::{self, Record},
+        };
+        let id_of = |step: &StepContext| {
+            step.progress
+                .child_env()?
+                .into_iter()
+                .find(|(key, _)| *key == "CLX_PARENT_ID")
+                .map(|(_, id)| id)
+        };
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut wait => return result,
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+            }
+            let dependency = ctx.hook_ctx.step_contexts.lock().unwrap().get(dep).cloned();
+            let Some(dependency) = dependency else {
+                return wait.await;
+            };
+            let Some(on) = id_of(&dependency) else {
+                continue;
+            };
+            ctx.progress.set_status(ProgressStatus::Running);
+            let Some(id) = id_of(ctx) else {
+                return wait.await;
+            };
+            let _ = pipe::send(&Record::Waiting { id: id.clone(), on });
+            let result = wait.await;
+            let _ = pipe::send(&Record::Resume { id });
+            return result;
+        }
+    }
+    wait.await
+}
+
 /// Wait until `dep` is done. A cancelled run ends the wait with a cancellation
 /// error even if `dep` never reports done, and a dependency that finished by
 /// being cancelled does not let the waiting step start.
@@ -306,7 +351,7 @@ async fn recheck_group(
         set.spawn(async move {
             let result = async {
                 for dep in &step.depends {
-                    wait_for_dependency(&ctx.depends, dep, &hook_ctx.failed).await?;
+                    wait_for_step(&ctx, dep).await?;
                 }
                 step.clone()
                     .recheck_jobs(ctx.clone(), jobs, fail_fast)
@@ -1077,7 +1122,7 @@ impl Step {
                 debug!("{self}: waiting for {dep}");
                 semaphore.take(); // release semaphore for another step
             }
-            if let Err(err) = wait_for_dependency(&ctx.depends, dep, &ctx.hook_ctx.failed).await {
+            if let Err(err) = wait_for_step(ctx, dep).await {
                 debug!("{self}: cancelled while waiting for {dep}");
                 // Never started: report it as aborted, not as a failed step.
                 ctx.status_aborted();

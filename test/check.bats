@@ -387,3 +387,35 @@ for step in ("lint", "build"):
     assert finishes[child["id"]] == "success", events
 PY
 }
+
+@test "clx records an actual dependency wait and resumption" {
+    cat <<EOF > hk.pkl
+amends "$PKL_PATH/Config.pkl"
+hooks {
+    ["check"] {
+        steps {
+            ["compile"] { check = "sleep 1" }
+            ["verify"] { depends = "compile"; check = "true" }
+        }
+    }
+}
+EOF
+    git add hk.pkl
+    python3 - <<'PY'
+import json, os, subprocess
+reader, writer = os.pipe()
+with os.fdopen(writer, "wb"):
+    result = subprocess.run(
+        ["hk", "check", "--all"], pass_fds=(writer,), capture_output=True,
+        env=dict(os.environ, HK_JOBS="2", CLX_PROTOCOL_VERSION="1",
+                 CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="root"),
+    )
+assert result.returncode == 0, result
+with os.fdopen(reader) as pipe:
+    events = [json.loads(line) for line in pipe]
+ids = {e["label"]:e["id"] for e in events if e["event"] == "start"}
+step = [e for e in events if e["id"] == ids["verify"]]
+assert [e["event"] for e in step if e["event"] in ("waiting","resume")] == ["waiting","resume"], events
+assert next(e for e in step if e["event"] == "waiting")["on"] == ids["compile"]
+PY
+}
