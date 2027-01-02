@@ -23,8 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      # The verifier reads workflow runs, job steps, commits and PR reviews.
+      actions: read
+      contents: read
       pull-requests: read
     outputs:
+      verified_msrv: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.verified || '' }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - name: Verify docs-only policy
@@ -88,6 +92,13 @@ jobs:
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # No PR code or checkout in this job. Missing evidence means full CI.
+      - name: Verify MSRV evidence
+        id: msrv
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx' && github.run_attempt == '1'
+        continue-on-error: true
+        uses: jdx/workflows/verify-msrv@51507102a35f0896d34d6dcc4e76edb134b11e89
+
   docs_only:
     name: validate docs-only changes
     needs: changes
@@ -128,6 +139,7 @@ jobs:
     uses: $/.github/workflows/ci-impl.yml
     with:
       trusted: true
+      verified_msrv: ${{ needs.changes.outputs.verified_msrv }}
 
   untrusted:
     needs: changes

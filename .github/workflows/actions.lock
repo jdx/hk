@@ -35,6 +35,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01'
         - 'jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed'
+        - 'jdx/workflows@51507102a35f0896d34d6dcc4e76edb134b11e89'
     '.github/workflows/comment-release-fixes.yml': []
     '.github/workflows/deny-advisories.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -179,6 +180,11 @@ dependencies:
         commit: 'sha1-cfa2025cb55ac202d3e329fc4cc412449de884e2'
         owner_id: 216188
         repo_id: 1259594900
+    'jdx/workflows@51507102a35f0896d34d6dcc4e76edb134b11e89':
+        ref: 'main'
+        commit: 'sha1-51507102a35f0896d34d6dcc4e76edb134b11e89'
+        owner_id: 216188
+        repo_id: 1396646262
     'jdx/workflows@70c416727cc1ecd495dfc01330b7c7a120ea0e03':
         ref: 'v1.5.0'
         commit: 'sha1-70c416727cc1ecd495dfc01330b7c7a120ea0e03'
