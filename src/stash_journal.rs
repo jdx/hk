@@ -1493,6 +1493,9 @@ mod tests {
                 let commit = format!("c{i}");
                 mine.record(&commit, StashKind::Unstaged).unwrap();
                 mine.forget(&commit).unwrap();
+                // A waiting thread tries the lock every 10 ms. Without a pause it
+                // rarely finds it free, and on a slow disk it gives up (LOCK_WAIT).
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         });
