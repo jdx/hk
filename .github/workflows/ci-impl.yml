@@ -6,6 +6,10 @@ on:
       trusted:
         required: true
         type: boolean
+      verified_platforms:
+        description: Main SHA with verified hosted macOS and Windows tests
+        type: string
+        default: ""
       verified_msrv:
         description: Main SHA with verified PR evidence. Empty runs MSRV
         type: string
@@ -98,6 +102,14 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - &verify-platform-checkout
+        name: Verify platform checkout ${{ github.sha }}
+        if: inputs.ref == ''
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          changes=$(git status --porcelain --untracked-files=all)
+          test -z "$changes"
       # The Namespace image can ship an older compiler than hk requires.
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -126,6 +138,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - *verify-platform-checkout
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
@@ -147,15 +160,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The macOS libgit2 pass was the longest job (~9 minutes), so it is
-          # split across two runners; scripts/run-bats deals the .bats files
-          # out by size. The nogit pass runs on shard 1 only.
-          - os: macos-latest
-            shard: 1/2
-          - os: macos-latest
-            shard: 2/2
-          - os: ubuntu-latest
+        # Always keep Linux for its main-only cache save. On full runs,
+        # shard 1 also runs nogit. The verifier checks both macOS shards.
+        include: >-
+          ${{ fromJSON(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && '[
+            {"os": "ubuntu-latest"}
+          ]' || '[
+            {"os": "macos-latest", "shard": "1/2"},
+            {"os": "macos-latest", "shard": "2/2"},
+            {"os": "ubuntu-latest"}
+          ]') }}
     runs-on: ${{ matrix.os }}
     env:
       BATS_SHARD: ${{ matrix.shard }}
@@ -167,6 +181,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - *verify-platform-checkout
       - name: Identify the runner's Python for the Bats tool cache key
         id: bats-python
         if: runner.os == 'Linux'
@@ -422,11 +437,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - *verify-platform-checkout
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           min_version: 2026.12.11
           cache_save: false
-      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+      - id: mbx
+        uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
           cache-generation: ci-v3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -435,9 +452,13 @@ jobs:
           path: target/debug
       - name: Generate builtins metadata
         run: mise run pkl:gen
+      # Keep setup and artifact download. On a miss, run the entire suite
+      # so mbx can populate the main cache with the test build.
       - name: Run cargo tests
+        if: &run-windows-tests ${{ !(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && steps.mbx.outputs.cache-hit == 'true') }}
         run: mbx test --features git2/vendored-libgit2,git2/vendored-openssl -- --skip settings::tests::test_settings
       - name: Run Pester e2e tests
+        if: *run-windows-tests
         run: |
           $env:PKL_PATH = "${{ github.workspace }}/pkl"
           # Runs every Pester case under e2e-win/ (a new case is picked up

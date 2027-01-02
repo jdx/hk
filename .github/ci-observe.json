@@ -1,9 +1,9 @@
 {
   "repository": "jdx/hk",
   "workflows": {
-    "ci.yml": "d9208b30e1f05402641f8a32efb07982dab8fd70",
-    "ci-impl.yml": "ac486b04638ec1556df4d6380ebb85d2b2424014",
-    "actions.lock": "e3e3a0dfd2a16c18c666aa6bddf2c454b239e29e"
+    "ci.yml": "d2778d831aa8909af37321eae998f03f28d60b87",
+    "ci-impl.yml": "34d54493fd2fe5b8ff45128a0dbc073dd2cd871a",
+    "actions.lock": "65c38aba14aff581a6f46524ca181081a4c09c9f"
   },
   "required": [
     "final",
@@ -29,6 +29,10 @@
     "validate docs-only changes"
   ],
   "observe": {
-    "trusted / msrv": "Run mise run msrv"
-  }
+    "trusted / msrv": "Run mise run msrv",
+    "trusted / ci-hosted-bats (macos-latest, shard 1/2)": "mise run test:bats:libgit2",
+    "trusted / ci-hosted-bats (macos-latest, shard 2/2)": "mise run test:bats:libgit2",
+    "trusted / ci-windows": "Run cargo tests"
+  },
+  "platforms": true
 }
