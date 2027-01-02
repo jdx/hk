@@ -59,6 +59,13 @@ workflows:
     '.github/workflows/link-discussions.yml': []
     '.github/workflows/notify-docs-failure.yml': []
     '.github/workflows/notify-release-failure.yml': []
+    '.github/workflows/own-linux-cleanup.yml':
+        - 'jdx/workflows@v1'
+    '.github/workflows/own-linux.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01'
+        - 'jdx/workflows@v1'
     '.github/workflows/perf-pr-closed.yml': []
     '.github/workflows/perf-pr-preflight.yml': []
     '.github/workflows/perf-pr.yml':
@@ -202,7 +209,7 @@ dependencies:
         repo_id: 1259594900
     'jdx/workflows@v1':
         ref: 'v1'
-        commit: 'sha1-cc2662f262e1dff8ad79d68950e21d0b47163de9'
+        commit: 'sha1-c2fa8e8f904574a8f4de9f1fa7d0540fe48fc0e1'
         owner_id: 216188
         repo_id: 1396646262
     'namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9':
