@@ -1,0 +1,41 @@
+# Run by ci-impl.yml and own-linux.yml.
+name: Other tests
+description: Run the Rust tests and the linters. Needs the repository, mise and Rust
+inputs:
+  github-token:
+    description: Token for the online checks of arbitre
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: mise x -- aube install
+    - name: mise run test:cargo
+      shell: bash
+      run: mise run test:cargo
+    # The script that writes the benchmark refresh pull request's
+    # description. It only ever runs on Linux. -B, because the bytecode
+    # Python would leave in benchmark/__pycache__ is not ignored, and the
+    # check below fails on any untracked file.
+    - name: Test the benchmark scripts
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      run: python3 -B -m unittest discover -s benchmark -p 'test_*.py'
+    - name: mise run render
+      shell: bash
+      run: mise run render
+    - name: assert render produces no diff
+      shell: bash
+      run: |
+        if [ -n "$(git status --porcelain)" ]; then
+          echo "::error::'mise run render' produced changes. Run it locally and commit."
+          git status
+          git diff HEAD
+          exit 1
+        fi
+    - name: mise run lint
+      shell: bash
+      run: mise run lint
+      env:
+        ARBITRE_ONLINE: 1
+        GITHUB_TOKEN: ${{ inputs.github-token }}

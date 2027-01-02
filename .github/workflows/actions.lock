@@ -59,6 +59,12 @@ workflows:
     '.github/workflows/link-discussions.yml': []
     '.github/workflows/notify-docs-failure.yml': []
     '.github/workflows/notify-release-failure.yml': []
+    '.github/workflows/own-linux-cleanup.yml':
+        - 'jdx/workflows@v1'
+    '.github/workflows/own-linux.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01'
+        - 'jdx/workflows@v1'
     '.github/workflows/perf-pr-closed.yml': []
     '.github/workflows/perf-pr-preflight.yml': []
     '.github/workflows/perf-pr.yml':

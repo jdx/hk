@@ -41,6 +41,27 @@ env:
   MBX_GC_MAX_SIZE: 20GiB
 
 jobs:
+  # own-linux.yml tries two Linux jobs on our own machines. This waits until each has
+  # started there or can't any more, two minutes at most. What they don't take runs here.
+  # Without the variable OWN_LINUX, all of it does, at once. A repeated run doesn't ask
+  # them again.
+  route:
+    if: >-
+      vars.OWN_LINUX == 'true' && github.run_attempt == 1 &&
+      inputs.runner-policy == 'maintainer' && inputs.ref == '' &&
+      github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      own: ${{ steps.route.outputs.own }}
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - id: route
+        continue-on-error: true # then everything runs here
+        uses: jdx/workflows/own-runner/route@v1
+        with:
+          jobs: ci-other-linux ci-nolibgit2-linux
+
   apple-pkl:
     name: apple-pkl
     if: ${{ !inputs.reuse }}
@@ -269,18 +290,16 @@ jobs:
         # pass above. The maintainer macOS runner is fast enough to run it whole.
         include: >-
           ${{ fromJSON(inputs.runner-policy == 'maintainer' && '[
-            {"os": "macos-latest", "runner": "namespace-profile-endev-macos-arm64"},
-            {"os": "ubuntu-latest", "runner": "namespace-profile-endev-linux-amd64"}
+            {"os": "macos-latest", "runner": "namespace-profile-endev-macos-arm64"}
           ]' || '[
             {"os": "macos-latest", "shard": "1/2", "suffix": "-shard1"},
-            {"os": "macos-latest", "shard": "2/2", "suffix": "-shard2"},
-            {"os": "ubuntu-latest"}
+            {"os": "macos-latest", "shard": "2/2", "suffix": "-shard2"}
           ]') }}
     runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
     timeout-minutes: ${{ inputs.runner-policy != 'maintainer' && matrix.os == 'macos-latest' && 40 || 30 }}
     env:
       BATS_SHARD: ${{ matrix.shard }}
-    steps:
+    steps: &nolibgit2-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
@@ -342,6 +361,22 @@ jobs:
           name: test-timings-nolibgit2-${{ matrix.os }}${{ matrix.suffix }}
           path: target/test-timings/
           if-no-files-found: ignore
+
+  # Apart from macOS, because our own machines may take it.
+  ci-nolibgit2-linux:
+    name: ci-nolibgit2-linux
+    needs: [build, route]
+    if: ${{ !cancelled() && !inputs.reuse && needs.build.result == 'success' && !contains(fromJSON(needs.route.outputs.own || '[]'), 'ci-nolibgit2-linux') }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64
+            suffix: ""
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
+    timeout-minutes: 30
+    steps: *nolibgit2-steps
+
   ci-other:
     name: ci-other (${{ matrix.os }})
     if: ${{ !inputs.reuse }}
@@ -351,11 +386,9 @@ jobs:
         include:
           - os: macos-latest
             runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
-          - os: ubuntu-latest
-            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
     runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
     timeout-minutes: 30
-    steps:
+    steps: &other-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
@@ -375,31 +408,22 @@ jobs:
         with:
           backend: ${{ inputs.runner-policy == 'maintainer' && 'local' || 'github' }}
           cache-generation: ci-v3
-      - run: mise x -- aube install
-      - name: mise run test:cargo
-        run: mise run test:cargo
-      # The script that writes the benchmark refresh pull request's
-      # description. It only ever runs on Linux. -B, because the bytecode
-      # Python would leave in benchmark/__pycache__ is not ignored, and the
-      # check below fails on any untracked file.
-      - name: Test the benchmark scripts
-        if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: python3 -B -m unittest discover -s benchmark -p 'test_*.py'
-      - name: mise run render
-        run: mise run render
-      - name: assert render produces no diff
-        run: |
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "::error::'mise run render' produced changes. Run it locally and commit."
-            git status
-            git diff HEAD
-            exit 1
-          fi
-      - name: mise run lint
-        run: mise run lint
-        env:
-          ARBITRE_ONLINE: 1
-          GITHUB_TOKEN: ${{ github.token }}
+      - uses: $/.github/actions/ci-other
+
+  # Apart from macOS, because our own machines may take it.
+  ci-other-linux:
+    name: ci-other-linux
+    needs: route
+    if: ${{ !cancelled() && !inputs.reuse && !contains(fromJSON(needs.route.outputs.own || '[]'), 'ci-other-linux') }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
+    timeout-minutes: 30
+    steps: *other-steps
+
   msrv:
     if: ${{ !inputs.reuse }}
     # Its own cache tag: msrv builds with another Rust version, so its store
@@ -458,6 +482,20 @@ jobs:
           # Runs every Pester case under e2e-win/ (a new case is picked up
           # automatically; name filters here silently skipped cases before).
           ./e2e-win/run.ps1
+
+  # Waits for the jobs that our machines took. Needs the slowest jobs too, so that it
+  # mostly has nothing left to wait for.
+  own-result:
+    needs: [route, ci-hosted-bats, ci-windows]
+    if: ${{ !cancelled() && (needs.route.outputs.own || '[]') != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: jdx/workflows/own-runner/result@v1
+        with:
+          jobs: ${{ needs.route.outputs.own }}
+          run: ${{ needs.route.outputs.run }}
+
   final:
     permissions: {}
     needs:
@@ -466,10 +504,14 @@ jobs:
       - build-windows
       - ci-hosted-bats
       - ci-nolibgit2
+      - ci-nolibgit2-linux
       - ci-other
+      - ci-other-linux
       - ci-windows
       - mcp-ui
       - msrv
+      - own-result
+      - route
     # Hosted for both policies. This gate also runs after a cancellation, so a
     # busy Namespace pool would keep a superseded run alive and block the next.
     runs-on: ubuntu-latest
@@ -482,11 +524,16 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           REUSE: ${{ inputs.reuse }}
+          OWN: ${{ needs.route.outputs.own || '[]' }}
         run: |
-          # The jobs that save caches never skip.
+          # The jobs that save caches never skip. A job that our machines took does, and
+          # `own-result` counts instead. Without `route`, everything runs here.
           jq -e '
-            map_values(.result) | with_entries(select(
+            (env.OWN | fromjson) as $own |
+            del(.route) | map_values(.result) | with_entries(select(
               .value != "success" and
+              (.value != "skipped" or (.key | IN($own[]) | not)) and
+              (.value != "skipped" or .key != "own-result" or $own != []) and
               (env.REUSE == "" or .value != "skipped" or
                (.key | IN("build", "build-windows", "ci-hosted-bats")))
             )) | ., . == {}
