@@ -1,4 +1,4 @@
-min_version = "2026.12.11"
+min_version = "2026.12.23"
 
 [env]
 _.path = ["test/bats/bin", "{{ env.CARGO_TARGET_DIR | default(value='target') }}/debug", "node_modules/.bin"]
@@ -43,6 +43,40 @@ depends = ["perf:build"]
 dir     = "{{config_root}}"
 run     = "tak run --record"
 
-[tasks."renovate:post-update"]
-description = "Regenerate files derived from JavaScript dependencies"
-run         = "./scripts/build_mcp_ui"
+[tasks."upgrade:generate"]
+description = "Rebuild the dashboard and CLI reference after dependency updates"
+run         = ["aube install --frozen-lockfile", "./scripts/build_mcp_ui", "mise run render"]
+
+[upgrade_prs]
+extends  = "git::https://github.com/jdx/workflows.git//upgrade-prs.toml"
+schedule = "monday"
+
+[upgrade_prs.groups.perf-runner]
+automerge = false
+docker    = ["ghcr.io/jdx/perf-runner"]
+
+[upgrade_prs.groups.pklr]
+breaking            = "separate"
+bump                = true
+cargo               = ["pklr"]
+minimum_release_age = "0s"
+
+[upgrade_prs.groups.flake]
+nix = ["*"]
+# Flake revisions have no release age. Review them manually.
+automerge           = false
+minimum_release_age = "0s"
+
+# The root npm group owns both workspaces and their lockfile.
+[upgrade_prs.groups.docs]
+enabled = false
+
+# Preserve the shared exclusions and the unreleased commit pinned in CI.
+[upgrade_prs.groups.github-actions]
+exclude_packages = [
+  "jdx/workflows/.github/workflows/comment-release-fixes.yml",
+  "jdx/workflows/.github/workflows/draft-limit.yml",
+  "jdx/workflows/.github/workflows/link-discussions.yml",
+  "jdx/workflows/.github/workflows/upgrade-fixup.yml",
+  "jdx/workflows/verify-msrv",
+]
