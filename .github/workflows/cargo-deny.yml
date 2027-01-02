@@ -51,7 +51,7 @@ jobs:
       # while 0.22 reports only those the workspace depends on directly.
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          min_version: 2026.12.11
+          min_version: 2026.12.23
           install_args: cargo-deny
           cache: false
       # Deterministic checks always run. deny.toml intentionally does not
