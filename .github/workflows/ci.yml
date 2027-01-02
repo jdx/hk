@@ -28,12 +28,12 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      runner_policy: ${{ (github.actor == 'jdx' && (github.event_name != 'pull_request' || (github.triggering_actor == 'jdx' && github.event.pull_request.user.login == 'jdx'))) && 'maintainer' || 'hosted' }}
       verified_platforms: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.platforms || '' }}
       verified_msrv: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.verified || '' }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
-      - name: Reject external pull requests
+      - &admission
+        name: Reject external pull requests
         if: >-
           github.event_name == 'pull_request' && !(
             github.event.pull_request.head.repo.full_name == github.repository &&
@@ -120,6 +120,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -143,9 +144,13 @@ jobs:
             exit 1
           fi
 
+  # A partial rerun may reuse changes. Check the current triggering actor here too.
   maintainer:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.runner_policy == 'maintainer'
+    if: >-
+      needs.changes.outputs.docs_only != 'true' && github.actor == 'jdx' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.user.login == 'jdx' && github.triggering_actor == 'jdx'))
     permissions:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
@@ -156,7 +161,13 @@ jobs:
 
   hosted:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.runner_policy == 'hosted'
+    if: >-
+      needs.changes.outputs.docs_only != 'true' && (
+        (github.event_name != 'pull_request' && github.actor != 'jdx') ||
+        (github.event_name == 'pull_request' &&
+         (github.triggering_actor == 'jdx' || github.triggering_actor == 'mise-en-dev' || github.triggering_actor == github.event.pull_request.user.login) &&
+         (github.actor != 'jdx' || github.event.pull_request.user.login != 'jdx' || github.triggering_actor != 'jdx'))
+      )
     permissions:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
