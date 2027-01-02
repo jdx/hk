@@ -209,6 +209,14 @@ To add a new builtin with tests:
 
 `check_diff` must print a unified diff that `git apply` accepts, with `---`/`+++` headers naming each file, and exit non-zero when there are changes. Output that only looks like a diff (numbered, side-by-side, or colored views) belongs in `check`. For a formatter without such a diff, build one with `hk util format-diff` (stdin to stdout) or `hk util sarif-diff` (SARIF fixes) rather than dropping `check_diff`; see the stylua and pinact builtins.
 
+## Rerunning CI on main
+
+If a main push reused the pull request's minimum supported Rust version (MSRV)
+check and another job failed, choose **Re-run all jobs**. Reuse is valid only
+on the first attempt. Re-running just the failed jobs can leave MSRV skipped,
+which makes `final` fail on the rerun. The `classify changes` job summary
+identifies the PR run when CI reused its result.
+
 ## Releases
 
 - `start-release.yml` runs daily, or by hand, and cuts `release/<version>` with a pull request from the newest commit on `main` whose `final` check passed. The daily run only starts one when the last release is a week old and there is a `feat` or `fix` since. `[release]` in `communique.toml` says so.
