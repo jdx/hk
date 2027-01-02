@@ -238,7 +238,7 @@ impl StepContext {
         }
     }
 
-    fn update_progress(&self) {
+    pub(crate) fn update_progress(&self) {
         if self.step.hide {
             return;
         }

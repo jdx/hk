@@ -200,11 +200,8 @@ fn wake_dependents_if_cancelled(depends: &StepDepends, step: &str, cancel: &Canc
 async fn wait_for_step(ctx: &StepContext, dep: &str) -> Result<()> {
     let wait = wait_for_dependency(&ctx.depends, dep, &ctx.hook_ctx.failed);
     #[cfg(unix)]
-    if clx::progress::pipe::attached() && !ctx.depends.is_done(dep) {
-        use clx::progress::{
-            ProgressStatus,
-            pipe::{self, Record},
-        };
+    if !ctx.step.hide && clx::progress::pipe::attached() && !ctx.depends.is_done(dep) {
+        use clx::progress::pipe::{self, Record};
         let id_of = |step: &StepContext| {
             step.progress
                 .child_env()?
@@ -226,7 +223,12 @@ async fn wait_for_step(ctx: &StepContext, dep: &str) -> Result<()> {
             let Some(on) = id_of(&dependency) else {
                 continue;
             };
-            ctx.progress.set_status(ProgressStatus::Running);
+            if ctx.hook_ctx.failed.is_cancelled() {
+                return wait.await;
+            }
+            // Use the same status lock and visibility rules as normal step
+            // updates. A simultaneous abort must remain the final state.
+            ctx.update_progress();
             let Some(id) = id_of(ctx) else {
                 return wait.await;
             };
