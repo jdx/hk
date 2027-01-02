@@ -477,7 +477,9 @@ jobs:
       - ci-windows
       - mcp-ui
       - msrv
-    runs-on: ${{ inputs.runner-policy != 'maintainer' && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
+    # Hosted for both policies. This gate also runs after a cancellation, so a
+    # busy Namespace pool would keep a superseded run alive and block the next.
+    runs-on: ubuntu-latest
     timeout-minutes: 1
     # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
     if: ${{ always() }}
