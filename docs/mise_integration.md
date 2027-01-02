@@ -183,7 +183,7 @@ On Unix, a [clx 4](https://clx.jdx.dev/) host can display each hook and its step
 
 The host receives names, counts and outcomes over a separate pipe. Commands and their output stay out of those progress events. You can still redirect hk's structured output to a file. Without a host, hk uses its usual terminal or text display.
 
-When another step is still running after 150 ms, hk can report a dependency
-wait under that step's public ID. The waiting step resumes when the dependency
-ends. A CLX host can use these events to explain the run. Steps without a
-public activity and short waits keep their usual output.
+When a step waits at least 150 ms for a dependency, hk can report the wait
+under the waiting step’s public ID and link it to the dependency. The waiting
+step resumes when the dependency ends. A CLX host can use these events to
+explain the run. Steps without a public activity and short waits keep their usual output.

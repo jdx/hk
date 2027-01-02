@@ -389,12 +389,21 @@ PY
 }
 
 @test "clx records an actual dependency wait and resumption" {
+    cat > gate.py <<'PYGATE'
+from pathlib import Path
+import time
+deadline = time.monotonic() + 10
+while not Path("release-compile").exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit("verify did not report its dependency wait")
+    time.sleep(0.01)
+PYGATE
     cat <<EOF > hk.pkl
 amends "$PKL_PATH/Config.pkl"
 hooks {
     ["check"] {
         steps {
-            ["compile"] { check = "sleep 1" }
+            ["compile"] { check = "python3 gate.py" }
             ["verify"] { depends = "compile"; check = "true" }
             ["hidden-verify"] { hide = true; depends = "compile"; check = "true" }
         }
@@ -404,16 +413,25 @@ EOF
     git add hk.pkl
     python3 - <<'PY'
 import json, os, subprocess
+from pathlib import Path
 reader, writer = os.pipe()
 with os.fdopen(writer, "wb"):
-    result = subprocess.run(
-        ["hk", "check", "--all"], pass_fds=(writer,), capture_output=True,
+    result = subprocess.Popen(
+        ["hk", "check", "--all"], pass_fds=(writer,),
         env=dict(os.environ, HK_JOBS="3", CLX_PROTOCOL_VERSION="1",
                  CLX_PROGRESS_FD=str(writer), CLX_PARENT_ID="root"),
     )
-assert result.returncode == 0, result
-with os.fdopen(reader) as pipe:
-    events = [json.loads(line) for line in pipe]
+events = []
+with result, os.fdopen(reader) as pipe:
+    verify = None
+    for line in pipe:
+        event = json.loads(line)
+        events.append(event)
+        if event["event"] == "start" and event["label"] == "verify":
+            verify = event["id"]
+        if event["event"] == "waiting" and event["id"] == verify:
+            Path("release-compile").touch()
+assert result.returncode == 0, events
 ids = {e["label"]:e["id"] for e in events if e["event"] == "start"}
 assert "hidden-verify" not in ids, events
 step = [e for e in events if e["id"] == ids["verify"]]
