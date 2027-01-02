@@ -32,6 +32,17 @@ jobs:
       verified_msrv: ${{ steps.msrv.outcome == 'success' && steps.msrv.outputs.verified || '' }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
+      - &admission
+        name: Reject external pull requests
+        if: >-
+          github.event_name == 'pull_request' && !(
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            (github.actor == 'jdx' || github.actor == 'mise-en-dev' || github.actor == github.event.pull_request.user.login) &&
+            (github.triggering_actor == 'jdx' || github.triggering_actor == 'mise-en-dev' || github.triggering_actor == github.event.pull_request.user.login) &&
+            ((github.event.pull_request.user.login == 'jdx' || github.event.pull_request.user.login == 'mise-en-dev') ||
+             (github.event.pull_request.user.id == 375777018 && startsWith(github.head_ref, 'mise/upgrade-')))
+          )
+        run: exit 1
       - name: Verify docs-only policy
         shell: bash
         run: |
@@ -98,7 +109,7 @@ jobs:
         id: msrv
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'jdx' && github.run_attempt == '1'
         continue-on-error: true
-        uses: jdx/workflows/verify-msrv@c11e7f4d18d0ae45d23410c86943407d3e7c735d
+        uses: jdx/workflows/verify-msrv@v1
 
   docs_only:
     name: validate docs-only changes
@@ -109,6 +120,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -132,32 +144,42 @@ jobs:
             exit 1
           fi
 
-  trusted:
+  # A partial rerun may reuse changes. Check the current triggering actor here too.
+  maintainer:
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only != 'true' && github.actor == 'jdx' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'jdx')) }}
+    if: >-
+      needs.changes.outputs.docs_only != 'true' && github.actor == 'jdx' &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.user.login == 'jdx' && github.triggering_actor == 'jdx'))
     permissions:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
     with:
-      trusted: true
+      runner-policy: maintainer
       verified_platforms: ${{ needs.changes.outputs.verified_platforms }}
       verified_msrv: ${{ needs.changes.outputs.verified_msrv }}
 
-  untrusted:
+  hosted:
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only != 'true' && (github.actor != 'jdx' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login != 'jdx'))) }}
+    if: >-
+      needs.changes.outputs.docs_only != 'true' && (
+        (github.event_name != 'pull_request' && github.actor != 'jdx') ||
+        (github.event_name == 'pull_request' &&
+         (github.triggering_actor == 'jdx' || github.triggering_actor == 'mise-en-dev' || github.triggering_actor == github.event.pull_request.user.login) &&
+         (github.actor != 'jdx' || github.event.pull_request.user.login != 'jdx' || github.triggering_actor != 'jdx'))
+      )
     permissions:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
     with:
-      trusted: false
+      runner-policy: hosted
 
   final:
     name: final
     # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
     if: ${{ always() }}
     permissions: {}
-    needs: [changes, docs_only, trusted, untrusted]
+    needs: [changes, docs_only, maintainer, hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
@@ -167,8 +189,8 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           DOCS_ONLY_RESULT: ${{ needs.docs_only.result }}
-          TRUSTED_RESULT: ${{ needs.trusted.result }}
-          UNTRUSTED_RESULT: ${{ needs.untrusted.result }}
+          MAINTAINER_RESULT: ${{ needs.maintainer.result }}
+          HOSTED_RESULT: ${{ needs.hosted.result }}
         run: |
           if [[ "$CHANGES_RESULT" != success ]]; then
             echo "changes=$CHANGES_RESULT"
@@ -182,11 +204,11 @@ jobs:
             echo "docs-only pull request; full CI intentionally skipped"
             exit 0
           fi
-          if [[ "$TRUSTED_RESULT" == success && "$UNTRUSTED_RESULT" == skipped ]] ||
-             [[ "$TRUSTED_RESULT" == skipped && "$UNTRUSTED_RESULT" == success ]]; then
+          if [[ "$MAINTAINER_RESULT" == success && "$HOSTED_RESULT" == skipped ]] ||
+             [[ "$MAINTAINER_RESULT" == skipped && "$HOSTED_RESULT" == success ]]; then
             exit 0
           fi
-          echo "trusted=$TRUSTED_RESULT untrusted=$UNTRUSTED_RESULT"
+          echo "maintainer=$MAINTAINER_RESULT hosted=$HOSTED_RESULT"
           exit 1
       - name: Fail if the run was cancelled
         if: cancelled()

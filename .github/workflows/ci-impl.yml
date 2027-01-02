@@ -3,9 +3,10 @@ name: ci implementation
 on:
   workflow_call:
     inputs:
-      trusted:
+      runner-policy:
+        description: Use maintainer runners and caches (maintainer) or GitHub-hosted CI (hosted)
         required: true
-        type: boolean
+        type: string
       verified_platforms:
         description: Main SHA with verified hosted macOS and Windows tests
         type: string
@@ -77,7 +78,7 @@ jobs:
           min_version: 2026.12.23
           cache_save: false
       - name: Install JavaScript dependencies
-        uses: jdx/workflows/retry@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+        uses: jdx/workflows/retry@v1
         with:
           timeout_minutes: 5
           max_attempts: 3
@@ -95,7 +96,7 @@ jobs:
             runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
           - os: ubuntu-latest
             runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
-    runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,13 +118,13 @@ jobs:
           min_version: 2026.12.23
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Mount the local mbx store on the Namespace cache volume
-        if: inputs.trusted
+        if: inputs.runner-policy == 'maintainer'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          backend: ${{ inputs.trusted && 'local' || 'github' }}
+          backend: ${{ inputs.runner-policy == 'maintainer' && 'local' || 'github' }}
           cache-generation: ci-v3
       - run: mise run build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -163,7 +164,7 @@ jobs:
         # Always keep Linux for its main-only cache save. On full runs,
         # shard 1 also runs nogit. The verifier checks both macOS shards.
         include: >-
-          ${{ fromJSON(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && '[
+          ${{ fromJSON(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && '[
             {"os": "ubuntu-latest"}
           ]' || '[
             {"os": "macos-latest", "shard": "1/2"},
@@ -234,7 +235,7 @@ jobs:
           path: ~/.local/share/mise/installs
           key: ${{ steps.bats-mise-tools.outputs.cache-primary-key }}
       - name: mise run test:bats:libgit2
-        uses: jdx/workflows/retry@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+        uses: jdx/workflows/retry@v1
         with:
           # Hosted macOS needs headroom for slow builtin tests. The job limit
           # allows setup and two full attempts at the selected timeout.
@@ -245,7 +246,7 @@ jobs:
       # failure still reports the other configuration before the job fails.
       - name: mise run test:bats:nogit
         if: always() && (matrix.shard == '' || matrix.shard == '1/2')
-        uses: jdx/workflows/retry@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+        uses: jdx/workflows/retry@v1
         with:
           timeout_minutes: 10
           max_attempts: 2
@@ -260,10 +261,10 @@ jobs:
       fail-fast: false
       matrix:
         # Unsharded, this pass outgrew its 15-minute attempt limit on hosted
-        # macOS, so untrusted runs split it across two runners like the libgit2
-        # pass above. The trusted macOS runner is fast enough to run it whole.
+        # macOS, so hosted runs split it across two runners like the libgit2
+        # pass above. The maintainer macOS runner is fast enough to run it whole.
         include: >-
-          ${{ fromJSON(inputs.trusted && '[
+          ${{ fromJSON(inputs.runner-policy == 'maintainer' && '[
             {"os": "macos-latest", "runner": "namespace-profile-endev-macos-arm64"},
             {"os": "ubuntu-latest", "runner": "namespace-profile-endev-linux-amd64"}
           ]' || '[
@@ -271,8 +272,8 @@ jobs:
             {"os": "macos-latest", "shard": "2/2", "suffix": "-shard2"},
             {"os": "ubuntu-latest"}
           ]') }}
-    runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
-    timeout-minutes: ${{ !inputs.trusted && matrix.os == 'macos-latest' && 40 || 30 }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
+    timeout-minutes: ${{ inputs.runner-policy != 'maintainer' && matrix.os == 'macos-latest' && 40 || 30 }}
     env:
       BATS_SHARD: ${{ matrix.shard }}
     steps:
@@ -312,11 +313,11 @@ jobs:
           mise run pkl:gen
           mise run test:bats:setup
       - name: mise run test:bats:nolibgit2
-        uses: jdx/workflows/retry@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+        uses: jdx/workflows/retry@v1
         with:
           # Hosted macOS needs headroom for slow builtin tests. The job limit
           # allows setup and two full attempts at the selected timeout.
-          timeout_minutes: ${{ !inputs.trusted && matrix.os == 'macos-latest' && 15 || 10 }}
+          timeout_minutes: ${{ inputs.runner-policy != 'maintainer' && matrix.os == 'macos-latest' && 15 || 10 }}
           max_attempts: 2
           command: scripts/ci_attempt_notice "bats (nolibgit2)" mise run --skip-deps test:bats:nolibgit2
       - name: Publish builtin test timings
@@ -347,7 +348,7 @@ jobs:
             runner: namespace-profile-endev-macos-arm64;overrides.cache-tag=hk-macos
           - os: ubuntu-latest
             runner: namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux
-    runs-on: ${{ !inputs.trusted && matrix.os || matrix.runner }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && matrix.os || matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -361,13 +362,13 @@ jobs:
           min_version: 2026.12.23
           cache_save: false
       - name: Mount the local mbx store on the Namespace cache volume
-        if: inputs.trusted
+        if: inputs.runner-policy == 'maintainer'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          backend: ${{ inputs.trusted && 'local' || 'github' }}
+          backend: ${{ inputs.runner-policy == 'maintainer' && 'local' || 'github' }}
           cache-generation: ci-v3
       - run: mise x -- aube install
       - name: mise run test:cargo
@@ -395,12 +396,12 @@ jobs:
           ARBITRE_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
   msrv:
-    if: ${{ !(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha) }}
+    if: ${{ !(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha) }}
     # Its own cache tag: msrv builds with another Rust version, so its store
     # shares nothing with build and ci-other. Jobs on one tag each save their
     # own copy of the volume and Namespace does not merge them, so on a shared
     # tag msrv is handed the other jobs' copy and they are handed its copy.
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux-msrv' }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=hk-linux-msrv' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -419,13 +420,13 @@ jobs:
           min_version: 2026.12.23
           cache_save: false
       - name: Mount the local mbx store on the Namespace cache volume
-        if: inputs.trusted
+        if: inputs.runner-policy == 'maintainer'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          backend: ${{ inputs.trusted && 'local' || 'github' }}
+          backend: ${{ inputs.runner-policy == 'maintainer' && 'local' || 'github' }}
           cache-generation: ci-v3
       - run: mise run msrv
   ci-windows:
@@ -455,7 +456,7 @@ jobs:
       # Keep setup and artifact download. On a miss, run the entire suite
       # so mbx can populate the main cache with the test build.
       - name: Run cargo tests
-        if: &run-windows-tests ${{ !(inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && steps.mbx.outputs.cache-hit == 'true') }}
+        if: &run-windows-tests ${{ !(inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_platforms == github.sha && steps.mbx.outputs.cache-hit == 'true') }}
         run: mbx test --features git2/vendored-libgit2,git2/vendored-openssl -- --skip settings::tests::test_settings
       - name: Run Pester e2e tests
         if: *run-windows-tests
@@ -476,7 +477,7 @@ jobs:
       - ci-windows
       - mcp-ui
       - msrv
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
     timeout-minutes: 1
     # GitHub accepts a skipped required check. Evaluate the results even on cancellation.
     if: ${{ always() }}
@@ -484,7 +485,7 @@ jobs:
       - name: Check CI job results
         if: always()
         env:
-          REUSED_MSRV: ${{ inputs.trusted && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha }}
+          REUSED_MSRV: ${{ inputs.runner-policy == 'maintainer' && !inputs.ref && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.verified_msrv == github.sha }}
         run: |
           if [ "${{ needs.apple-pkl.result }}" != "success" ]; then
             echo "apple-pkl failed or was skipped"

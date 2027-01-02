@@ -1,38 +1,38 @@
 {
   "repository": "jdx/hk",
   "workflows": {
-    "ci.yml": "d2778d831aa8909af37321eae998f03f28d60b87",
-    "ci-impl.yml": "34d54493fd2fe5b8ff45128a0dbc073dd2cd871a",
-    "actions.lock": "65c38aba14aff581a6f46524ca181081a4c09c9f"
+    "ci.yml": "9f3290ab6f1a5950a0712ce2b4060a49659ec5c3",
+    "ci-impl.yml": "8b947ceb8b392fa60f250bf9e7634699e9858ab3",
+    "actions.lock": "fb7f4fdb44b70336a18f1a804fe5fc67a48c3b0e"
   },
   "required": [
     "final",
     "classify changes",
-    "trusted / apple-pkl",
-    "trusted / build (macos-latest)",
-    "trusted / build (ubuntu-latest)",
-    "trusted / build-windows",
-    "trusted / ci-hosted-bats (macos-latest, shard 1/2)",
-    "trusted / ci-hosted-bats (macos-latest, shard 2/2)",
-    "trusted / ci-hosted-bats (ubuntu-latest)",
-    "trusted / ci-nolibgit2 (macos-latest)",
-    "trusted / ci-nolibgit2 (ubuntu-latest)",
-    "trusted / ci-other (macos-latest)",
-    "trusted / ci-other (ubuntu-latest)",
-    "trusted / ci-windows",
-    "trusted / final",
-    "trusted / mcp-ui",
-    "trusted / msrv"
+    "maintainer / apple-pkl",
+    "maintainer / build (macos-latest)",
+    "maintainer / build (ubuntu-latest)",
+    "maintainer / build-windows",
+    "maintainer / ci-hosted-bats (macos-latest, shard 1/2)",
+    "maintainer / ci-hosted-bats (macos-latest, shard 2/2)",
+    "maintainer / ci-hosted-bats (ubuntu-latest)",
+    "maintainer / ci-nolibgit2 (macos-latest)",
+    "maintainer / ci-nolibgit2 (ubuntu-latest)",
+    "maintainer / ci-other (macos-latest)",
+    "maintainer / ci-other (ubuntu-latest)",
+    "maintainer / ci-windows",
+    "maintainer / final",
+    "maintainer / mcp-ui",
+    "maintainer / msrv"
   ],
   "skipped": [
-    "untrusted",
+    "hosted",
     "validate docs-only changes"
   ],
   "observe": {
-    "trusted / msrv": "Run mise run msrv",
-    "trusted / ci-hosted-bats (macos-latest, shard 1/2)": "mise run test:bats:libgit2",
-    "trusted / ci-hosted-bats (macos-latest, shard 2/2)": "mise run test:bats:libgit2",
-    "trusted / ci-windows": "Run cargo tests"
+    "maintainer / msrv": "Run mise run msrv",
+    "maintainer / ci-hosted-bats (macos-latest, shard 1/2)": "mise run test:bats:libgit2",
+    "maintainer / ci-hosted-bats (macos-latest, shard 2/2)": "mise run test:bats:libgit2",
+    "maintainer / ci-windows": "Run cargo tests"
   },
   "platforms": true
 }
