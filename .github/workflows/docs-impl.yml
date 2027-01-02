@@ -35,7 +35,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          min_version: 2026.12.11
+          min_version: 2026.12.23
       - name: Mount the local mbx store on the Namespace cache volume
         if: inputs.trusted
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0

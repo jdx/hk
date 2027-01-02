@@ -1,0 +1,28 @@
+name: upgrade-fixup
+
+on:
+  push:
+    branches: ["mise/upgrade-**"]
+
+permissions: {}
+
+concurrency:
+  group: upgrade-fixup-caller-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  regenerate:
+    permissions:
+      contents: read
+      id-token: write
+    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@0e216965981015b6be6d9be3eca138e94261a70b
+    with:
+      octroi: true
+      task: upgrade:generate
+      paths: |
+        hk.usage.kdl
+        docs/cli
+        docs/pirate/cli
+        docs/public/llms.txt
+        src/cli/mcp_dashboard.html

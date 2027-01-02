@@ -103,7 +103,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          min_version: 2026.12.11
+          min_version: 2026.12.23
           cache: false
           install_args: pkl mr-boxington
       # These files aren't in git, but the crate has to ship them: `hk init` and the
