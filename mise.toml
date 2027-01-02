@@ -60,6 +60,7 @@ breaking            = "separate"
 bump                = true
 cargo               = ["pklr"]
 minimum_release_age = "0s"
+schedule            = "daily"
 
 [upgrade_prs.groups.flake]
 nix = ["*"]
