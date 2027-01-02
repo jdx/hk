@@ -20,9 +20,8 @@ concurrency:
   group: cache-benchmark-${{ github.ref }}
   cancel-in-progress: false
 
-# Main-branch runs also seed the GitHub Actions cache that ci-impl restores on
-# GitHub-hosted runners, where trusted CI keeps its store on Namespace volumes
-# instead and would otherwise never write an entry for fork pull requests.
+# Main pushes seed the GitHub cache for hosted dependency checks.
+# Maintainer builds normally use Namespace volumes.
 
 env:
   CARGO_INCREMENTAL: 0
@@ -37,6 +36,17 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - &admission
+        name: Reject external pull requests
+        if: >-
+          github.event_name == 'pull_request' && !(
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            (github.actor == 'jdx' || github.actor == 'mise-en-dev' || github.actor == github.event.pull_request.user.login) &&
+            (github.triggering_actor == 'jdx' || github.triggering_actor == 'mise-en-dev' || github.triggering_actor == github.event.pull_request.user.login) &&
+            ((github.event.pull_request.user.login == 'jdx' || github.event.pull_request.user.login == 'mise-en-dev') ||
+             (github.event.pull_request.user.id == 375777018 && startsWith(github.head_ref, 'mise/upgrade-')))
+          )
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -71,6 +81,7 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -135,6 +146,7 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -169,6 +181,7 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -233,6 +246,7 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -268,6 +282,7 @@ jobs:
       build_seconds: ${{ steps.build.outputs.build_seconds }}
       total_seconds: ${{ steps.build.outputs.total_seconds }}
     steps:
+      - *admission
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

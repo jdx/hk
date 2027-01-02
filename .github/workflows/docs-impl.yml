@@ -3,9 +3,10 @@ name: docs implementation
 on:
   workflow_call:
     inputs:
-      trusted:
+      runner-policy:
+        description: Use maintainer runners and caches (maintainer) or GitHub-hosted CI (hosted)
         required: true
-        type: boolean
+        type: string
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -20,7 +21,7 @@ jobs:
   # Build job
   build:
     if: github.repository == 'jdx/hk'
-    runs-on: ${{ !inputs.trusted && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
+    runs-on: ${{ inputs.runner-policy != 'maintainer' && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64' }}
     # The showreel and shanty renders each allow 30 minutes on a cache miss, plus
     # setup and the site build. Observed: ~20 minutes with a warm cache.
     timeout-minutes: 120
@@ -37,13 +38,13 @@ jobs:
         with:
           min_version: 2026.12.23
       - name: Mount the local mbx store on the Namespace cache volume
-        if: inputs.trusted
+        if: inputs.runner-policy == 'maintainer'
         uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: ${{ runner.os == 'macOS' && '~/Library/Caches/mbx' || '~/.cache/mbx' }}
       - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
         with:
-          backend: ${{ inputs.trusted && 'local' || 'github' }}
+          backend: ${{ inputs.runner-policy == 'maintainer' && 'local' || 'github' }}
           cache-generation: ci-v3
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
@@ -69,7 +70,7 @@ jobs:
           } > "$RUNNER_TEMP/showreel-versions"
           cat "$RUNNER_TEMP/showreel-versions"
           echo "hash=$(sha256sum < "$RUNNER_TEMP/showreel-versions" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      # Only restored here: the trusted build saves a fresh render below, as
+      # Only restored here: the maintainer build saves a fresh render below, as
       # soon as it is rendered. The reel's tests (test/**) are not read by the
       # render, so changing only them keeps the cached video.
       - name: Restore the showreel video
@@ -92,13 +93,13 @@ jobs:
             docs/public/bound-for-the-main.mp4
             docs/public/bound-for-the-main-poster.jpg
           key: shanty-${{ runner.os }}-${{ steps.showreel-versions.outputs.hash }}-${{ hashFiles('docs/.vitepress/shanty-video.mjs', 'docs/.vitepress/theme/showreel/**', '!docs/.vitepress/theme/showreel/test/**', '!docs/.vitepress/theme/showreel/shanty/test/**', 'docs/.vitepress/fonts/*.ttf', 'docs/public/bound-for-the-main.mp3') }}
-      # A miss renders only in the trusted build, which deploys; the untrusted
+      # A miss renders only in the maintainer build, which deploys; the hosted
       # build then leaves the video out, which the site's checks accept. The
       # reel is type-checked and tested, its Chromium tests included, before
       # the minutes-long renders, so a broken reel fails before it is drawn
       # rather than in the build that follows.
       - name: Install and test the video renderers
-        if: inputs.trusted && (steps.showreel.outputs.cache-hit != 'true' || steps.shanty.outputs.cache-hit != 'true')
+        if: inputs.runner-policy == 'maintainer' && (steps.showreel.outputs.cache-hit != 'true' || steps.shanty.outputs.cache-hit != 'true')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q ffmpeg
@@ -112,12 +113,12 @@ jobs:
       # FF D8 FF), so a broken render is never cached for later runs to
       # restore. The 120 fps showreel is optional, and checked when present.
       - name: Render the showreel video
-        if: inputs.trusted && steps.showreel.outputs.cache-hit != 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.showreel.outputs.cache-hit != 'true'
         timeout-minutes: 30
         run: mise run docs:showreel
       - name: Check the showreel render
         id: showreel-render
-        if: inputs.trusted && steps.showreel.outputs.cache-hit != 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.showreel.outputs.cache-hit != 'true'
         working-directory: docs/public
         run: |
           mp4() { [ "$(head -c 8 "$1" 2>/dev/null | tail -c 4)" = ftyp ]; }
@@ -126,7 +127,7 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Save the showreel video
-        if: inputs.trusted && steps.showreel.outputs.cache-hit != 'true' && steps.showreel-render.outputs.ok == 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.showreel.outputs.cache-hit != 'true' && steps.showreel-render.outputs.ok == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -135,12 +136,12 @@ jobs:
             docs/public/showreel-poster.jpg
           key: ${{ steps.showreel.outputs.cache-primary-key }}
       - name: Render the shanty video
-        if: inputs.trusted && steps.shanty.outputs.cache-hit != 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.shanty.outputs.cache-hit != 'true'
         timeout-minutes: 30
         run: mise run docs:shanty
       - name: Check the shanty render
         id: shanty-render
-        if: inputs.trusted && steps.shanty.outputs.cache-hit != 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.shanty.outputs.cache-hit != 'true'
         working-directory: docs/public
         run: |
           mp4() { [ "$(head -c 8 "$1" 2>/dev/null | tail -c 4)" = ftyp ]; }
@@ -149,7 +150,7 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Save the shanty video
-        if: inputs.trusted && steps.shanty.outputs.cache-hit != 'true' && steps.shanty-render.outputs.ok == 'true'
+        if: inputs.runner-policy == 'maintainer' && steps.shanty.outputs.cache-hit != 'true' && steps.shanty-render.outputs.ok == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -167,7 +168,7 @@ jobs:
 
   # Deployment job
   deploy:
-    if: inputs.trusted && github.repository == 'jdx/hk'
+    if: inputs.runner-policy == 'maintainer' && github.repository == 'jdx/hk'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

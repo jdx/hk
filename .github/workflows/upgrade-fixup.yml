@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@0e216965981015b6be6d9be3eca138e94261a70b
+    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@v1
     with:
       octroi: true
       task: upgrade:generate
