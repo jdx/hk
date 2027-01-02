@@ -99,4 +99,4 @@ jobs:
         with:
           timeout_minutes: 10
           max_attempts: 2
-          command: mise run --skip-deps test:bats:nolibgit2
+          command: scripts/ci_attempt_notice "bats (nolibgit2)" mise run --skip-deps test:bats:nolibgit2
